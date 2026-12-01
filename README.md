@@ -1,213 +1,77 @@
-# hoard.sharath.page
+# Hoard
 
-Small self-hosted temporary file host for agent artifacts, screen recordings, logs, reports, and other short-lived files.
+A self-hostable little cloud — think a mini Cloudflare Workers + Pages + Access — shipped as **one binary**.
+Users belong to organizations; a console lets members manage their org, members, invitations and API keys, and
+an admin panel lets platform admins manage users, organizations and per-org quotas.
 
-It is designed for one simple workflow:
+> **Status:** platform foundation. Accounts, orgs, invitations, API keys, quotas, the console and admin panel
+> work. Deploying sites/apps, the functions runtime, custom domains, access policies and live sync are next.
+> The previous file host lives in [`legacy/go/`](legacy/go/).
 
-```sh
-url=$(hoard-upload recording.mp4)
-printf '%s\n' "$url"
-```
+## Run it
 
-Uploads require a JWT. Downloads are public to anyone with the unguessable link.
-
-The service is multitenant: each tenant gets an isolated namespace under `/t/<tenant>/`, its own JWT signing secret, its own admin token, and optional per-tenant limits (TTL and upload size). Tenants are managed with the root admin token or the `hoard tenant` CLI. A legacy single-tenant mode (global `JWT_SECRET`, unprefixed routes) is still available for existing deployments.
-
-## Features
-
-- Streams large uploads to disk without buffering them in memory
-- Serves files inline so videos can play/seek and HTML reports can render
-- Supports HTTP range requests for video seeking
-- Auto-expires files after a configurable TTL
-- Uses short public links: `/t/<tenant>/f/<5-char-id>/<clean-filename>`
-- Isolates tenants: separate secrets, storage directories, and limits
-- Keeps dependencies to zero runtime Go modules: standard library only
-- Runs as a single distroless Docker image
-- Includes a tiny `hoard-upload` CLI wrapper for remote machines and agents
-- Includes a root-admin dashboard at `/admin` for tenants, files, and upload tokens
-
-## Quick Start
+### Docker
 
 ```sh
-cp .env.example .env
-$EDITOR .env
+cp .env.example .env        # optional: BASE_URL, ADMIN_EMAILS, SIGNUP_MODE
 docker compose up -d --build
 ```
 
-Generate the root admin token for `.env`:
+Open http://localhost:3000 and create an account. **The first account becomes the platform admin.** Data lives in
+the `data` volume (`/data/hoard.db`).
+
+### Binary
 
 ```sh
-openssl rand -hex 32
+pnpm install && pnpm build   # needs mise (or Go 1.27 + Node 24 + pnpm)
+./dist/hoard                 # serves on :3000, data in ./data
 ```
 
-Create a tenant and save the secrets it prints (they are only shown once):
+The binary embeds both panels and applies database migrations on start. On Linux it needs glibc (the default
+Turso engine is loaded at runtime); `DB_DRIVER=sqlite` uses a pure-Go SQLite instead.
 
-```sh
-docker compose exec hoard /hoard tenant create --max-ttl 7d myteam
-```
-
-Mint an upload token for that tenant:
-
-```sh
-docker compose exec hoard /hoard mint --tenant myteam --name laptop --days 365
-```
-
-Upload from an agent or remote machine:
-
-```sh
-export HOARD_URL=https://hoard.sharath.page
-export HOARD_TENANT=myteam
-export HOARD_TOKEN='<jwt>'
-./cli/hoard-upload recording.mp4 3d
-```
-
-Raw `curl` works too:
-
-```sh
-curl -fsS -T recording.mp4 \
-  -H "Authorization: Bearer $HOARD_TOKEN" \
-  "$HOARD_URL/t/myteam/upload/recording.mp4?format=text&ttl=3d"
-```
+Put a TLS proxy (Caddy, Traefik, cloudflared) in front for the internet and set `BASE_URL` to the public
+`https://` URL; that turns on secure host-only cookies and HSTS.
 
 ## Configuration
 
-Configuration is environment-based.
+| Variable                                     | Default                     | Meaning                                                     |
+| -------------------------------------------- | --------------------------- | ----------------------------------------------------------- |
+| `PORT` / `ADDR`                              | `3000` / `:$PORT`           | Listen address                                              |
+| `BASE_URL`                                   | `http://localhost:$PORT`    | Public URL; invite links, cookie security                   |
+| `DATA_DIR`                                   | `./data` (`/data` in Docker)| Database and runtime cache                                  |
+| `DATABASE_URL`                               | `file:$DATA_DIR/hoard.db`   | Local database file                                         |
+| `DB_DRIVER`                                  | `turso`                     | `turso` (Turso engine) or `sqlite` (modernc, pure Go)       |
+| `ADMIN_EMAILS`                               | —                           | Comma-separated emails that are always platform admins      |
+| `SIGNUP_MODE`                                | `open`                      | `open`, or `invite` (only with an invitation link)          |
+| `SESSION_TTL`                                | `720h`                      | Session lifetime (sliding)                                  |
+| `DEFAULT_QUOTA_STORAGE_BYTES`                | `1073741824`                | Per-org default storage                                     |
+| `DEFAULT_QUOTA_MAX_APPS`                     | `10`                        | Per-org default app count                                   |
+| `DEFAULT_QUOTA_FN_REQUESTS_PER_DAY`          | `100000`                    | Per-org default function requests per day                   |
+| `DEFAULT_QUOTA_CPU_MS_PER_REQUEST`           | `10`                        | Per-request CPU limit                                       |
 
-| Variable | Default | Description |
-| --- | --- | --- |
-| `ADDR` | `:8080` | HTTP listen address |
-| `DATA_DIR` | `./data` | Directory used for uploaded files, metadata, and the tenant registry |
-| `BASE_URL` | request-derived | Public base URL used in returned links |
-| `ADMIN_TOKEN` | required | Root admin secret for tenant management and token minting |
-| `JWT_SECRET` | unset | Optional HS256 secret enabling the legacy single-tenant routes |
-| `DEFAULT_TTL` | `72h` | Default file lifetime |
-| `MAX_TTL` | `7d` | Maximum accepted upload TTL |
-| `MAX_UPLOAD_BYTES` | `5368709120` | Upload limit in bytes, default 5 GiB |
-| `SWEEP_INTERVAL` | `1m` | Expiry janitor interval |
-
-Durations accept Go duration strings like `30m`, `12h`, `72h`, plus day strings like `3d`.
-
-## Admin Dashboard
-
-Open `/admin` and sign in with the server's `ADMIN_TOKEN`. The dashboard lets the root admin:
-
-- See active file counts, stored bytes, and files expiring within 24 hours
-- Search files by filename, uploader, ID, or tenant; filter by tenant and copy public links
-- Permanently delete individual files, with a typed confirmation
-- Create tenants with optional limits, save their generated secrets, and delete tenants
-- Create upload tokens for tenants or the enabled legacy space
-
-The admin token stays in the current tab's memory; it is not saved to browser storage or cookies. Reloading or signing out clears it. Tenant admin tokens cannot access this dashboard. Use HTTPS when accessing it remotely.
-
-The overview counts completed, unexpired uploads. It does not include expired files awaiting cleanup or uploads still in progress. Tokens are stateless JWTs, so there is no token inventory or individual revocation.
-
-Root-authenticated file APIs use `X-Admin-Token`: `GET /api/admin/overview`, `GET /api/admin/files` (optional `tenant`, `q`, `limit` from 1–100, and nonnegative `offset`), and `DELETE /api/admin/files/<id>?tenant=<name>`. An omitted tenant lists every space; an explicitly empty tenant selects the enabled legacy space. Deletion always requires an explicit tenant.
-
-## Tenants
-
-Tenants are isolated namespaces stored under `DATA_DIR/t/<name>/`, registered in `DATA_DIR/tenants.json`. Each tenant has its own JWT secret (tokens are signed per tenant), its own admin token (can mint tokens for itself only), and optional limits that override the global defaults.
-
-Manage tenants with the CLI (runs against `DATA_DIR` directly):
-
-```sh
-hoard tenant create [--default-ttl 72h] [--max-ttl 7d] [--max-upload-bytes N] <name>
-hoard tenant list
-hoard tenant delete <name>   # also removes all of the tenant's files
-```
-
-Or with the HTTP API, using the root `ADMIN_TOKEN`:
-
-```http
-POST /api/tenants
-X-Admin-Token: <root-admin-token>
-Content-Type: application/json
-
-{"name":"myteam","default_ttl":"72h","max_ttl":"7d","max_upload_bytes":1073741824}
-```
-
-`GET /api/tenants` lists tenants (secrets are never included), and `DELETE /api/tenants/<name>` removes a tenant and all its files. The secrets from the create response are shown only once; losing them means re-creating the tenant.
+Admins can override any quota per organization in the admin panel.
 
 ## API
 
-All tenant-scoped endpoints live under `/t/<tenant>/`. The legacy unprefixed endpoints (`/upload`, `/f/...`, `/api/tokens`) behave identically for the legacy tenant and are only available when `JWT_SECRET` is set.
-
-### Upload Raw Body
-
-```http
-PUT /t/<tenant>/upload/<filename>?ttl=3d&format=text
-Authorization: Bearer <jwt>
-```
-
-The request body is streamed directly to disk. `format=text` returns only the public URL, which is convenient for shell scripts.
-
-### Upload Multipart
-
-```http
-POST /t/<tenant>/upload?ttl=3d
-Authorization: Bearer <jwt>
-Content-Type: multipart/form-data
-```
-
-Use form field `file`.
-
-### Serve File
-
-```http
-GET /t/<tenant>/f/<id>/<filename>
-```
-
-Files are served with `Content-Disposition: inline`, a detected or extension-based `Content-Type`, and range support. A file is only visible under the tenant that uploaded it.
-
-### Mint Token
-
-```http
-POST /t/<tenant>/api/tokens
-X-Admin-Token: <root-or-tenant-admin-token>
-Content-Type: application/json
-
-{"name":"agent-1","days":365}
-```
-
-## Deployment Notes
-
-The compose file binds the service to `127.0.0.1:8787` by default. Put your preferred reverse proxy or tunnel in front of it.
-
-Cloudflare's orange-cloud proxy and most Cloudflare Tunnel setups enforce request body limits that are too small for multi-GB uploads on non-enterprise plans. For large uploads, use a grey-cloud DNS record, direct host/port, or another upload path that bypasses Cloudflare's request body cap. Downloads through Cloudflare are fine.
-
-## Security Model
-
-This is a personal artifact host, not a public anonymous upload service.
-
-Uploads require a valid JWT signed with the tenant's own secret, so a compromised tenant token cannot be used against other tenants. Downloads are public-by-link. Anyone with a file URL can view that file until it expires.
-
-The root `ADMIN_TOKEN` controls tenant creation/deletion and can mint tokens for any tenant; tenant admin tokens can only mint tokens for their own tenant. The tenant registry (`DATA_DIR/tenants.json`) contains per-tenant secrets and is stored with `0600` permissions — protect the data dir accordingly.
-
-Uploaded HTML is intentionally served inline. If you host this on a domain that also carries sensitive cookies or login state, use a separate subdomain for file content.
-
-For internet-facing production use, add rate limiting, per-tenant quotas, abuse monitoring, audit logs, longer IDs, and deletion/revocation endpoints.
-
-## Development
+Everything the panels do goes through the core API at `/_hoard/api/v1`, usable from scripts with an API key:
 
 ```sh
-go test ./...
-go vet ./...
-docker build -t hoard.sharath.page:test .
+curl -H "Authorization: Bearer hrd_…" https://hoard.example.com/_hoard/api/v1/org/usage
 ```
 
-Run locally:
+Reference: [docs/core-api.md](docs/core-api.md). TypeScript client: [`packages/sdk`](packages/sdk).
+
+## Develop
 
 ```sh
-export ADMIN_TOKEN=dev-admin-token-123456789
-go run .
+mise install && pnpm install
+pnpm dev        # http://localhost:3000 — Go server proxying both Vite dev servers with HMR
+pnpm typecheck && pnpm lint && pnpm test && pnpm build
 ```
 
-Create a tenant and mint a local token:
-
-```sh
-go run . tenant create dev
-go run . mint --tenant dev --name dev --days 1
-```
+Layout, conventions and agent notes: [AGENTS.md](AGENTS.md).
 
 ## License
 
-MIT
+[MIT](LICENSE)

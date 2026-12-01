@@ -1,0 +1,60 @@
+---
+name: platform-open-questions
+description: Questions for the user collected while building the platform prototype overnight (2026-12-01/02); answer when back.
+---
+
+# Open questions for the user
+
+Each has the default the agent went with, so work could continue.
+
+1. **Product name / repo.** Still "hoard", in this repo? Default: same repo, new branch, monorepo replaces Go code.
+2. **Connector identity in v1.** Claude Artifacts default to the *viewer's* connectors; internal-tool builders
+   default to *owner/org* credentials. Default taken: v1 ships `org` + `owner` connectors only (API keys,
+   generic OAuth2, remote MCP) through a token-hiding proxy (`env.CONNECTORS`); `viewer` connectors come after
+   per-app hostnames + Access identity exist. Deploying a public app that uses connectors needs an explicit
+   acknowledgement. See `research-connectors.md`.
+3. **Hosted for others?** Nango self-host (ELv2) is fine for running it yourself, grey if hoard becomes a hosted
+   service. Default: don't depend on Nango; build a small OAuth2 broker in Go.
+4. **Hostname scheme (contradicts the brief).** You asked for a wildcard per org (`todo.acme.base`). Behind a
+   Cloudflare Tunnel on the free plan, Universal SSL covers only one level, Total TLS doesn't apply to tunnel
+   hostnames, so nested names need Advanced Certificate Manager ($10/mo) + a cert ordered per org. Default
+   taken: **flat** `<app>-<org>.<apps-domain>` (one wildcard `*.apps-domain`), org parsed from the label.
+   Nested stays possible later as a config option for self-hosters with DNS-01. Confirm?
+5. **Separate apps domain.** Tenant apps on a different registrable domain than the control plane (e.g.
+   `hoardapps.dev` vs `hoard.example.com`) is much safer (separate site for cookies/CSRF). Default: support
+   both; recommend a separate domain in docs; same-domain fallback `*.example.com` + `hoard.example.com`.
+6. **Direct TLS.** Research suggested Caddy on-demand TLS in the image; for a single binary the default taken is
+   in-process **certmagic** on-demand TLS with an `ask` check (same behaviour, no Caddy). Off when behind a
+   tunnel.
+7. **Upload size behind the tunnel.** Cloudflare caps request bodies at 100 MB (Free/Pro). Default: bundle
+   uploads ≤ 100 MB per request; chunked upload later if needed.
+8. **Turso driver.** `tursogo` (Turso engine, pre-1.0, dynamically linked, unpacks a native lib) vs
+   `modernc.org/sqlite` (pure Go, fully static, mature). Same file format. Default: tursogo, per your ask,
+   behind `db.Open` with modernc selectable; Turso's own sync isn't usable for multi-tenant browsers anyway
+   (no row filtering), so the main Turso-specific win is future features. Switch default to modernc?
+9. **macOS.** edge-runtime has no macOS binary since v1.74.3. Default: functions are linux-only; the binary
+   still runs on macOS for static sites + panels, functions return 503 unless `EDGE_RUNTIME_BIN` is set.
+10. **Base image / host OS.** Embedded edge-runtime needs glibc ≥ 2.34 (Debian 12+, Ubuntu 22.04+, RHEL 9+).
+    Docker wrapper uses `distroless/cc-debian13`.
+11. **Foreign keys.** Turso's FK enforcement wasn't verified, so the schema has none and cascades live in Go
+    (ban → sessions deleted, member removal → active org cleared). Default: no FKs until confirmed on both
+    drivers. See `db-drivers.md`.
+12. **Remote Turso.** Only local `file:` databases work; `libsql://` would need tursogo's sync/embedded-replica
+    mode or another driver. Default: local file on the volume. Needed?
+13. **API key powers.** Keys are org-bound and act with the creator's current role, but can't create keys or
+    orgs, switch org, accept invites or use `/admin`. Default as described (`csrf-and-api-keys.md`). Want
+    scoped keys (read-only, deploy-only) later?
+14. **Open sign-up by default.** `SIGNUP_MODE=open`, first account becomes platform admin. A self-hoster who
+    exposes the URL before signing up loses that race to anyone. Default: open; switch the default to `invite`?
+15. **No email.** Invites are links shown in the console; no verification or password-reset emails. Default:
+    no mail. Add optional SMTP (password reset is what users will miss first)?
+16. **Panels on their own hostnames.** Panels call `/_hoard/api/v1` same-origin. On separate hostnames they'd
+    need CORS plus a cross-origin auth handoff (the cookie is host-only on purpose). Default: panels stay on the
+    control-plane host until host routing exists; `VITE_HOARD_API_URL` is the seam.
+17. **Server secret.** None needed yet (tokens are 256-bit random, stored hashed). Access JWTs and signed URLs
+    will need one. Default when that lands: `HOARD_SECRET` env, else auto-generated into `DATA_DIR` (0600).
+18. **Rate limiting behind a proxy.** Limits key on the TCP peer IP; behind a tunnel all clients share it
+    (sign-in is limited per IP+email, so no global lockout, but weaker). Default: no `X-Forwarded-For` trust
+    until a `TRUSTED_PROXIES` setting exists.
+19. **Landing copy** mentions per-org subdomains and access allowlists, which aren't built yet. Default: keep it
+    as product direction. Tone it down until shipped?
