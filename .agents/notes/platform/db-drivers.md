@@ -27,3 +27,5 @@ description: Finding/decision 2026-12-02 — tursogo is the default driver with 
 - The binary is dynamically linked (glibc loader) even with `CGO_ENABLED=0`, via purego. Cross-compiles to
   darwin/arm64 and linux/arm64 fine.
 - Both drivers in one binary: 34 MB stripped; image 91 MB.
+- purego must stay at v0.11 or later (pinned indirect). Older versions segfault the process whenever a Go
+  thread exits in cgo builds once libturso is loaded (`db-shutdown-crash.md`).

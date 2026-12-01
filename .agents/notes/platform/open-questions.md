@@ -117,3 +117,7 @@ Each has the default the agent went with, so work could continue.
     per-invocation call cap or per-connection rate limit. Default as built.
 44. **OAuth callbacks require the same signed-in user who started the flow**, so a CLI-started flow must be
     finished in a browser signed in as that user. Default as built.
+45. **Default DB driver.** The "turso segfault on shutdown" was purego < v0.11 under tursogo. It is fixed by
+    pinning purego v0.11.3 (`db-shutdown-crash.md`). It still shows turso's risk as a default: a native `.so`
+    extracted at runtime, an old purego, and a pre-1.0 driver. Recommendation: default `DB_DRIVER=sqlite`
+    (modernc) and keep `turso` opt-in until tursogo 1.0. Default as built: still `turso` (not switched).
