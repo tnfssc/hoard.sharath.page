@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"hoard.sharath.page/server/internal/access"
 	"hoard.sharath.page/server/internal/auth"
 	"hoard.sharath.page/server/internal/quota"
 	"hoard.sharath.page/server/internal/slug"
@@ -27,9 +28,6 @@ import (
 // KeepDeployments is how many ready deployments (besides the active one) an
 // app keeps for rollback; older ones are pruned from disk.
 const KeepDeployments = 10
-
-// DefaultAccessPolicy is what new apps get: no gate.
-var DefaultAccessPolicy = json.RawMessage(`{"mode":"public"}`)
 
 // Service owns app mutations. All writes for one app are serialized by a
 // per-app lock so single-file edits never lose each other's changes.
@@ -138,7 +136,7 @@ func (s *Service) Create(ctx context.Context, orgID, userID, label, name string)
 		if random {
 			label = RandomLabel()
 		}
-		a := &App{ID: auth.NewID("app"), OrgID: orgID, Label: label, Name: name, AccessPolicy: DefaultAccessPolicy,
+		a := &App{ID: auth.NewID("app"), OrgID: orgID, Label: label, Name: name,
 			CreatedBy: userID, CreatedAt: now, UpdatedAt: now}
 		if a.Name == "" {
 			a.Name = label
@@ -153,6 +151,10 @@ func (s *Service) Create(ctx context.Context, orgID, userID, label, name string)
 				return err
 			}
 			if err := quota.CheckAdd(quota.Usage{Apps: n}, limits, quota.Apps, 1); err != nil {
+				return err
+			}
+			// New apps start with the org's default access policy.
+			if a.AccessPolicy, err = access.OrgDefaultPolicy(ctx, tx, orgID); err != nil {
 				return err
 			}
 			if err := insertApp(ctx, tx, a); err != nil {

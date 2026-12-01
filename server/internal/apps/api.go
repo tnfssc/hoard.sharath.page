@@ -1,11 +1,11 @@
 package apps
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
 
+	"hoard.sharath.page/server/internal/access"
 	"hoard.sharath.page/server/internal/api"
 	"hoard.sharath.page/server/internal/auth"
 )
@@ -275,26 +275,20 @@ func (h *API) deleteFile(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// setAccess stores an access policy: a JSON object with a string "mode"
-// ("public" today; the access gateway defines the rest).
+// setAccess validates and stores an app's access policy (see access.Policy).
 func (h *API) setAccess(w http.ResponseWriter, r *http.Request) error {
 	orgID, err := auth.RequireOrgAdmin(api.PrincipalOf(r))
 	if err != nil {
 		return err
 	}
-	var policy map[string]json.RawMessage
-	if err := api.Decode(r, &policy); err != nil {
+	raw, err := access.ReadPolicy(r)
+	if err != nil {
 		return err
 	}
-	var mode string
-	if err := json.Unmarshal(policy["mode"], &mode); err != nil || mode == "" {
-		return api.Error(http.StatusBadRequest, "invalid_policy", `Access policy needs a string "mode", e.g. {"mode":"public"}.`)
-	}
-	raw, _ := json.Marshal(policy)
 	txid, err := h.svc.SetAccessPolicy(r.Context(), orgID, r.PathValue("id"), raw)
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"accessPolicy": json.RawMessage(raw), "txid": txid})
+	api.WriteJSON(w, http.StatusOK, map[string]any{"accessPolicy": raw, "txid": txid})
 	return nil
 }

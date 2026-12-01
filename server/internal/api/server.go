@@ -29,6 +29,7 @@ type Server struct {
 	limiter *limiter
 	now     func() time.Time
 	extra   []Route
+	revoke  []func(ctx context.Context, tx store.Tx, userID string) error
 }
 
 func New(cfg config.Config, st *store.Store) *Server {
