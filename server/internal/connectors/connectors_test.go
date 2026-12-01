@@ -431,3 +431,47 @@ func testOwnership(t *testing.T, driver string) {
 		t.Fatalf("admin deletes X's: %d", code)
 	}
 }
+
+// GET /apps/{id}/connectors resolves the active deployment's bindings with
+// the runtime's rules and shows connection ids only to those who may see them.
+func TestAppConnectorsStatus(t *testing.T) {
+	h := newHarness(t, db.DriverSQLite)
+	up := newUpstream(t, nil)
+	org := h.secretConn("usr_a", ScopeOrg, "linear", up.URL, "org-token", nil)
+	xConn := h.secretConn("usr_x", ScopeOwner, "github", up.URL, "token-of-x", nil)
+	app := h.newApp("bindings-view")
+	if out := h.mustAPI("usr_y", "GET", "/apps/"+app+"/connectors", nil, 200); out["deploymentId"] != nil || len(out["bindings"].([]any)) != 0 {
+		t.Fatalf("undeployed: %v", out)
+	}
+	h.mustDeploy("usr_x", app, `{"publicData":true,"connectors":{"gh":{"connection":"owner:github","readOnly":true},"lin":{"connection":"org:linear","allow":["POST /graphql"]}}}`)
+	get := func(user string) []map[string]any {
+		t.Helper()
+		var out []map[string]any
+		for _, b := range h.mustAPI(user, "GET", "/apps/"+app+"/connectors", nil, 200)["bindings"].([]any) {
+			out = append(out, b.(map[string]any))
+		}
+		return out
+	}
+	bs := get("usr_y")
+	if len(bs) != 2 || bs[0]["name"] != "gh" || bs[0]["ok"] != true || bs[0]["connectionId"] != nil ||
+		bs[1]["name"] != "lin" || bs[1]["ok"] != true || bs[1]["connectionId"] != org {
+		t.Fatalf("Y's view: %v", bs)
+	}
+	if bs := get("usr_x"); bs[0]["connectionId"] != xConn {
+		t.Fatalf("X's view: %v", bs)
+	}
+	if bs := get("usr_a"); bs[0]["connectionId"] != xConn {
+		t.Fatalf("admin's view: %v", bs)
+	}
+	// X leaves: their deployment's owner binding stops resolving.
+	if _, err := h.st.Write(h.ctx, func(tx store.Tx) error { return store.RemoveMember(h.ctx, tx, orgID, "usr_x") }); err != nil {
+		t.Fatal(err)
+	}
+	bs = get("usr_a")
+	if bs[0]["ok"] != false || bs[0]["error"].(map[string]any)["code"] != "connection_unavailable" || bs[1]["ok"] != true {
+		t.Fatalf("after X left: %v", bs)
+	}
+	if code, _ := h.api("usr_y", "GET", "/apps/app_nope/connectors", nil); code != 404 {
+		t.Fatalf("unknown app: %d", code)
+	}
+}

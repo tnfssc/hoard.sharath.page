@@ -26,7 +26,18 @@ import {
 } from "@hoard/ui/components/ui/sidebar";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { Boxes, ChevronsUpDown, KeyRound, LayoutDashboard, LogOut, Shield, Users } from "lucide-react";
+import {
+  Boxes,
+  ChevronsUpDown,
+  KeyRound,
+  LayoutDashboard,
+  LogOut,
+  Plug,
+  Settings,
+  Shield,
+  UserRound,
+  Users,
+} from "lucide-react";
 import { useEffect, type MouseEvent } from "react";
 
 import { OrgSwitcher } from "@/components/org-switcher";
@@ -41,10 +52,12 @@ const navGroups = [
     ],
   },
   {
-    label: "Manage",
+    label: "Organization",
     items: [
+      { title: "Connectors", to: "/app/connectors", icon: Plug, exact: false },
       { title: "Members", to: "/app/members", icon: Users, exact: false },
       { title: "API keys", to: "/app/api-keys", icon: KeyRound, exact: false },
+      { title: "Settings", to: "/app/settings", icon: Settings, exact: false },
     ],
   },
 ] as const;
@@ -168,6 +181,12 @@ function UserMenu({ me }: { me: Me }) {
               <div className="truncate text-xs text-muted-foreground">{user.email}</div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            <DropdownMenuItem asChild>
+              <Link to="/app/account">
+                <UserRound />
+                Account
+              </Link>
+            </DropdownMenuItem>
             <DropdownMenuItem disabled={signOut.isPending} onSelect={() => signOut.mutate()}>
               <LogOut />
               Sign out

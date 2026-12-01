@@ -47,10 +47,11 @@ legend; columns ≤ 24 px, 2 px gaps, 4 px rounded tops, focusable with tooltips
 Requests = function + static (tooltip splits them). CPU lands when a worker ends
 (`dataplane-metering.md`), so it lags requests. The overview shows the same charts for all apps.
 
+Account page with app sessions, org default policy and the app's connector bindings: `access-console.md`,
+`connectors-console.md`.
+
 ## Not built
 
-- Account page with the user's app sessions (`GET/DELETE /access/sessions`).
-- Org default access policy editor (`GET/PUT /org/access-policy`).
 - Rename in the UI (the collection handler supports it), file browser / single-file edits, KV viewer.
 
 ## Verified (2026-12-02)

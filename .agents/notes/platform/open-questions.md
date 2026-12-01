@@ -152,3 +152,16 @@ Each has the default the agent went with, so work could continue.
     Rename (e.g. `HOARD_API_KEY`)?
 56. **`hoard deploy` writes `<dir>/.hoard.json`** (`{"app","url"}`, never deployed) so redeploys need no flags.
     Default: yes. Fine to write into the user's app directory?
+57. **Connector tables now feed the change log** (pointers, owner id only, never secrets), reversing the earlier
+    "keep them off the org-wide log" call (`decision-connectors-live-shapes.md`). Members' streams skip other
+    members' owner connections. Default as built.
+58. **Signed-in apps is a plain REST query**, not a sync shape (`access-console.md`): no write marks expiry and
+    sign-ins happen on app hosts; it refetches on focus. Add a `my_app_sessions` shape (trigger on
+    `app_sessions`, one log row per app sign-in)? Default: REST.
+59. **Console IA** (`decision-console-ia.md`): Account lives in the user menu, Usage stays on Overview (no
+    page of its own), breadcrumbs start at the org name. Default as built. Want Account in the sidebar or a
+    Usage page?
+60. **Docs links point at GitHub `develop`** (`docs/access.md`, `docs/connectors.md`), like the skill link
+    (46). Default: GitHub. Serve docs from the binary?
+61. **App binding status for non-admins** can lag for owner connections of another deployer (not visible to
+    them, so not on their feed); it refreshes on focus. Default as built.

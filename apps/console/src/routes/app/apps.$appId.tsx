@@ -11,6 +11,7 @@ import { useMemo, useState } from "react";
 
 import { AccessBadge } from "@/components/apps/access-badge";
 import { AccessPolicyCard } from "@/components/apps/access-policy-card";
+import { AppConnectors } from "@/components/apps/app-connectors";
 import { DangerZone } from "@/components/apps/danger-zone";
 import { DeployPanel } from "@/components/apps/deploy-panel";
 import { DeploymentsTable } from "@/components/apps/deployments-table";
@@ -102,6 +103,7 @@ function AppView({ app }: { app: AppRow }) {
       />
       <DeployPanel appId={app.id} />
       <DeploymentsTable app={app} />
+      <AppConnectors app={app} />
       <AppUsage appId={app.id} />
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <AccessPolicyCard key={JSON.stringify(app.accessPolicy)} app={app} canEdit={isAdmin} />

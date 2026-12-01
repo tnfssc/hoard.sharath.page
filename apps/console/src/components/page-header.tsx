@@ -1,5 +1,6 @@
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
+/** The page's h1, which also names the browser tab ("Apps · Hoard"). */
 export function PageHeader({
   title,
   description,
@@ -9,6 +10,13 @@ export function PageHeader({
   description?: ReactNode;
   actions?: ReactNode;
 }) {
+  useEffect(() => {
+    document.title = `${title} · Hoard`;
+    return () => {
+      document.title = "Hoard";
+    };
+  }, [title]);
+
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="space-y-1">

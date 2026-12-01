@@ -24,6 +24,10 @@ JWT for functions (`server/internal/access`, `docs/access.md`, notes `platform/a
 Apps UI built (2026-12-02): live apps/deployments/usage shapes, console app list, create, upload with local
 bundle checks, rollback, access policy, usage charts; admin apps list (`platform/apps-console.md`).
 
+Connectors + Access console built (2026-12-02): live `connections`/`oauth_clients` shapes, Connectors page,
+Account (my connections, signed-in apps), org Settings (default access policy), app binding status, grouped
+navigation (`platform/{connectors-console,access-console,decision-console-ia}.md`).
+
 When a note and the code disagree, the code wins — fix the note in the same change.
 
 ## Stack

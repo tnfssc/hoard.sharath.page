@@ -23,7 +23,7 @@ description: Agent decision 2026-12-02 — HOARD_SECRET / DATA_DIR/hoard.secret 
   - Calls return `connection_unreadable`, telling the owner to update the secret or reconnect.
   - OAuth clients need their secret re-entered.
   - There is no key rotation or re-encryption command yet.
-- **Not in sync:** the connector tables have no `changes` triggers. Owner connection metadata is private, and
-  the change log is org-wide.
+- **Sync:** connector tables feed the change log as pointers only (never a secret column); the shapes apply the
+  REST visibility rule (`decision-connectors-live-shapes.md`).
 - **Process isolation:** the edge-runtime process can't read `DATA_DIR/hoard.secret`, because user workers'
   `allow_read` is only their app dir. The token never crosses into a worker.
