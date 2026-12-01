@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -24,6 +25,49 @@ type DataPlane struct {
 	FnMemoryMB int64
 	// FnWallTimeout bounds one function invocation end to end.
 	FnWallTimeout time.Duration
+	// TrustedProxies are peers (cloudflared, a reverse proxy) whose
+	// X-Forwarded-Proto and CF-Connecting-IP / X-Forwarded-For are believed.
+	// Empty: forwarded headers are ignored.
+	TrustedProxies []netip.Prefix
+}
+
+// TrustedPeer reports whether remoteAddr (ip:port) is a trusted proxy.
+func (d DataPlane) TrustedPeer(remoteAddr string) bool {
+	if len(d.TrustedProxies) == 0 {
+		return false
+	}
+	ap, err := netip.ParseAddrPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := ap.Addr().Unmap()
+	for _, p := range d.TrustedProxies {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+func parseProxies(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, f := range strings.Split(raw, ",") {
+		f = strings.TrimSpace(f)
+		if f == "" {
+			continue
+		}
+		if p, err := netip.ParsePrefix(f); err == nil {
+			out = append(out, p.Masked())
+			continue
+		}
+		ip, err := netip.ParseAddr(f)
+		if err != nil {
+			return nil, fmt.Errorf("TRUSTED_PROXIES must be comma-separated IPs or CIDRs, got %q", f)
+		}
+		ip = ip.Unmap()
+		out = append(out, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	return out, nil
 }
 
 func loadDataPlane(get func(key, def string) string, cfg *Config) []error {
@@ -56,6 +100,11 @@ func loadDataPlane(get func(key, def string) string, cfg *Config) []error {
 		wall = 30 * time.Second
 	}
 	d.FnWallTimeout = wall
+	proxies, err := parseProxies(get("TRUSTED_PROXIES", ""))
+	if err != nil {
+		errs = append(errs, err)
+	}
+	d.TrustedProxies = proxies
 	cfg.DataPlane = d
 	return errs
 }

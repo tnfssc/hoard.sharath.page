@@ -48,6 +48,26 @@ func (s *Signer) CheckKVToken(appID, token string) bool {
 	return hmac.Equal([]byte(token), []byte(s.KVToken(appID)))
 }
 
+// ConnectorsToken returns the credential a deployment's functions use for
+// env.CONNECTORS: "<appID>.<deployID>.<hmac>". It names the deployment so the
+// connector service applies that deployment's hoard.json bindings (and its
+// deployer's owner connections), even while an older version still runs.
+func (s *Signer) ConnectorsToken(appID, deployID string) string {
+	return appID + "." + deployID + "." + s.sig("connectors", appID+"\x00"+deployID)
+}
+
+// CheckConnectorsToken verifies a ConnectorsToken in constant time.
+func (s *Signer) CheckConnectorsToken(token string) (appID, deployID string, ok bool) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
+		return "", "", false
+	}
+	if !hmac.Equal([]byte(parts[2]), []byte(s.sig("connectors", parts[0]+"\x00"+parts[1]))) {
+		return "", "", false
+	}
+	return parts[0], parts[1], true
+}
+
 // AppFromUA returns the app named by the last "ref=" in a User-Agent, if its
 // signature verifies. The runtime appends its stamp after user text, so the
 // last occurrence is the trustworthy one.

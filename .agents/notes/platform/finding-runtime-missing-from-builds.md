@@ -17,4 +17,4 @@ description: Verified 2026-12-02 — pnpm build and the release workflow build h
 - Docker check: image built, container started (`functions="available"`), todo skill example deployed with the
   CLI, `POST`/`GET /api/todos` answered. So Landlock + egress work under Docker's default seccomp profile.
 - `TARGETARCH` picks the blob name; only amd64 was built.
-- Open-questions #31 covers release binaries and `pnpm build`.
+- Open-questions #48 covers release binaries and `pnpm build`.

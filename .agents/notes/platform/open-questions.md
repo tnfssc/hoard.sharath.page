@@ -53,9 +53,11 @@ Each has the default the agent went with, so work could continue.
     control-plane host until host routing exists; `VITE_HOARD_API_URL` is the seam.
 17. **Server secret.** None needed yet (tokens are 256-bit random, stored hashed). Access JWTs and signed URLs
     will need one. Default when that lands: `HOARD_SECRET` env, else auto-generated into `DATA_DIR` (0600).
+    **Built 2026-12-02** with Access (`server-secret-and-proxies.md`).
 18. **Rate limiting behind a proxy.** Limits key on the TCP peer IP; behind a tunnel all clients share it
     (sign-in is limited per IP+email, so no global lockout, but weaker). Default: no `X-Forwarded-For` trust
-    until a `TRUSTED_PROXIES` setting exists.
+    until a `TRUSTED_PROXIES` setting exists. `TRUSTED_PROXIES` now exists (Access uses it); the limiter
+    doesn't yet.
 19. **Landing copy** mentions per-org subdomains and access allowlists, which aren't built yet. Default: keep it
     as product direction. Tone it down until shipped?
 20. **App labels are global, no org suffix.** Any free label or a random one, unique per instance. Enforce
@@ -70,24 +72,68 @@ Each has the default the agent went with, so work could continue.
 26. **Roles.** Members create/deploy/edit/rollback; admins delete apps and set access policies. Restrict
     deploys to admins? Default as built.
 27. **Plain `go build` has no runtime** (static sites only, functions 503). Docker embeds it since 2026-12-02;
-    `pnpm build` and release binaries still don't (#31, `finding-runtime-missing-from-builds.md`).
-28. **Relative imports escape the app** (security): a function can import another app's modules and any readable
+    `pnpm build` and release binaries still don't (#48, `finding-runtime-missing-from-builds.md`).
+28. **Sync: rows re-read, not shipped from triggers.** The feed treats `changes` as row pointers and re-reads
+    each row with the shape's scoped query (`decision-sync-row-pointers.md`). Default: as built. Costs one keyed
+    query per batch per stream; fine for the control plane.
+29. **Sync: one stream per tab.** A stream per collection stalled requests on HTTP/1.1 (6 connections per host);
+    now one multiplexed stream per tab (`decision-sync-one-stream.md`). Many tabs on a plain-HTTP host can
+    still starve. Default: accept; a SharedWorker hub is the fix if it bites. Worth it?
+30. **Sync retention.** 7 days or 100k changes, then `must-refetch` (`decision-sync-retention.md`). Default:
+    fixed constants. Want env knobs?
+31. **Live usage counters.** `fn_requests_today` and API keys' `last_used_at` aren't logged (they change per
+    request and would wake every stream). Default: they refresh only with another change or a reload. Want a
+    throttled live counter (e.g. log at most once a minute per org)?
+32. **Admin user list now live.** Added triggers on `users` (platform-scoped, `org_id = ''`, no secrets) so
+    `admin_users` is live; `sync-seams` previously said users stay off the log by design. Default: logged.
+33. **Access discloses identity to app owners without a consent screen.** Any signed-in hoard user who opens
+    an app whose allowlist matches them (an org can list `@gmail.com`) is signed in silently, and the app's
+    functions learn their email. Cloudflare Access behaves the same. Default: no consent screen. Add one for
+    non-members (remembered per app)?
+34. **Signing out of hoard ends the user's app sessions on every device**, not just this browser's. Other
+    devices that still hold a console session re-enter apps with an invisible redirect, so the cost is a bounce.
+    Default as built (matches "logout revokes every app"). Scope it to the signing-out session instead?
+35. **App logout (`/.hoard/logout`) ends only that app's session**, then shows a page with a "Sign out of
+    hoard" button (POST, CSRF-guarded). Cloudflare's app logout signs out of everything via GET. Default:
+    two steps, so a sibling app can't force a full sign-out with an `<img>`. Make app logout global?
+36. **App session lifetime is fixed at 24 h** (`access.SessionTTL`), not per policy. Default as built; add a
+    per-policy `sessionHours` if needed.
+37. **Access UI and SDK types aren't built** (another agent owns the panels and `packages/sdk`): no console
+    screens for policies or "my app sessions" yet; the API is in `docs/core-api.md`.
+38. **Owner connections follow each deployment's deployer.** If member Y edits one file in X's app, the new
+    deployment uses Y's `owner:*` connections (or fails to deploy when Y has none). Alternative: pin the owner
+    at first deploy and let only that member redeploy. Default: deployer per deployment
+    (`connectors-ownership.md`).
+39. **Org connections are usable by every org app that declares them**, so any member who can deploy can read
+    what `org:linear-main` can. Add a per-connection app allowlist, or require an admin to approve new
+    bindings? Default: no restriction.
+40. **Public apps with connectors only need `"publicData": true`.** Research suggested forcing them read-only
+    too. Default: the acknowledgement only.
+41. **`readOnly` is method + path only.** `"POST /graphql"` with `readOnly` still allows GraphQL mutations.
+    Parse GraphQL operation types for Linear/GitHub? Default: no.
+42. **Admins see members' owner-connection metadata** (name, base URL, status, never secrets) and can delete
+    them. Default as built.
+43. **Connector metering** reuses `usage_daily.subrequests`/`egress_bytes`. There is no dedicated counter,
+    per-invocation call cap or per-connection rate limit. Default as built.
+44. **OAuth callbacks require the same signed-in user who started the flow**, so a CLI-started flow must be
+    finished in a browser signed in as that user. Default as built.
+45. **Relative imports escape the app** (security): a function can import another app's modules and any readable
     `.json` on the host via `../` paths, and boot errors leak host paths. The CLI/validator refuse escaping imports,
     but the server doesn't. Default: documented, not fixed (edge owner). Fix before inviting untrusted users.
     `gotcha-cross-app-module-import.md`.
-29. **Functions may import relative files** (the brief said "no imports"). The runtime loads them, so the skill
+46. **Functions may import relative files** (the brief said "no imports"). The runtime loads them, so the skill
     and validators allow in-app relative imports (helpers in `api/_lib/`) and reject packages. Default: allow.
     `finding-function-imports.md`.
-30. **An app that is only `api/` gets its functions stripped** by the server's top-dir rule. Default: validators
+47. **An app that is only `api/` gets its functions stripped** by the server's top-dir rule. Default: validators
     error (`api_stripped`), server unchanged. Stop stripping when the top dir is `api`?
     `gotcha-api-only-bundle-stripped.md`.
-31. **Release binaries and `pnpm build` lack the function runtime.** Default: Dockerfile fixed (verified);
+48. **Release binaries and `pnpm build` lack the function runtime.** Default: Dockerfile fixed (verified);
     release.yml and `pnpm build` untouched (per-arch blobs; arm64 never run). Embed in releases too?
-32. **Where agents get the skill.** README's paste-in prompt downloads `SKILL.md` + `validate.mjs` from
+49. **Where agents get the skill.** README's paste-in prompt downloads `SKILL.md` + `validate.mjs` from
     raw.githubusercontent.com (needs the repo public). Default: that. Alternative: the server serves a
     version-matched copy (e.g. `/_hoard/skill/`) and `hoard skill install` writes it locally.
-33. **CLI env names collide with the old file host** (`HOARD_URL`/`HOARD_TOKEN`, still exported in your shell with
+50. **CLI env names collide with the old file host** (`HOARD_URL`/`HOARD_TOKEN`, still exported in your shell with
     a JWT). Default: keep the names, detect non-`hrd_` tokens and explain (`gotcha-legacy-hoard-env.md`).
     Rename (e.g. `HOARD_API_KEY`)?
-34. **`hoard deploy` writes `<dir>/.hoard.json`** (`{"app","url"}`, never deployed) so redeploys need no flags.
+51. **`hoard deploy` writes `<dir>/.hoard.json`** (`{"app","url"}`, never deployed) so redeploys need no flags.
     Default: yes. Fine to write into the user's app directory?

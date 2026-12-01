@@ -26,9 +26,9 @@ Codes: `invalid`, `invalid_slug`, `slug_taken`, `unauthenticated`, `invalid_cred
 
 ## Writes and `txid`
 
-Mutations on synced tables (orgs, members, invitations, API keys, quotas) return `"txid": n`, the position in
-the org-scoped `changes` log after the write. The planned sync feed confirms optimistic updates by waiting for
-`txid` (see `.agents/notes/platform/sync-seams.md`).
+Mutations on synced tables (orgs, members, invitations, API keys, quotas, users) return `"txid": n`, the
+position in the `changes` log after the write. A client keeps its optimistic change until the live feed
+reports `up-to-date` at or past that offset (see [Live sync](#live-sync)).
 
 ## Routes
 
@@ -60,7 +60,7 @@ Times are unix milliseconds. Types: `packages/sdk/src/types.ts`.
 | `DELETE /org/api-keys/{id}`     | org admin or owner  | → `{txid}`                                                                                                  |
 | `GET /admin/stats`              | platform admin      | → `{stats}`                                                                                                 |
 | `GET /admin/users`              | platform admin      | → `{users}` (`adminViaEnv` marks `ADMIN_EMAILS`)                                                            |
-| `PATCH /admin/users/{id}`       | platform admin      | `{banned?, banReason?, platformAdmin?}` → `{ok}`; not on yourself                                           |
+| `PATCH /admin/users/{id}`       | platform admin      | `{banned?, banReason?, platformAdmin?}` → `{ok, txid}`; not on yourself                                     |
 | `GET /admin/orgs`               | platform admin      | → `{orgs (with overrides, usage, limits), defaults}`                                                        |
 | `PUT /admin/orgs/{id}/quota`    | platform admin      | `{storageBytes, maxApps, fnRequestsPerDay, cpuMsPerRequest}` (null = default) → `{limits, overrides, txid}` |
 
@@ -92,3 +92,60 @@ public URL (`<label>.<APPS_DOMAIN>`, empty when `APPS_DOMAIN` is unset). The `ho
 
 Bundle errors: `400 invalid_bundle` (unsafe path, link, file/dir clash, no files), `413 too_large`,
 `400 invalid_path`, `403 quota_exceeded` (storage or app count).
+
+## Live sync
+
+Read-only feed of named **shapes** for TanStack DB collections (client: `@hoard/sync`). The scope comes only
+from the session or API key, exactly like the REST routes; nothing in the URL selects an org.
+
+| Shape              | Who            | Key     | Rows                                                                  |
+| ------------------ | -------------- | ------- | --------------------------------------------------------------------- |
+| `members`          | member         | `id`    | `Member` (with user email/name)                                       |
+| `invitations`      | org admin      | `id`    | pending, unexpired `Invitation` (with `url`)                          |
+| `api_keys`         | member         | `id`    | unrevoked `ApiKey` (`lastUsedAt` only as fresh as the last row event) |
+| `org_quotas`       | member         | `orgId` | `{orgId, overrides, limits, updatedAt}`                               |
+| `usage`            | member         | `orgId` | `{orgId, storageBytes, apps, fnRequestsToday, updatedAt}`             |
+| `my_orgs`          | user           | `id`    | `Membership` per org the caller belongs to                            |
+| `admin_users`      | platform admin | `id`    | `AdminUser`                                                           |
+| `admin_orgs`       | platform admin | `id`    | `{...Org, members, usage}`                                            |
+| `admin_org_quotas` | platform admin | `orgId` | `org_quotas` rows of every org, plus `defaults`                       |
+
+Routes:
+
+| Method & path                                     | Response                                                               |
+| ------------------------------------------------- | ---------------------------------------------------------------------- |
+| `GET /sync/{shape}`                               | `{offset, scope, rows}`: the rows now, the log offset read before them |
+| `GET /sync?live=1&s={shape}:{offset}:{scope}&...` | `text/event-stream` for up to 32 shapes (browsers: one stream per tab) |
+| `GET /sync/{shape}?live=1&offset=N&scope=S`       | the same stream for one shape                                          |
+
+Events (`data:` is JSON):
+
+- `change` `{shape, op: "upsert" | "delete", key, value?}`: the row as it is now (or gone). Upserts are
+  idempotent; deletes may name keys the client never had.
+- `up-to-date` `{offset}` with `id: offset`: every shape of the stream has applied the log up to `offset`.
+  Sent after each batch and as a heartbeat every 15 s (under Cloudflare's 100 s response / 125 s idle limits).
+  Apply buffered changes as one transaction here; any `txid <= offset` is confirmed.
+- `must-refetch` `{shape, reason}`: that shape left the stream; load a new snapshot and rejoin. `reason` is
+  `scope` (signed out, banned, role changed, active org switched, not allowed, or the `scope` token is from
+  another principal) or `offset` (behind the retained log, or ahead of it after a database reset).
+
+`EventSource` reconnects send `Last-Event-ID`; the server resumes from it. The change log keeps 7 days, at most
+100k changes (`livesync.DefaultRetention`); older offsets get `must-refetch`.
+
+Access gateway ([docs/access.md](access.md)); policies are `{mode: public|org|allowlist, emails?, orgMembers?}`,
+invalid ones get `400 invalid_policy`:
+
+| Method & path                  | Who       | Body → response                                                                       |
+| ------------------------------ | --------- | ------------------------------------------------------------------------------------- |
+| `PUT /apps/{id}/access`        | org admin | `Policy` → `{accessPolicy, txid}` (normalized)                                        |
+| `GET /org/access-policy`       | member    | → `{accessPolicy}`: default for new apps (`public` when unset)                        |
+| `PUT /org/access-policy`       | org admin | `Policy` → `{accessPolicy, txid}`                                                     |
+| `GET /access/sessions`         | user      | → `{sessions: [{id, appId, appLabel, appName, createdAt, expiresAt, ip, userAgent}]}` |
+| `DELETE /access/sessions/{id}` | user      | → `{ok}`; revokes one of your app sessions                                            |
+| `DELETE /access/sessions`      | user      | → `{ok}`; revokes all your app sessions                                               |
+
+`POST /auth/sign-out` and banning a user also revoke all of that user's app sessions.
+
+Outside the API: `GET /healthz` and `GET /_hoard/healthz` → `{ok}` (database ping). Access pages on the control
+host: `GET /_hoard/access/authorize`, `POST /_hoard/access/sign-out`, `GET /_hoard/access/signed-out`,
+`GET /_hoard/access/certs` (JWKS).

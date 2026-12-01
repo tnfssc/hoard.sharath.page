@@ -41,6 +41,7 @@ Deno.serve(async (req: Request) => {
   const pool = h.get("x-hoard-pool");
   const ref = h.get("x-hoard-ref") ?? "";
   const kvToken = h.get("x-hoard-kv-token") ?? "";
+  const connectorsToken = h.get("x-hoard-connectors-token") ?? "";
   let limits: { cpuSoftMs: number; cpuHardMs: number; memoryMb: number; workerTimeoutMs: number };
   try {
     limits = JSON.parse(h.get("x-hoard-limits") ?? "");
@@ -69,12 +70,12 @@ Deno.serve(async (req: Request) => {
       cpuTimeSoftLimitMs: limits.cpuSoftMs,
       cpuTimeHardLimitMs: limits.cpuHardMs,
       workerTimeoutMs: limits.workerTimeoutMs,
-      envVars: [["HOARD_APP", app], ["HOARD_KV_TOKEN", kvToken]],
+      envVars: [["HOARD_APP", app], ["HOARD_KV_TOKEN", kvToken], ["HOARD_CONNECTORS_TOKEN", connectorsToken]],
       permissions: {
         allow_net: [],
         deny_net: DENY_NET,
         allow_read: [service],
-        allow_env: ["HOARD_APP", "HOARD_KV_TOKEN"],
+        allow_env: ["HOARD_APP", "HOARD_KV_TOKEN", "HOARD_CONNECTORS_TOKEN"],
         allow_write: null,
         allow_run: null,
         allow_ffi: null,

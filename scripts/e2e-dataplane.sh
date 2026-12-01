@@ -120,6 +120,12 @@ export default async function () {
   }
 }
 EOF
+cat >"$WORK/app/api/redir.js" <<'EOF'
+export default function (req) {
+  const to = new URL(req.url).searchParams.get("to") ?? "/";
+  return new Response(null, { status: 302, headers: { location: to } });
+}
+EOF
 sed -i "s/PORT_PLACEHOLDER/$PORT/g" "$WORK/app/api/ssrf.js" "$WORK/app/api/escape.js"
 tar -czf "$WORK/app.tar.gz" -C "$WORK" app
 
@@ -203,6 +209,14 @@ case "$esc" in *connected*) die "node:net escaped the sandbox: $esc" ;; esac
 ok "SSRF blocked: loopback, mapped IPv6, metadata, DNS->loopback, private https, Deno.connect, custom HTTP clients, node:net"
 echo "       node:net: $(echo "$esc" | cut -c1-140)"
 echo "$ssrf" | jq -r 'to_entries[] | "       \(.key): \(.value)"' | cut -c1-150
+
+# A function's redirect goes to the visitor as-is; hoard must not follow it
+# (that would fetch the target from hoard's own network, past the egress block).
+for to in "http://127.0.0.1:$PORT/_hoard/api/v1/me" "http://169.254.169.254/" "/relative/path"; do
+  hdr="$("${APP[@]}" -o /dev/null -w '%{http_code} %{redirect_url}' --max-time 5 "$U/api/redir?to=$(jq -rn --arg v "$to" '$v|@uri')")"
+  case "$hdr" in "302 "*) ;; *) die "redirect to $to was followed or failed: $hdr" ;; esac
+done
+ok "function redirects pass through to the visitor (not followed server-side)"
 
 # --- single-file update + rollback
 cat >"$WORK/index2.html" <<'EOF'

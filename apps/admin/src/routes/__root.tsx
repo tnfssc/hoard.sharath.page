@@ -6,9 +6,10 @@ import type { QueryClient } from "@tanstack/react-query";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Outlet, createRootRouteWithContext } from "@tanstack/react-router";
 import { ShieldAlert } from "lucide-react";
+import { useEffect } from "react";
 
 import { AdminHeader } from "@/components/admin-header";
-import { meQuery, signInHref } from "@/lib/hoard";
+import { followPrincipal, meQuery, signInHref } from "@/lib/hoard";
 
 export interface RouterContext {
   queryClient: QueryClient;
@@ -39,6 +40,7 @@ function Root() {
 
 function Gate() {
   const { data: me } = useSuspenseQuery(meQuery);
+  useEffect(() => followPrincipal(me), [me]);
   if (!me.user?.platformAdmin) return <NotAuthorized />;
   return (
     <div className="flex min-h-svh flex-col">

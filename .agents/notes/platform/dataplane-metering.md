@@ -15,8 +15,8 @@ description: Agent decision 2026-12-02 — usage_daily columns and their meaning
 | `static_requests` | static file hits | gateway |
 | `wall_ms` | function time | measured in Go |
 | `cpu_ms` | CPU time | edge-runtime event worker |
-| `egress_bytes` | response bytes to visitors (static + functions) + bytes moved by subrequests | gateway + egress proxy |
-| `subrequests` | outbound requests | egress proxy |
+| `egress_bytes` | response bytes to visitors (static + functions) + bytes moved by subrequests | gateway + egress proxy + connector proxy |
+| `subrequests` | outbound requests, incl. connector calls that reached the upstream | egress proxy + connector proxy |
 
 - **CPU:** `Shutdown`, `UncaughtException` and `BootFailure` events carry cumulative `cpu_time_used` per worker.
   - The event worker reports only the growth per `execution_id`, batched each second to

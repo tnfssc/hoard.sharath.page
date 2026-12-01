@@ -12,6 +12,7 @@ import (
 
 	"hoard.sharath.page/server/internal/auth"
 	"hoard.sharath.page/server/internal/config"
+	"hoard.sharath.page/server/internal/livesync"
 	"hoard.sharath.page/server/internal/store"
 )
 
@@ -29,11 +30,24 @@ type Server struct {
 	limiter *limiter
 	now     func() time.Time
 	extra   []Route
+	feed    *livesync.Feed
+	revoke  []func(ctx context.Context, tx store.Tx, userID string) error
 }
 
 func New(cfg config.Config, st *store.Store) *Server {
-	return &Server{cfg: cfg, st: st, limiter: newLimiter(10, time.Minute), now: time.Now}
+	s := &Server{cfg: cfg, st: st, limiter: newLimiter(10, time.Minute), now: time.Now}
+	s.feed = livesync.New(st, livesync.CoreShapes(livesync.Env{
+		BaseURL:       cfg.BaseURL.String(),
+		IsAdminEmail:  cfg.IsAdminEmail,
+		QuotaDefaults: cfg.QuotaDefaults,
+		Now:           func() time.Time { return s.now() },
+	})...)
+	return s
 }
+
+// Sync is the live sync feed: register data-plane shapes on it, and run its
+// log compaction with Sync().Run(ctx).
+func (s *Server) Sync() *livesync.Feed { return s.feed }
 
 func (s *Server) cookieName() string {
 	// __Host- pins the cookie to this exact host, path / and HTTPS, so tenant
@@ -87,10 +101,12 @@ func (s *Server) Handler() http.Handler {
 	route("GET /admin/orgs", s.adminOrgs)
 	route("PUT /admin/orgs/{id}/quota", s.adminSetQuota)
 
+	route("GET /sync", s.syncMux)
+	route("GET /sync/{shape}", s.sync)
+
 	// Seams for work being designed in parallel. Each will mount here:
 	//   /apps, /apps/{id}/deploy   app bundles (data plane)
 	//   /domains                   custom hostnames + TLS
-	//   /sync/{table}[/live]       snapshot + SSE feed over `changes`
 	//   /connectors                third-party OAuth connections
 	for _, rt := range s.extra {
 		route(rt.Pattern, rt.Handler)
@@ -143,7 +159,7 @@ func (s *Server) withPrincipal(next http.Handler) http.Handler {
 		var p *auth.Principal
 		var err error
 		if h := r.Header.Get("Authorization"); h != "" {
-			p, err = s.principalFromKey(r.Context(), h)
+			p, err = s.principalFromKey(r.Context(), h, true)
 			if err != nil {
 				writeErr(w, r, &apiError{http.StatusUnauthorized, "unauthenticated", "Invalid API key."})
 				return
@@ -159,7 +175,22 @@ func (s *Server) withPrincipal(next http.Handler) http.Handler {
 	})
 }
 
-func (s *Server) principalFromKey(ctx context.Context, header string) (*auth.Principal, error) {
+// resolve re-reads the caller from r's credentials without side effects (no
+// cookie renewal, no key touch). Long-lived sync streams use it to notice a
+// sign-out, ban, role change or org switch.
+func (s *Server) resolve(ctx context.Context, r *http.Request) (*auth.Principal, error) {
+	if h := r.Header.Get("Authorization"); h != "" {
+		return s.principalFromKey(ctx, h, false)
+	}
+	c, err := r.Cookie(s.cookieName())
+	if err != nil || c.Value == "" {
+		return nil, nil
+	}
+	return s.principalFromSession(ctx, nil, c.Value)
+}
+
+// principalFromKey resolves a bearer API key; touch records its use.
+func (s *Server) principalFromKey(ctx context.Context, header string, touch bool) (*auth.Principal, error) {
 	key, err := auth.ParseBearer(header)
 	if err != nil {
 		return nil, err
@@ -183,7 +214,7 @@ func (s *Server) principalFromKey(ctx context.Context, header string) (*auth.Pri
 		return nil, err
 	}
 	now := s.now().UnixMilli()
-	if k.LastUsedAt == nil || now-*k.LastUsedAt > time.Minute.Milliseconds() {
+	if touch && (k.LastUsedAt == nil || now-*k.LastUsedAt > time.Minute.Milliseconds()) {
 		if _, err := s.st.Write(ctx, func(tx store.Tx) error { return store.TouchAPIKey(ctx, tx, k.ID, now) }); err != nil {
 			return nil, err
 		}
@@ -191,12 +222,16 @@ func (s *Server) principalFromKey(ctx context.Context, header string) (*auth.Pri
 	return p, nil
 }
 
+// principalFromSession resolves a session cookie. With w == nil it only
+// reads: no cookie clearing, no sliding renewal.
 func (s *Server) principalFromSession(ctx context.Context, w http.ResponseWriter, token string) (*auth.Principal, error) {
 	db := s.st.DB()
 	now := s.now()
 	sess, err := store.SessionByID(ctx, db, auth.HashToken(token), now.UnixMilli())
 	if errors.Is(err, store.ErrNotFound) {
-		s.clearCookie(w)
+		if w != nil {
+			s.clearCookie(w)
+		}
 		return nil, nil
 	}
 	if err != nil {
@@ -222,7 +257,7 @@ func (s *Server) principalFromSession(ctx context.Context, w http.ResponseWriter
 	}
 	// Sliding expiry: renew once less than half the lifetime remains.
 	ttl := s.cfg.SessionTTL.Milliseconds()
-	if sess.ExpiresAt-now.UnixMilli() < ttl/2 {
+	if w != nil && sess.ExpiresAt-now.UnixMilli() < ttl/2 {
 		exp := now.UnixMilli() + ttl
 		if _, err := s.st.Write(ctx, func(tx store.Tx) error {
 			return store.ExtendSession(ctx, tx, sess.ID, exp, now.UnixMilli())

@@ -119,6 +119,9 @@ Server settings are environment variables:
 | `ADMIN_EMAILS`                      | —                                            | Comma-separated emails that are always platform admins                     |
 | `SIGNUP_MODE`                       | `open`                                       | `open`, or `invite` (only with an invitation link; first account allowed)  |
 | `SESSION_TTL`                       | `720h`                                       | Console session lifetime (sliding), at least `1h`                          |
+| `HOARD_SECRET`                      | generated into `$DATA_DIR/hoard.secret`      | ≥ 32 chars; signs Access state cookies and identity JWTs                   |
+| `TRUSTED_PROXIES`                   | —                                            | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted (tunnels)      |
+| `CONNECTORS_ALLOW_PRIVATE`          | —                                            | `1` lets connectors reach private addresses; dev and tests only            |
 | `DEFAULT_QUOTA_STORAGE_BYTES`       | `1073741824`                                 | Per-org storage (active deployments + KV)                                  |
 | `DEFAULT_QUOTA_MAX_APPS`            | `10`                                         | Per-org app count                                                          |
 | `DEFAULT_QUOTA_FN_REQUESTS_PER_DAY` | `100000`                                     | Per-org function requests per UTC day                                      |

@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"hoard.sharath.page/server/internal/access"
 	"hoard.sharath.page/server/internal/auth"
 	"hoard.sharath.page/server/internal/quota"
 	"hoard.sharath.page/server/internal/slug"
@@ -27,9 +28,6 @@ import (
 // KeepDeployments is how many ready deployments (besides the active one) an
 // app keeps for rollback; older ones are pruned from disk.
 const KeepDeployments = 10
-
-// DefaultAccessPolicy is what new apps get: no gate.
-var DefaultAccessPolicy = json.RawMessage(`{"mode":"public"}`)
 
 // Service owns app mutations. All writes for one app are serialized by a
 // per-app lock so single-file edits never lose each other's changes.
@@ -45,7 +43,26 @@ type Service struct {
 
 	cache *cache
 	now   func() time.Time
+	hooks []DeployHook
 }
+
+// DeployCheck is what a deploy hook sees: the app, the new deployment's id,
+// the deploying member and the deployment's final file tree.
+type DeployCheck struct {
+	App          *App
+	DeploymentID string
+	UserID       string
+	Dir          string
+}
+
+// DeployHook runs inside the transaction that records a new deployment
+// (bundle, file edit or file delete; not rollbacks, which reactivate an
+// already-checked deployment). An error aborts the deploy; a *UserError is
+// shown to the deployer.
+type DeployHook func(ctx context.Context, tx store.Tx, d DeployCheck) error
+
+// OnDeploy registers a hook. Call before serving.
+func (s *Service) OnDeploy(h DeployHook) { s.hooks = append(s.hooks, h) }
 
 // NewService creates the service; root is DATA_DIR/apps.
 func NewService(st *store.Store, root string, defaults quota.Limits, reserved func(string) bool) (*Service, error) {
@@ -138,7 +155,7 @@ func (s *Service) Create(ctx context.Context, orgID, userID, label, name string)
 		if random {
 			label = RandomLabel()
 		}
-		a := &App{ID: auth.NewID("app"), OrgID: orgID, Label: label, Name: name, AccessPolicy: DefaultAccessPolicy,
+		a := &App{ID: auth.NewID("app"), OrgID: orgID, Label: label, Name: name,
 			CreatedBy: userID, CreatedAt: now, UpdatedAt: now}
 		if a.Name == "" {
 			a.Name = label
@@ -153,6 +170,10 @@ func (s *Service) Create(ctx context.Context, orgID, userID, label, name string)
 				return err
 			}
 			if err := quota.CheckAdd(quota.Usage{Apps: n}, limits, quota.Apps, 1); err != nil {
+				return err
+			}
+			// New apps start with the org's default access policy.
+			if a.AccessPolicy, err = access.OrgDefaultPolicy(ctx, tx, orgID); err != nil {
 				return err
 			}
 			if err := insertApp(ctx, tx, a); err != nil {
@@ -421,6 +442,11 @@ func (s *Service) commit(ctx context.Context, orgID, userID, appID, depID, stagi
 		}
 		if err := s.checkStorage(ctx, tx, a, size); err != nil {
 			return err
+		}
+		for _, h := range s.hooks {
+			if err := h(ctx, tx, DeployCheck{App: a, DeploymentID: depID, UserID: userID, Dir: final}); err != nil {
+				return err
+			}
 		}
 		// Keep created_at strictly increasing per app so "previous" is exact.
 		var last int64
