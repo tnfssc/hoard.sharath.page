@@ -22,14 +22,16 @@ directory (`dist/`), with any functions copied into `dist/api/`.
 2. **Log in** with an API key. The user creates it in the hoard console (**API keys** page) and gives you the key
    (`hrd_...`) and the server URL (the console's address). Don't print the key back.
    ```bash
+   env | grep -o '^HOARD_[A-Z_]*'                                        # stale vars? see below
    printf '%s\n' "$KEY" | hoard login --url https://hoard.example.com   # token on stdin stays out of shell history
    hoard whoami                                                          # server, user, org
    ```
-   The login is stored in `~/.config/hoard/config.json` (0600). `HOARD_URL` and `HOARD_TOKEN` env vars override
-   it, which is handy in CI. An API key belongs to one org and acts with its creator's role there.
-   - The old hoard file host used the same variable names with non-`hrd_` tokens. If `hoard` reports
-     `HOARD_TOKEN in the environment is not a hoard API key`, run commands with them unset:
-     `env -u HOARD_URL -u HOARD_TOKEN hoard ...` (or `unset HOARD_URL HOARD_TOKEN` in your shell).
+   The login is stored in `~/.config/hoard/config.json` (0600). `HOARD_URL` and `HOARD_TOKEN` in the environment
+   **override** it (handy in CI). The old hoard file host used those same names, with tokens that don't start with
+   `hrd_`, plus `HOARD_TENANT` (ignored now: the org comes from the key). If the check above lists
+   `HOARD_URL`/`HOARD_TOKEN` that aren't for this server, `unset HOARD_URL HOARD_TOKEN HOARD_TENANT` in the shell you
+   run `hoard` from (or prefix each command with `env -u HOARD_URL -u HOARD_TOKEN`); `hoard` also refuses a
+   non-`hrd_` `HOARD_TOKEN` with a message saying so. An API key belongs to one org and acts with its creator's role.
 
 Every command takes `--json` (one JSON document on stdout, errors included). Exit codes: 0 ok, 1 failure, 2 usage,
 3 invalid bundle, 4 auth, 5 not found, 6 quota or size limit, 7 label taken.
@@ -78,7 +80,12 @@ export default async function (req, env, ctx) {
 ```
 
 `export default { async fetch(req, env, ctx) { ... } }` works too. `ctx.waitUntil(promise)` keeps work going after
-the response.
+the response, for things nobody waits on (logging, a cache warm-up). **`await` every KV write that the next request
+reads** (a counter, a just-created item); a write left to `waitUntil` may land after the browser's next request.
+
+Redirects pass through to the browser, with absolute or relative `Location`:
+`return new Response(null, { status: 302, headers: { location: target } })`. `Response.redirect()` needs an absolute
+URL (`Response.redirect(new URL("/", req.url), 302)`).
 
 - **Imports:** only relative imports of files in the app (`import { json } from "./_lib/json.js"`, also
   `../`, `import()` with a literal path, and `import data from "./data.json" with { type: "json" }`). Bare names
@@ -108,7 +115,19 @@ const keys = await env.KV.list({ prefix: "todo:" }); // array of key strings, so
 ```
 
 Each call is a round trip (it doesn't use CPU time, but it adds latency); fetch many keys with `Promise.all`. There
-are no transactions: two requests updating the same key race, so prefer one key per item over one big array.
+are no transactions: two requests doing get-then-put on the same key can lose an update. So:
+
+- **One key per item** (`link:<code>`, `todo:<id>`), listed by prefix, never one big JSON array that every write
+  rewrites.
+- **Counters:** keep them in their own key, separate from the item, and accept that simultaneous hits can drop a
+  count (exact counts need one key per event, e.g. `click:<code>:<time>-<random>`, counted with `list`).
+
+```js
+// one item, one counter, both awaited
+await env.KV.put(`link:${code}`, JSON.stringify({ code, url, created: Date.now() }));
+const n = Number((await env.KV.get(`clicks:${code}`)) ?? "0") + 1;
+await env.KV.put(`clicks:${code}`, String(n));
+```
 
 ### Limits
 
@@ -129,7 +148,8 @@ image processing or big loops.
 
 ### Access and visitor identity
 
-New apps are public. An org admin can restrict one to org members or an email allowlist:
+New apps get the org's default policy (public unless an admin changed it; `hoard access <app>` shows it). An org
+admin can restrict an app to org members or an email allowlist:
 
 ```bash
 hoard access todo org                                              # members of the app's org
@@ -137,21 +157,45 @@ hoard access todo allowlist --emails ana@example.com,@example.org  # people / wh
 hoard access todo public
 ```
 
-Visitors then sign in with their hoard account before reaching the app, and requests that reach your files and
-functions carry a `Hoard-Access-Jwt-Assertion` header: a signed JWT whose payload includes the visitor's `email` and
-user id (`sub`). The header exists only on protected apps; hoard removes any copy sent by the client. Read it in a
-function like this:
+On a protected app, visitors sign in with their hoard account first (page loads redirect to sign-in; a `fetch()`
+without a valid session gets `401 {"error":{"code":"access_required"}}`, so reload the page on 401). Requests that
+get through carry the visitor's identity; hoard strips any client-sent copies, so functions can trust them as-is:
 
 ```js
-function visitor(req) {
-  const jwt = req.headers.get("hoard-access-jwt-assertion");
-  if (!jwt) return null; // public app
-  const b64 = jwt.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
-  return JSON.parse(atob(b64)); // { email, sub, ... }
+export default async function (req) {
+  const email = req.headers.get("hoard-access-authenticated-user-email"); // null on public apps
+  return Response.json({ email }); // also: hoard-access-authenticated-user-id, hoard-access-jwt-assertion (signed JWT)
 }
 ```
 
-Sign-in flow, all claims and signature verification: [docs/access.md](https://github.com/tnfssc/hoard.sharath.page/blob/develop/docs/access.md).
+- Public apps get none of these headers: show "not signed in" rather than failing.
+- The page itself can't read request headers, so expose identity through a function (`/api/me`) and fetch it.
+- `/.hoard/` paths on the app host are hoard's (e.g. link to `/.hoard/logout` for sign-out); cookies named
+  `hoard_*` are hoard's too.
+- Testing a protected app with curl fails with a redirect to sign-in: check it in a signed-in browser, or test while
+  it is public and switch access afterwards.
+
+Claims, JWT verification (JWKS) and the sign-in flow:
+[docs/access.md](https://github.com/tnfssc/hoard.sharath.page/blob/develop/docs/access.md).
+
+### Connectors: calling third-party APIs with stored credentials
+
+Functions have no secrets. To call an API that needs a token (GitHub, Linear, Slack, any REST API), the user (or an
+org admin) stores a **connection** in the console, and the app declares it in a `hoard.json` file at the app root
+(read by the server on deploy, never served; different from the CLI's `.hoard.json`):
+
+```json
+{ "connectors": { "gh": { "connection": "owner:github", "allow": ["GET /user", "GET /repos/"] } } }
+```
+
+```js
+const res = await env.CONNECTORS.gh.fetch("/user"); // hoard adds the credential; the token never reaches your code
+```
+
+Public apps that declare connectors also need `"publicData": true` in `hoard.json`. Deploy errors
+(`invalid_manifest`, `connection_not_found`, `public_data_required`) and call errors (`ConnectorError` with a `code`)
+are listed in [docs/connectors.md](https://github.com/tnfssc/hoard.sharath.page/blob/develop/docs/connectors.md).
+Don't invent connection names: ask the user which connection to use.
 
 ## Worked example: todo list
 
@@ -318,17 +362,18 @@ hoard deploy todo --app todo --create     # first deploy: creates the app "todo"
 - The label becomes the hostname: 3-40 characters, `a-z`, `0-9`, single hyphens, starting with a letter, unique on
   the whole server. Without `--app`, `--create` picks a random label.
 
-Verify against the live app before telling the user it works (`URL` is what deploy printed):
+Verify against the live app before telling the user it works. Use the URL `deploy` printed (also in `.hoard.json`
+and `hoard apps list`); don't build it yourself, the scheme, port and apps domain depend on the server:
 
 ```bash
-URL=https://todo.apps.example.com
+URL=https://todo.apps.example.com   # exactly what deploy printed, without the trailing slash
 curl -fsS "$URL/" | head -c 200
 curl -fsS -X POST "$URL/api/todos" -H 'content-type: application/json' -d '{"text":"try hoard"}'
 curl -fsS "$URL/api/todos"
 ```
 
-A protected app answers these with a sign-in redirect instead; check it in a signed-in browser, or test while it is
-still public.
+A protected app answers these with a sign-in redirect (pages) or `401 access_required` (API calls) instead; check
+it in a signed-in browser, or test while it is still public.
 
 ## Change, roll back, delete
 
@@ -343,9 +388,13 @@ hoard apps list                                     # all apps in the org, with 
 hoard apps delete todo --yes                        # gone: files, deployments and KV data
 ```
 
+- Argument order is `hoard put <app> <path-in-app> <local-file>`: where it goes, then where it comes from (`-` reads
+  stdin).
 - `put` checks a function's imports against the deployed files and its syntax first. Edits are live on the next
   request. After several `put`s, run a full `hoard deploy` so the directory and the live app match.
-- Rollback switches files and functions instantly; KV data is not rolled back.
+- Rollback switches files and functions instantly; KV data is not rolled back. **Your local directory doesn't
+  change**: after a rollback it no longer matches the live app, and the next `hoard deploy` ships the local files
+  again. Revert the local edit too (or tell the user) if the rollback is meant to stick.
 - Deleting an app and changing access need an org admin; any member can deploy, put and roll back.
 
 ## Troubleshooting
@@ -373,6 +422,10 @@ hoard apps delete todo --yes                        # gone: files, deployments a
 | 503 `functions_unavailable`                                                       | Server built without the function runtime (or on macOS)               | Tell the user; static files still work                                                |
 | 405 `Static files accept GET and HEAD only`                                       | POST to a static path                                                 | Send writes to `/api/...`                                                             |
 | `fetch` to localhost/private IP fails (403 or connect error)                      | Egress is public-internet only                                        | Call public endpoints                                                                 |
+| `401 {"error":{"code":"access_required"}}` from `/api/...`                        | Protected app, no (or expired) app session                            | Reload the page in a signed-in browser; curl can't sign in                            |
+| Identity headers are `null`                                                       | App is public                                                         | `hoard access <app> org` (org admin), or handle "not signed in"                       |
+| Deploy `400 invalid_manifest` / `connection_not_found` / `public_data_required`   | `hoard.json` connectors                                               | See docs/connectors.md; ask the user for the right connection                         |
+| `ConnectorError` thrown from `env.CONNECTORS.x.fetch`                             | hoard-side connector failure; `err.code` says which                   | See docs/connectors.md                                                                |
 
 ## Without the binary
 

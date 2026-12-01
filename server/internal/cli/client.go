@@ -142,6 +142,9 @@ func mapAPIError(e *apiErr) error {
 	case "invalid_bundle", "invalid_path", "too_many_files":
 		ce.code = ExitInvalid
 		ce.hint = "run hoard validate <dir> to see what the server rejects"
+	case "invalid_manifest", "connection_not_found", "public_data_required":
+		ce.code = ExitInvalid
+		ce.hint = "hoard.json declares connectors the server can't use; see docs/connectors.md and ask the user which connection to bind"
 	case "no_previous":
 		ce.code = ExitNotFound
 		ce.hint = "there is no older deployment; hoard deployments <app> lists them"

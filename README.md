@@ -9,13 +9,16 @@ A self-hostable little cloud, like a mini Cloudflare **Workers + Pages + Access*
   the public internet.
 - **Access:** per-app policies (public, org members, email allowlist); signed-in visitors' identity reaches your code
   as a signed header. See [docs/access.md](docs/access.md).
+- **Connectors:** functions call third-party APIs through `env.CONNECTORS` with credentials hoard holds; the token
+  never enters the isolate. See [docs/connectors.md](docs/connectors.md).
 - **Orgs and quotas:** users belong to organizations; a console manages apps, members, invitations and API keys; an
   admin panel manages users, orgs and quotas.
 - **Built for coding agents:** the [`hoard-app` skill](skills/hoard-app/SKILL.md) teaches an agent to write an app,
   validate it locally and deploy it in one shot.
 
-> **Status:** core, apps, functions, KV, deployments, metering and the CLI work. Custom domains, live sync and
-> connectors are next. The previous file host lives in [`legacy/go/`](legacy/go/).
+> **Status:** core, apps, functions, KV, deployments, metering, Access, connectors (API keys and OAuth2), live sync
+> for the panels and the CLI work. Custom domains and MCP connectors are next. The previous file host lives in
+> [`legacy/go/`](legacy/go/).
 
 ## Quick start
 
