@@ -34,10 +34,11 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
-      # format:check, typecheck (incl. go vet), lint (incl. gofmt), test (incl.
+      # `pnpm run ci` (bare `pnpm ci` is pnpm's clean install): format:check,
+      # typecheck (incl. go vet), lint (incl. gofmt), test (incl.
       # go test ./... on both DB drivers), build.
       - name: Check
-        run: pnpm ci
+        run: pnpm run ci
 
   e2e-binary:
     name: Data-plane e2e (release binary)
