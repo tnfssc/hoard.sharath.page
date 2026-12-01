@@ -1,3 +1,20 @@
 .env
+.env.*
+!.env.example
 data/
-host
+.data/
+.tmp/
+node_modules/
+dist/
+.turbo/
+*.tsbuildinfo
+coverage/
+apps/*/src/routeTree.gen.ts.bak
+
+# Panel builds embedded into the Go binary (written by scripts/embed-panels.mjs).
+server/internal/sysapps/dist/*/*
+!server/internal/sysapps/dist/*/.gitkeep
+!server/internal/sysapps/dist/
+
+# Legacy Go binary
+legacy/go/host

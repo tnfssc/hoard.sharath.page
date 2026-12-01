@@ -1,0 +1,32 @@
+{
+  "valid": [
+    "acme",
+    "acme-labs",
+    "a1b2",
+    "abc",
+    "team-42",
+    "abcdefghijabcdefghijabcdefghijabcdefghij"
+  ],
+  "invalid": [
+    "",
+    "ab",
+    "Acme",
+    "1acme",
+    "-acme",
+    "acme-",
+    "ac--me",
+    "ac_me",
+    "ac me",
+    "admin",
+    "www",
+    "abcdefghijabcdefghijabcdefghijabcdefghijk",
+    "acmé"
+  ],
+  "fromName": [
+    { "name": "Acme Labs", "slug": "acme-labs" },
+    { "name": "  Hello,   World!! ", "slug": "hello-world" },
+    { "name": "42 Things", "slug": "things" },
+    { "name": "Café Ünïcode", "slug": "caf-n-code" },
+    { "name": "---", "slug": "" }
+  ]
+}
