@@ -18,3 +18,6 @@ server/internal/sysapps/dist/*/*
 
 # Legacy Go binary
 legacy/go/host
+
+# edge-runtime blobs embedded with -tags edgeruntime (scripts/fetch-edge-runtime.sh).
+server/internal/edge/blob/*.zst

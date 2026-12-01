@@ -1,0 +1,103 @@
+// hoard main service for Supabase edge-runtime. Go proxies every function
+// call here with X-Hoard-* headers naming the generated entry module, the
+// app and the limits; this service creates (or reuses) a user worker for that
+// app/deployment/function and forwards the request with its public URL.
+// Only Go knows HOARD_EDGE_SECRET, so nothing else can drive this service.
+
+const SECRET = Deno.env.get("HOARD_EDGE_SECRET") ?? "";
+
+// Literal hosts user code may not name. Names resolving to private addresses
+// are stopped by the egress proxy; raw sockets by the Landlock policy Go
+// applies to this process.
+const DENY_NET = [
+  "127.0.0.1", "localhost", "0.0.0.0", "[::1]", "[::]",
+  "169.254.169.254", "[fd00:ec2::254]", "metadata.google.internal",
+];
+
+// Idle workers hold ~12 MB each; retire them after a minute.
+setInterval(() => {
+  EdgeRuntime.userWorkers.tryCleanupIdleWorkers(60_000).catch(() => {});
+}, 30_000);
+
+function fail(status: number, code: string, message: string): Response {
+  return new Response(JSON.stringify({ error: { code, message } }), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8", "x-hoard-error": code },
+  });
+}
+
+Deno.serve(async (req: Request) => {
+  const url = new URL(req.url);
+  if (url.pathname === "/_hoard/health") return Response.json({ ok: true });
+  const h = req.headers;
+  if (!SECRET || h.get("x-hoard-secret") !== SECRET) return fail(403, "forbidden", "forbidden");
+
+  const entry = h.get("x-hoard-entry");
+  const service = h.get("x-hoard-service");
+  const app = h.get("x-hoard-app") ?? "";
+  const org = h.get("x-hoard-org") ?? "";
+  const deploy = h.get("x-hoard-deploy") ?? "";
+  const publicURL = h.get("x-hoard-url");
+  const pool = h.get("x-hoard-pool");
+  const ref = h.get("x-hoard-ref") ?? "";
+  const kvToken = h.get("x-hoard-kv-token") ?? "";
+  let limits: { cpuSoftMs: number; cpuHardMs: number; memoryMb: number; workerTimeoutMs: number };
+  try {
+    limits = JSON.parse(h.get("x-hoard-limits") ?? "");
+  } catch {
+    return fail(400, "bad_request", "missing limits");
+  }
+  if (!entry || !service || !publicURL || !pool) return fail(400, "bad_request", "missing X-Hoard-* headers");
+
+  const headers = new Headers();
+  for (const [k, v] of h) if (!k.startsWith("x-hoard-")) headers.append(k, v);
+  const hasBody = req.method !== "GET" && req.method !== "HEAD";
+  const inner = new Request(publicURL, { method: req.method, headers, body: hasBody ? req.body : null });
+  EdgeRuntime.applySupabaseTag(req, inner);
+
+  let worker;
+  try {
+    worker = await EdgeRuntime.userWorkers.create({
+      servicePath: service,
+      maybeEntrypoint: "file://" + entry,
+      poolKey: pool,
+      forceCreate: false,
+      noModuleCache: false,
+      noNpm: true,
+      allowRemoteModules: false,
+      memoryLimitMb: limits.memoryMb,
+      cpuTimeSoftLimitMs: limits.cpuSoftMs,
+      cpuTimeHardLimitMs: limits.cpuHardMs,
+      workerTimeoutMs: limits.workerTimeoutMs,
+      envVars: [["HOARD_APP", app], ["HOARD_KV_TOKEN", kvToken]],
+      permissions: {
+        allow_net: [],
+        deny_net: DENY_NET,
+        allow_read: [service],
+        allow_env: ["HOARD_APP", "HOARD_KV_TOKEN"],
+        allow_write: null,
+        allow_run: null,
+        allow_ffi: null,
+        allow_sys: null,
+      },
+      context: { projectRef: ref, otel: { "hoard.app": app, "hoard.org": org, "hoard.deploy": deploy } },
+    });
+  } catch (e) {
+    // Boot errors are the user's own syntax/import errors; hide server paths.
+    const msg = String((e as Error)?.message ?? e).replaceAll(service + "/", "").replaceAll(service, "");
+    return fail(500, "boot_error", "Function failed to start: " + msg);
+  }
+  try {
+    return await worker.fetch(inner);
+  } catch (e) {
+    const name = (e as Error)?.name ?? "";
+    const msg = String((e as Error)?.message ?? e);
+    if (name === "WorkerResourceExhausted" || /resource limit/i.test(msg)) {
+      return fail(503, "limit_exceeded", "Function exceeded its CPU or memory limit and was stopped.");
+    }
+    if (name === "WorkerRequestCancelled" || /cancel/i.test(msg)) {
+      return fail(503, "cancelled", "Function was stopped before it answered.");
+    }
+    return fail(500, "worker_error", "Function failed: " + msg.replaceAll(service + "/", ""));
+  }
+});

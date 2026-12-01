@@ -1,0 +1,87 @@
+// Package dataplane assembles tenant app hosting (apps service, metering,
+// egress proxy, function runtime, host gateway) and mounts its core-API routes,
+// so cmd/hoard only needs a few lines to wire it in.
+package dataplane
+
+import (
+	"context"
+	"crypto/rand"
+	"log/slog"
+	"net"
+	"net/http"
+	"path/filepath"
+	"time"
+
+	"hoard.sharath.page/server/internal/access"
+	"hoard.sharath.page/server/internal/api"
+	"hoard.sharath.page/server/internal/apps"
+	"hoard.sharath.page/server/internal/config"
+	"hoard.sharath.page/server/internal/edge"
+	"hoard.sharath.page/server/internal/egress"
+	"hoard.sharath.page/server/internal/gateway"
+	"hoard.sharath.page/server/internal/metering"
+	"hoard.sharath.page/server/internal/store"
+)
+
+// DataPlane is the running data plane.
+type DataPlane struct {
+	Gateway *gateway.Gateway
+	Runtime *edge.Runtime
+	Meter   *metering.Meter
+	proxyLn net.Listener
+}
+
+// Setup builds the data plane and mounts /apps and /usage routes on core.
+// Call before core.Handler(). Background work stops when ctx ends.
+func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Server) (*DataPlane, error) {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	signer := egress.NewSigner(key)
+	gw := &gateway.Gateway{Cfg: cfg, Access: access.AllowAll{}, Signer: signer}
+	svc, err := apps.NewService(st, filepath.Join(cfg.DataDir, "apps"), cfg.QuotaDefaults, gw.ReservedLabel)
+	if err != nil {
+		return nil, err
+	}
+	meter := metering.New(st)
+	go meter.Run(ctx, 5*time.Second)
+
+	// The egress proxy listens on loopback; it is the only address the
+	// function runtime may connect to.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	rt := edge.New(edge.Options{DataDir: cfg.DataDir, Bin: cfg.EdgeRuntimeBin, ProxyAddr: ln.Addr().String()})
+	gw.Apps, gw.Runtime, gw.Meter = svc, rt, meter
+	proxy := &egress.Proxy{Signer: signer, Internal: gw.Internal(), OnUsage: gw.OnEgress}
+	go func() {
+		if err := proxy.Serve(ln); err != nil && ctx.Err() == nil {
+			slog.Error("egress proxy stopped", "err", err)
+		}
+	}()
+
+	core.Mount(apps.NewAPI(svc, gw.URLFor).Routes()...)
+	core.Mount(meter.Routes()...)
+
+	fn := "available (starts on first call)"
+	if err := rt.Available(); err != nil {
+		fn = err.Error()
+	}
+	slog.Info("data plane ready", "apps_domain", cfg.AppsDomain, "control_host", cfg.ControlHost,
+		"egress_proxy", ln.Addr().String(), "functions", fn)
+	return &DataPlane{Gateway: gw, Runtime: rt, Meter: meter, proxyLn: ln}, nil
+}
+
+// Handler routes app hosts to the data plane and everything else to control.
+func (d *DataPlane) Handler(control http.Handler) http.Handler { return d.Gateway.Router(control) }
+
+// Close stops the runtime and the proxy and flushes usage.
+func (d *DataPlane) Close() {
+	d.Runtime.Close()
+	d.proxyLn.Close()
+	if err := d.Meter.Flush(context.Background()); err != nil {
+		slog.Warn("flush usage", "err", err)
+	}
+}
