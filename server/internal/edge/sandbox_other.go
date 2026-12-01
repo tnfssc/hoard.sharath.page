@@ -7,8 +7,13 @@ import (
 	"os/exec"
 )
 
-// launch starts cmd without a network sandbox (no Landlock off Linux).
-func launch(cmd *exec.Cmd, _ []uint16) (*process, error, error) {
+// launch starts cmd without a network sandbox (no Landlock off Linux), so it
+// refuses when the sandbox is required.
+func launch(cmd *exec.Cmd, _ []uint16, require bool) (*process, error, error) {
+	sbErr := errors.New("landlock is linux-only")
+	if require {
+		return nil, sbErr, errSandboxRequired
+	}
 	p := &process{cmd: cmd, done: make(chan struct{})}
 	if err := cmd.Start(); err != nil {
 		return nil, nil, err
@@ -17,7 +22,7 @@ func launch(cmd *exec.Cmd, _ []uint16) (*process, error, error) {
 		p.err = cmd.Wait()
 		close(p.done)
 	}()
-	return p, errors.New("landlock is linux-only"), nil
+	return p, sbErr, nil
 }
 
 func (p *process) kill() {

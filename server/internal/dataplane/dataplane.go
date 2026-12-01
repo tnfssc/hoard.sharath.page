@@ -80,7 +80,8 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 	if err != nil {
 		return nil, err
 	}
-	rt := edge.New(edge.Options{DataDir: cfg.DataDir, Bin: cfg.EdgeRuntimeBin, ProxyAddr: ln.Addr().String()})
+	rt := edge.New(edge.Options{DataDir: cfg.DataDir, Bin: cfg.EdgeRuntimeBin, ProxyAddr: ln.Addr().String(),
+		RequireSandbox: cfg.FnSandboxRequired})
 	gw.Apps, gw.Runtime, gw.Meter = svc, rt, meter
 	conns, err := connectors.Setup(cfg, st, svc, core, signer, func(org, app string, bytes int64) {
 		meter.Add(org, app, metering.Counters{Subrequests: 1, EgressBytes: bytes})

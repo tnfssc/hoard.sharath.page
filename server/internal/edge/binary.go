@@ -14,6 +14,9 @@ import (
 // ErrUnavailable means this build cannot run functions on this platform.
 var ErrUnavailable = errors.New("edge-runtime unavailable")
 
+// errSandboxRequired: launch refused to start the runtime unconfined.
+var errSandboxRequired = errors.New("network sandbox required")
+
 var (
 	extractOnce sync.Once
 	extracted   string
@@ -35,7 +38,12 @@ func binaryPath(override, dataDir string) (string, error) {
 		return override, nil
 	}
 	if len(embeddedZst) == 0 {
-		return "", fmt.Errorf("%w: this hoard build has no embedded edge-runtime for %s/%s; set EDGE_RUNTIME_BIN to an edge-runtime v1.80 binary",
+		if runtime.GOOS != "linux" {
+			// edge-runtime has had no non-Linux release since v1.74.3.
+			return "", fmt.Errorf("%w: functions need Linux (edge-runtime ships no %s build); run hoard on Linux or in Docker. Static files and the panels work here",
+				ErrUnavailable, runtime.GOOS)
+		}
+		return "", fmt.Errorf("%w: this hoard build has no embedded edge-runtime for %s/%s; use a release binary or the Docker image, or set EDGE_RUNTIME_BIN to an edge-runtime v1.80 binary",
 			ErrUnavailable, runtime.GOOS, runtime.GOARCH)
 	}
 	extractOnce.Do(func() { extracted, extractErr = extract(dataDir) })

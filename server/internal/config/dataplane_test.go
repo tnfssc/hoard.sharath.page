@@ -13,7 +13,7 @@ func TestDataPlaneDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.AppsDomain != "hoard.localhost" || cfg.ControlHost != "localhost" || cfg.FnMemoryMB != 128 || cfg.FnWallTimeout != 30*time.Second {
+	if cfg.AppsDomain != "hoard.localhost" || cfg.ControlHost != "localhost" || cfg.FnMemoryMB != 128 || cfg.FnWallTimeout != 30*time.Second || !cfg.FnSandboxRequired {
 		t.Fatalf("dev defaults: %+v", cfg.DataPlane)
 	}
 	cfg, err = load(map[string]string{"BASE_URL": "https://hoard.example.com"})
@@ -27,12 +27,16 @@ func TestDataPlaneDefaults(t *testing.T) {
 	if err != nil || cfg.AppsDomain != "apps.example.com" || cfg.ControlHost != "console.example.com" {
 		t.Fatalf("explicit: %+v %v", cfg.DataPlane, err)
 	}
+	if cfg, err := load(map[string]string{"FN_SANDBOX": "Optional"}); err != nil || cfg.FnSandboxRequired {
+		t.Fatalf("FN_SANDBOX=optional: %+v %v", cfg.DataPlane, err)
+	}
 	for _, bad := range []map[string]string{
 		{"APPS_DOMAIN": "https://x.com"},
 		{"CONTROL_HOST": "x.com:80"},
 		{"FN_MEMORY_MB": "1"},
 		{"FN_WALL_TIMEOUT": "1ms"},
 		{"TRUSTED_PROXIES": "nope"},
+		{"FN_SANDBOX": "off"},
 	} {
 		if _, err := load(bad); err == nil {
 			t.Fatalf("accepted %v", bad)
