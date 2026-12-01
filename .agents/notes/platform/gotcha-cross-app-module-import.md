@@ -5,7 +5,8 @@ description: Verified 2026-12-02, not fixed — a function's relative import can
 
 # Relative imports escape the app (security, open)
 
-**Status:** found 2026-12-02 while probing imports for the hoard-app skill. Not fixed; owner of
+**Status:** found 2026-12-02 while probing imports for the hoard-app skill; still reproduces after the Access
+and connectors merge (29bdf41). Not fixed; owner of
 `server/internal/edge` should decide (open-questions #45).
 
 - The worker's `servicePath` is `DATA_DIR/apps/<app_id>` and `allow_read` lists it, but module graph loading
