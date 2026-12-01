@@ -48,10 +48,6 @@ type cachedLimits struct {
 	exp time.Time
 }
 
-// Control-plane session cookie names (api.Server.cookieName). Never forwarded
-// to tenant code, even though browsers shouldn't send them to app hosts.
-var controlCookies = map[string]bool{"hoard_session": true, "__Host-hoard_session": true}
-
 // hostname lowercases r.Host and strips the port and a trailing dot.
 func hostname(hostport string) string {
 	h := hostport
@@ -122,27 +118,74 @@ func jsonErr(w http.ResponseWriter, status int, code, msg string) {
 	fmt.Fprintf(w, "{\"error\":{\"code\":%q,\"message\":%q}}\n", code, msg)
 }
 
-// sanitize drops internal headers and control-plane cookies from a request
-// bound for tenant code or files.
-func sanitize(r *http.Request) {
+// stripHeaders drops client-sent internal and identity headers before the
+// access check, which may then set trusted Hoard-Access-* headers itself.
+func stripHeaders(r *http.Request) {
 	for k := range r.Header {
-		if strings.HasPrefix(strings.ToLower(k), "x-hoard-") {
+		l := strings.ToLower(k)
+		if strings.HasPrefix(l, "x-hoard-") || strings.HasPrefix(l, "hoard-access-") {
 			delete(r.Header, k)
 		}
 	}
-	if cs := r.Cookies(); len(cs) > 0 {
-		var keep []string
-		for _, c := range cs {
-			if !controlCookies[c.Name] {
-				keep = append(keep, c.Name+"="+c.Value)
-			}
+}
+
+// stripCookies drops hoard's own cookies (control session, app session,
+// handshake state) from a request bound for tenant code or files. Runs after
+// the access check, which reads the app session cookie.
+func stripCookies(r *http.Request) {
+	cs := r.Cookies()
+	if len(cs) == 0 {
+		return
+	}
+	var keep []string
+	for _, c := range cs {
+		if !access.IsHoardCookie(c.Name) {
+			keep = append(keep, c.Name+"="+c.Value)
 		}
-		r.Header.Del("Cookie")
-		if len(keep) > 0 {
-			r.Header.Set("Cookie", strings.Join(keep, "; "))
+	}
+	r.Header.Del("Cookie")
+	if len(keep) > 0 {
+		r.Header.Set("Cookie", strings.Join(keep, "; "))
+	}
+}
+
+// cookieGuard drops Set-Cookie headers for hoard's cookie names from tenant
+// responses, so an app can't plant or fixate its own visitors' sessions.
+type cookieGuard struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (c *cookieGuard) filter() {
+	if c.wrote {
+		return
+	}
+	c.wrote = true
+	h := c.ResponseWriter.Header()
+	vs := h.Values("Set-Cookie")
+	if len(vs) == 0 {
+		return
+	}
+	h.Del("Set-Cookie")
+	for _, v := range vs {
+		name, _, _ := strings.Cut(v, "=")
+		if !access.IsHoardCookie(strings.TrimSpace(name)) {
+			h.Add("Set-Cookie", v)
 		}
 	}
 }
+
+func (c *cookieGuard) WriteHeader(code int) {
+	c.filter()
+	c.ResponseWriter.WriteHeader(code)
+}
+
+func (c *cookieGuard) Write(b []byte) (int, error) {
+	c.filter()
+	return c.ResponseWriter.Write(b)
+}
+
+func (c *cookieGuard) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // countingWriter counts response body bytes for egress metering.
 type countingWriter struct {
@@ -159,7 +202,7 @@ func (c *countingWriter) Write(b []byte) (int, error) {
 func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string) {
-	sanitize(r)
+	stripHeaders(r)
 	site, err := g.Apps.SiteByLabel(r.Context(), label)
 	if errors.Is(err, store.ErrNotFound) {
 		plain(w, http.StatusNotFound, "No app is deployed at this address.")
@@ -171,9 +214,10 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string)
 		return
 	}
 	a := site.App
-	if !g.Access.Check(w, r, access.App{ID: a.ID, OrgID: a.OrgID, Label: a.Label, Policy: a.AccessPolicy}) {
+	if !g.Access.Check(w, r, access.App{ID: a.ID, OrgID: a.OrgID, Label: a.Label, Name: a.Name, Policy: a.AccessPolicy}) {
 		return
 	}
+	stripCookies(r)
 	if site.DeployDir == "" {
 		plain(w, http.StatusNotFound, "This app has no deployment yet.")
 		return
@@ -183,7 +227,7 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string)
 		plain(w, http.StatusNotFound, "Not found.")
 		return
 	}
-	cw := &countingWriter{ResponseWriter: w}
+	cw := &countingWriter{ResponseWriter: &cookieGuard{ResponseWriter: w}}
 	if len(segs) > 0 && segs[0] == "api" {
 		g.serveFunction(cw, r, site, segs[1:])
 		return

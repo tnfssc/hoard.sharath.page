@@ -235,14 +235,9 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) error {
-	if p := principal(r); p != nil && p.SessionID != "" {
-		if _, err := s.st.Write(r.Context(), func(tx store.Tx) error {
-			return store.DeleteSession(r.Context(), tx, p.SessionID)
-		}); err != nil {
-			return err
-		}
+	if err := s.EndSession(w, r, principal(r)); err != nil {
+		return err
 	}
-	s.clearCookie(w)
 	return okNil(w, map[string]any{"ok": true})
 }
 

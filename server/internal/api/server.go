@@ -31,6 +31,7 @@ type Server struct {
 	now     func() time.Time
 	extra   []Route
 	feed    *livesync.Feed
+	revoke  []func(ctx context.Context, tx store.Tx, userID string) error
 }
 
 func New(cfg config.Config, st *store.Store) *Server {

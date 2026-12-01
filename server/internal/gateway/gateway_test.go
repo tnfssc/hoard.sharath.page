@@ -205,12 +205,29 @@ func TestSanitize(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
 	r.Header.Set("X-Hoard-Secret", "x")
 	r.Header.Set("X-Hoard-KV-Token", "y")
-	r.Header.Set("Cookie", "hoard_session=a; __Host-hoard_session=b; theme=dark")
-	sanitize(r)
-	if r.Header.Get("X-Hoard-Secret") != "" || r.Header.Get("X-Hoard-KV-Token") != "" {
-		t.Fatal("internal headers kept")
+	r.Header.Set("Hoard-Access-Authenticated-User-Email", "spoof@example.com")
+	r.Header.Set("Hoard-Access-Jwt-Assertion", "forged")
+	r.Header.Set("Cookie", "hoard_session=a; __Host-hoard_session=b; theme=dark; hoard_app=c; __Host-hoard_app=d; hoard_state_abc=e; __Host-hoard_state_x=f; hoardish=g")
+	stripHeaders(r)
+	stripCookies(r)
+	for _, h := range []string{"X-Hoard-Secret", "X-Hoard-KV-Token", "Hoard-Access-Authenticated-User-Email", "Hoard-Access-Jwt-Assertion"} {
+		if r.Header.Get(h) != "" {
+			t.Fatalf("%s kept", h)
+		}
 	}
-	if c := r.Header.Get("Cookie"); c != "theme=dark" {
+	if c := r.Header.Get("Cookie"); c != "theme=dark; hoardish=g" {
 		t.Fatalf("cookie = %q", c)
+	}
+}
+
+func TestCookieGuard(t *testing.T) {
+	rec := httptest.NewRecorder()
+	g := &cookieGuard{ResponseWriter: rec}
+	g.Header().Add("Set-Cookie", "__Host-hoard_app=planted; Path=/; Secure")
+	g.Header().Add("Set-Cookie", "hoard_session=x")
+	g.Header().Add("Set-Cookie", "cart=1; Path=/")
+	g.WriteHeader(200)
+	if got := rec.Result().Header.Values("Set-Cookie"); len(got) != 1 || got[0] != "cart=1; Path=/" {
+		t.Fatalf("Set-Cookie = %q", got)
 	}
 }
