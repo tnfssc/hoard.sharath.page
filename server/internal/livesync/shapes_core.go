@@ -18,10 +18,11 @@ type Env struct {
 	IsAdminEmail  func(email string) bool
 	QuotaDefaults quota.Limits
 	Now           func() time.Time
+	// AppURL is an app's public URL from its label ("" when app hosting is off).
+	AppURL func(label string) string
 }
 
-// CoreShapes are the control-plane shapes. Add data-plane tables with one
-// OrgSQL line each (see Feed.Register).
+// CoreShapes are the control-plane shapes; AppShapes holds the data plane's.
 func CoreShapes(env Env) []Shape {
 	return []Shape{
 		// Org-scoped.

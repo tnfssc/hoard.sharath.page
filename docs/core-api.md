@@ -71,17 +71,24 @@ Outside the API: `GET /healthz` and `GET /_hoard/healthz` → `{ok}` (database p
 Read-only feed of named **shapes** for TanStack DB collections (client: `@hoard/sync`). The scope comes only
 from the session or API key, exactly like the REST routes; nothing in the URL selects an org.
 
-| Shape              | Who            | Key     | Rows                                                                  |
-| ------------------ | -------------- | ------- | --------------------------------------------------------------------- |
-| `members`          | member         | `id`    | `Member` (with user email/name)                                       |
-| `invitations`      | org admin      | `id`    | pending, unexpired `Invitation` (with `url`)                          |
-| `api_keys`         | member         | `id`    | unrevoked `ApiKey` (`lastUsedAt` only as fresh as the last row event) |
-| `org_quotas`       | member         | `orgId` | `{orgId, overrides, limits, updatedAt}`                               |
-| `usage`            | member         | `orgId` | `{orgId, storageBytes, apps, fnRequestsToday, updatedAt}`             |
-| `my_orgs`          | user           | `id`    | `Membership` per org the caller belongs to                            |
-| `admin_users`      | platform admin | `id`    | `AdminUser`                                                           |
-| `admin_orgs`       | platform admin | `id`    | `{...Org, members, usage}`                                            |
-| `admin_org_quotas` | platform admin | `orgId` | `org_quotas` rows of every org, plus `defaults`                       |
+| Shape              | Who            | Key         | Rows                                                                                                                       |
+| ------------------ | -------------- | ----------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `members`          | member         | `id`        | `Member` (with user email/name)                                                                                            |
+| `invitations`      | org admin      | `id`        | pending, unexpired `Invitation` (with `url`)                                                                               |
+| `api_keys`         | member         | `id`        | unrevoked `ApiKey` (`lastUsedAt` only as fresh as the last row event)                                                      |
+| `org_quotas`       | member         | `orgId`     | `{orgId, overrides, limits, updatedAt}`                                                                                    |
+| `usage`            | member         | `orgId`     | `{orgId, storageBytes, apps, fnRequestsToday, updatedAt}`                                                                  |
+| `my_orgs`          | user           | `id`        | `Membership` per org the caller belongs to                                                                                 |
+| `admin_users`      | platform admin | `id`        | `AdminUser`                                                                                                                |
+| `admin_orgs`       | platform admin | `id`        | `{...Org, members, usage}`                                                                                                 |
+| `admin_org_quotas` | platform admin | `orgId`     | `org_quotas` rows of every org, plus `defaults`                                                                            |
+| `apps`             | member         | `id`        | `App` + `url`, `activeDeployment {id, createdAt, size, fileCount}`, `today {requests, staticRequests, cpuMs, egressBytes}` |
+| `deployments`      | member         | `id`        | ready `Deployment`s of the org's apps (pruned ones leave); active = app's `activeDeploymentId`                             |
+| `usage_daily`      | member         | `appId/day` | `{appId, day, requests, staticRequests, wallMs, cpuMs, egressBytes, subrequests}`, last 31 UTC days                        |
+| `admin_apps`       | platform admin | `id`        | `apps` rows of every org (join `admin_orgs` on `orgId`)                                                                    |
+
+Usage rows (`usage_daily`, `today` on apps) are announced at most once a minute per app and day (first change at
+once, the rest when the minute ends); counters themselves land every 5 s and REST reads are exact.
 
 Routes:
 
