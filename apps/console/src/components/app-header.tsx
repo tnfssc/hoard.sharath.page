@@ -12,13 +12,16 @@ import { useLiveQuery } from "@tanstack/react-db";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Fragment, useMemo } from "react";
 
-import { useLive } from "@/lib/live";
+import { useActiveMembership, useLive } from "@/lib/live";
 
 const LABELS: Record<string, string> = {
   app: "Overview",
   apps: "Apps",
   members: "Members",
   "api-keys": "API keys",
+  connectors: "Connectors",
+  settings: "Settings",
+  account: "Account",
   orgs: "Organizations",
   new: "New",
 };
@@ -37,10 +40,15 @@ export function AppHeader() {
   const { apps } = useLive();
   const appList = useLiveQuery((q) => q.from({ a: apps }));
   const appLabels = useMemo(() => new Map((appList.data ?? []).map((a) => [a.id, a.label])), [appList.data]);
+  // Deeper pages hang off the org ("Acme / Apps / todo"); the overview itself reads "Overview".
+  const orgName = useActiveMembership()?.name;
   const crumbs = segments.map((segment, index) => ({
     href: `/${segments.slice(0, index + 1).join("/")}`,
     isLast: index === segments.length - 1,
-    label: appLabels.get(segment) ?? (segment.startsWith("app_") ? "App" : labelFor(segment)),
+    label:
+      index === 0 && segments.length > 1 && orgName
+        ? orgName
+        : (appLabels.get(segment) ?? (segment.startsWith("app_") ? "App" : labelFor(segment))),
     linkable: !NO_PAGE.has(segment),
   }));
 

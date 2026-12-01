@@ -14,8 +14,11 @@ import { Route as AppRouteImport } from './routes/app'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as AppIndexRouteImport } from './routes/app/index'
+import { Route as AppAccountRouteImport } from './routes/app/account'
 import { Route as AppApiKeysRouteImport } from './routes/app/api-keys'
+import { Route as AppConnectorsRouteImport } from './routes/app/connectors'
 import { Route as AppMembersRouteImport } from './routes/app/members'
+import { Route as AppSettingsRouteImport } from './routes/app/settings'
 import { Route as InviteIdRouteImport } from './routes/invite.$id'
 import { Route as AppAppsIndexRouteImport } from './routes/app/apps.index'
 import { Route as AppAppsAppIdRouteImport } from './routes/app/apps.$appId'
@@ -46,14 +49,29 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
+const AppAccountRoute = AppAccountRouteImport.update({
+  id: '/account',
+  path: '/account',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppApiKeysRoute = AppApiKeysRouteImport.update({
   id: '/api-keys',
   path: '/api-keys',
   getParentRoute: () => AppRoute,
 } as any)
+const AppConnectorsRoute = AppConnectorsRouteImport.update({
+  id: '/connectors',
+  path: '/connectors',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppMembersRoute = AppMembersRouteImport.update({
   id: '/members',
   path: '/members',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppSettingsRoute = AppSettingsRouteImport.update({
+  id: '/settings',
+  path: '/settings',
   getParentRoute: () => AppRoute,
 } as any)
 const InviteIdRoute = InviteIdRouteImport.update({
@@ -82,8 +100,11 @@ export interface FileRoutesByFullPath {
   '/app': typeof AppRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/app/account': typeof AppAccountRoute
   '/app/api-keys': typeof AppApiKeysRoute
+  '/app/connectors': typeof AppConnectorsRoute
   '/app/members': typeof AppMembersRoute
+  '/app/settings': typeof AppSettingsRoute
   '/invite/$id': typeof InviteIdRoute
   '/app/': typeof AppIndexRoute
   '/app/apps/$appId': typeof AppAppsAppIdRoute
@@ -94,8 +115,11 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/app/account': typeof AppAccountRoute
   '/app/api-keys': typeof AppApiKeysRoute
+  '/app/connectors': typeof AppConnectorsRoute
   '/app/members': typeof AppMembersRoute
+  '/app/settings': typeof AppSettingsRoute
   '/invite/$id': typeof InviteIdRoute
   '/app': typeof AppIndexRoute
   '/app/apps/$appId': typeof AppAppsAppIdRoute
@@ -108,8 +132,11 @@ export interface FileRoutesById {
   '/app': typeof AppRouteWithChildren
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
+  '/app/account': typeof AppAccountRoute
   '/app/api-keys': typeof AppApiKeysRoute
+  '/app/connectors': typeof AppConnectorsRoute
   '/app/members': typeof AppMembersRoute
+  '/app/settings': typeof AppSettingsRoute
   '/invite/$id': typeof InviteIdRoute
   '/app/': typeof AppIndexRoute
   '/app/apps/$appId': typeof AppAppsAppIdRoute
@@ -123,8 +150,11 @@ export interface FileRouteTypes {
     | '/app'
     | '/sign-in'
     | '/sign-up'
+    | '/app/account'
     | '/app/api-keys'
+    | '/app/connectors'
     | '/app/members'
+    | '/app/settings'
     | '/invite/$id'
     | '/app/'
     | '/app/apps/$appId'
@@ -135,8 +165,11 @@ export interface FileRouteTypes {
     | '/'
     | '/sign-in'
     | '/sign-up'
+    | '/app/account'
     | '/app/api-keys'
+    | '/app/connectors'
     | '/app/members'
+    | '/app/settings'
     | '/invite/$id'
     | '/app'
     | '/app/apps/$appId'
@@ -148,8 +181,11 @@ export interface FileRouteTypes {
     | '/app'
     | '/sign-in'
     | '/sign-up'
+    | '/app/account'
     | '/app/api-keys'
+    | '/app/connectors'
     | '/app/members'
+    | '/app/settings'
     | '/invite/$id'
     | '/app/'
     | '/app/apps/$appId'
@@ -202,6 +238,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/account': {
+      id: '/app/account'
+      path: '/account'
+      fullPath: '/app/account'
+      preLoaderRoute: typeof AppAccountRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/api-keys': {
       id: '/app/api-keys'
       path: '/api-keys'
@@ -209,11 +252,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppApiKeysRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/connectors': {
+      id: '/app/connectors'
+      path: '/connectors'
+      fullPath: '/app/connectors'
+      preLoaderRoute: typeof AppConnectorsRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/members': {
       id: '/app/members'
       path: '/members'
       fullPath: '/app/members'
       preLoaderRoute: typeof AppMembersRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/settings': {
+      id: '/app/settings'
+      path: '/settings'
+      fullPath: '/app/settings'
+      preLoaderRoute: typeof AppSettingsRouteImport
       parentRoute: typeof AppRoute
     }
     '/invite/$id': {
@@ -248,8 +305,11 @@ declare module '@tanstack/react-router' {
 }
 
 interface AppRouteChildren {
+  AppAccountRoute: typeof AppAccountRoute
   AppApiKeysRoute: typeof AppApiKeysRoute
+  AppConnectorsRoute: typeof AppConnectorsRoute
   AppMembersRoute: typeof AppMembersRoute
+  AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
   AppAppsAppIdRoute: typeof AppAppsAppIdRoute
   AppOrgsNewRoute: typeof AppOrgsNewRoute
@@ -257,8 +317,11 @@ interface AppRouteChildren {
 }
 
 const AppRouteChildren: AppRouteChildren = {
+  AppAccountRoute: AppAccountRoute,
   AppApiKeysRoute: AppApiKeysRoute,
+  AppConnectorsRoute: AppConnectorsRoute,
   AppMembersRoute: AppMembersRoute,
+  AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
   AppAppsAppIdRoute: AppAppsAppIdRoute,
   AppOrgsNewRoute: AppOrgsNewRoute,

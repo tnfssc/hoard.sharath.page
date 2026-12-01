@@ -2,11 +2,13 @@ import {
   createHoardClient,
   type ApiKey,
   type AppRow,
+  type Connection,
   type Deployment,
   type Invitation,
   type Me,
   type Member,
   type Membership,
+  type OAuthClient,
   type OrgQuotaRow,
   type TxResult,
   type UsageDailyRow,
@@ -32,6 +34,24 @@ export const meQuery = queryOptions({ queryKey: ["me"], queryFn: () => hoard.me(
 export const configQuery = queryOptions({ queryKey: ["config"], queryFn: () => hoard.config(), staleTime: 60_000 });
 export const invitationQuery = (id: string) =>
   queryOptions({ queryKey: ["invitation", id], queryFn: () => hoard.invitations.get(id) });
+export const orgPolicyQuery = queryOptions({
+  queryKey: ["org-access-policy"],
+  queryFn: () => hoard.access.orgPolicy(),
+});
+// App sessions have no sync shape (expiry is no write); refetched on focus.
+export const appSessionsQuery = queryOptions({ queryKey: ["access-sessions"], queryFn: () => hoard.access.sessions() });
+export const presetsQuery = queryOptions({
+  queryKey: ["connector-presets"],
+  queryFn: () => hoard.connectors.presets(),
+  staleTime: Infinity,
+});
+/**
+ * An app's hoard.json bindings, resolved. The key carries what the answer
+ * depends on that the console sees live (active deployment, policy,
+ * connections), so a change there refetches it.
+ */
+export const appConnectorsQuery = (appId: string, depends: string) =>
+  queryOptions({ queryKey: ["app-connectors", appId, depends], queryFn: () => hoard.connectors.appStatus(appId) });
 
 /**
  * Live collections over the sync feed, one set per principal (user + active
@@ -95,6 +115,19 @@ export const live = new PrincipalScope((signal) => {
     }),
     deployments: sync.collection<Deployment>({ shape: "deployments", getKey: (d) => d.id }),
     usageDaily: sync.collection<UsageDailyRow>({ shape: "usage_daily", getKey: (u) => `${u.appId}/${u.day}` }),
+    // Metadata only: secrets are write-only and never on the feed.
+    connections: sync.collection<Connection>({
+      shape: "connections",
+      getKey: (c) => c.id,
+      onDelete: ({ transaction }) =>
+        Promise.all(transaction.mutations.map((m) => hoard.connectors.deleteConnection(m.original.id))),
+    }),
+    oauthClients: sync.collection<OAuthClient>({
+      shape: "oauth_clients",
+      getKey: (c) => c.id,
+      onDelete: ({ transaction }) =>
+        Promise.all(transaction.mutations.map((m) => hoard.connectors.deleteOAuthClient(m.original.name))),
+    }),
   };
 });
 

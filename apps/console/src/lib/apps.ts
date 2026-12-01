@@ -3,8 +3,13 @@ import { slugProblem, type AccessPolicy, type UsageDailyRow } from "@hoard/sdk";
 /** First deploy from a terminal (the `hoard` CLI; see the hoard-app skill). */
 export const CLI_DEPLOY = "hoard deploy ./my-app --app my-app --create";
 
+const REPO_URL = "https://github.com/tnfssc/hoard.sharath.page/blob/develop";
+
 /** The agent skill that teaches coding agents to build and deploy hoard apps. */
-export const SKILL_URL = "https://github.com/tnfssc/hoard.sharath.page/blob/develop/skills/hoard-app/SKILL.md";
+export const SKILL_URL = `${REPO_URL}/skills/hoard-app/SKILL.md`;
+/** Reference docs, linked from the screens they explain. */
+export const ACCESS_DOCS_URL = `${REPO_URL}/docs/access.md`;
+export const CONNECTORS_DOCS_URL = `${REPO_URL}/docs/connectors.md`;
 
 /** `todo.hoard.localhost:3000` from an app URL; "" when hosting is off. */
 export function hostOf(url: string): string {
