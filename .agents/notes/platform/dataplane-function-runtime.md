@@ -50,7 +50,8 @@ description: Verified 2026-12-02 — how hoard runs functions in embedded edge-r
 | Isolate lifetime | 5 min, so CPU totals land | |
 | Per-request wall | `FN_WALL_TIMEOUT` (30 s), enforced by Go | 504 |
 
-Boot errors return 500 with server paths scrubbed.
+Boot errors return 500 with server paths scrubbed. Each entries dir has a `deno.json` import map that confines
+the worker's modules to its own deployment (`fix-function-import-sandbox.md`).
 
 ## Numbers (this box)
 

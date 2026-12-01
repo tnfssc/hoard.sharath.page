@@ -14,6 +14,46 @@ const DENY_NET = [
   "169.254.169.254", "[fd00:ec2::254]", "metadata.google.internal",
 ];
 
+// Host paths never reach visitors or app logs: errors name files relative to
+// the deployment. DATA_DIR (as given and with symlinks resolved) comes from Go;
+// VFS is where the runtime mounts a worker's modules while it runs.
+let DATA_DIRS: string[] = [];
+try {
+  DATA_DIRS = JSON.parse(Deno.env.get("HOARD_DATA_DIRS") ?? "[]");
+} catch {
+  // keep the generic rules below
+}
+const VFS = "/var/tmp/sb-compile-edge-runtime/";
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const PATH_TAIL = "[^\\s\"'`)]*";
+
+// scrub rewrites a runtime error for the app: the deployment's own files
+// become deployment-relative, imports refused by the import map (Go writes it
+// next to the entry; see internal/edge) say so, and any other host path is
+// hidden.
+function scrub(msg: string, service: string, deployDir: string): string {
+  msg = msg.replace(
+    /Unsupported scheme "hoard-denied" for module "hoard-denied:[^"]*"\.?(?:\s*Supported schemes:(?:\s*- "[^"]*")*)?/g,
+    "Import refused: a function can only import files inside its own deployment.",
+  );
+  msg = msg.replace(/hoard-denied:[^\s"'`)]*/g, "(outside this deployment)");
+  const app = service.split("/").filter(Boolean).pop() ?? "";
+  const deployVFS = VFS + app + deployDir.slice(service.length);
+  for (const dir of [deployDir, deployVFS]) {
+    if (!dir) continue;
+    const enc = new URL("file://" + dir + "/").href;
+    msg = msg.replaceAll(enc, "").replaceAll("file://" + dir + "/", "").replaceAll(dir + "/", "");
+  }
+  for (const dir of [...DATA_DIRS, VFS]) {
+    if (!dir) continue;
+    const enc = new URL("file://" + dir).href;
+    for (const d of new Set([enc, "file://" + dir, dir])) {
+      msg = msg.replace(new RegExp(escapeRe(d) + PATH_TAIL, "g"), "(server path)");
+    }
+  }
+  return msg.replace(/file:\/\/\/[^\s"'`)]*/g, "(server path)");
+}
+
 // Idle workers hold ~12 MB each; retire them after a minute.
 setInterval(() => {
   EdgeRuntime.userWorkers.tryCleanupIdleWorkers(60_000).catch(() => {});
@@ -37,6 +77,7 @@ Deno.serve(async (req: Request) => {
   const app = h.get("x-hoard-app") ?? "";
   const org = h.get("x-hoard-org") ?? "";
   const deploy = h.get("x-hoard-deploy") ?? "";
+  const deployDir = h.get("x-hoard-deploy-dir") ?? "";
   const publicURL = h.get("x-hoard-url");
   const pool = h.get("x-hoard-pool");
   const ref = h.get("x-hoard-ref") ?? "";
@@ -48,7 +89,7 @@ Deno.serve(async (req: Request) => {
   } catch {
     return fail(400, "bad_request", "missing limits");
   }
-  if (!entry || !service || !publicURL || !pool) return fail(400, "bad_request", "missing X-Hoard-* headers");
+  if (!entry || !service || !deployDir || !publicURL || !pool) return fail(400, "bad_request", "missing X-Hoard-* headers");
 
   const headers = new Headers();
   for (const [k, v] of h) if (!k.startsWith("x-hoard-")) headers.append(k, v);
@@ -74,7 +115,9 @@ Deno.serve(async (req: Request) => {
       permissions: {
         allow_net: [],
         deny_net: DENY_NET,
-        allow_read: [service],
+        // Workers read files through the eszip VFS, not the host, but keep
+        // the grant to the deployment anyway.
+        allow_read: [deployDir],
         allow_env: ["HOARD_APP", "HOARD_KV_TOKEN", "HOARD_CONNECTORS_TOKEN"],
         allow_write: null,
         allow_run: null,
@@ -85,7 +128,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (e) {
     // Boot errors are the user's own syntax/import errors; hide server paths.
-    const msg = String((e as Error)?.message ?? e).replaceAll(service + "/", "").replaceAll(service, "");
+    const msg = scrub(String((e as Error)?.message ?? e), service, deployDir);
     return fail(500, "boot_error", "Function failed to start: " + msg);
   }
   try {
@@ -99,6 +142,6 @@ Deno.serve(async (req: Request) => {
     if (name === "WorkerRequestCancelled" || /cancel/i.test(msg)) {
       return fail(503, "cancelled", "Function was stopped before it answered.");
     }
-    return fail(500, "worker_error", "Function failed: " + msg.replaceAll(service + "/", ""));
+    return fail(500, "worker_error", "Function failed: " + scrub(msg, service, deployDir));
   }
 });

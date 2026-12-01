@@ -26,4 +26,7 @@ description: Verified 2026-12-02 against edge-runtime v1.80.0 — which imports 
 - So the validator allows relative imports that resolve to a file inside the app and errors on everything else
   (`server/internal/cli/validate.go`). Helpers under `api/` stay private (not served statically); helpers
   elsewhere load but are public, so the validator warns (`helper_public`).
-- Relative imports can also leave the app directory: see `gotcha-cross-app-module-import.md`.
+- Relative imports used to leave the app directory (`gotcha-cross-app-module-import.md`). Since 2026-12-02 a
+  function loads only files from its own deployment. The server refuses such deploys with `import_outside_app`;
+  at run time they fail with "Import refused" (`fix-function-import-sandbox.md`). An absolute path into the
+  function's own deployment still loads at run time, but deploys refuse it.

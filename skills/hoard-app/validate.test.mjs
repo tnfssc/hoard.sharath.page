@@ -1,4 +1,4 @@
-// node --test skills/hoard-app/
+// node --test skills/hoard-app/validate.test.mjs
 // Runs the cases shared with the Go validator (server/internal/cli).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

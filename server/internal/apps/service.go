@@ -427,6 +427,10 @@ func (s *Service) cloneActive(a *App, depID string) (string, error) {
 // activates the deployment, then prunes old ones. Caller holds the app lock.
 func (s *Service) commit(ctx context.Context, orgID, userID, appID, depID, staging string, count int, size int64, source, note string) (*DeployResult, error) {
 	final := s.layout.DeployDir(appID, depID)
+	if err := CheckDeployment(staging); err != nil {
+		os.RemoveAll(staging)
+		return nil, err
+	}
 	if err := os.Rename(staging, final); err != nil {
 		os.RemoveAll(staging)
 		return nil, err

@@ -68,8 +68,8 @@ todo/
     links; the first response is still a 404, so non-browser clients don't follow it.
 - Dotfiles and dot-directories (`.env`, `.well-known/`) are never deployed. `node_modules/` would be deployed as public
   files; keep it out.
-- If **every** file is inside one directory (e.g. only `api/`), the server strips that directory. Keep at least one
-  file (normally `index.html`) at the root. The validator catches this.
+- If **every** file is inside one directory other than `api/` (e.g. `site/`), the server strips that directory and
+  deploys its contents. An app that is only `api/` keeps it.
 
 ### URLs
 
@@ -97,7 +97,9 @@ Redirects pass through to the browser, with absolute or relative `Location`:
 URL (`Response.redirect(new URL("/", req.url), 302)`).
 
 - **Imports:** only relative imports of files in the app (`import { json } from "./_lib/json.js"`, also
-  `../`, `import()` with a literal path, and `import data from "./data.json" with { type: "json" }`). Bare names
+  `../` within the app, `import()` with a literal path, and `import data from "./data.json" with { type: "json" }`).
+  The server refuses a deploy whose functions import past the app root, by absolute path or `file:` URL; at run
+  time a function can only load files from its own deployment. Bare names
   (`lodash`), `npm:`, `jsr:`, `node:` and `https://` imports fail at boot. To use a library, copy a self-contained ESM
   build of it into `api/_lib/` and import it relatively. Put helpers under `api/` (they are not served as files);
   helpers elsewhere work but anyone can download them.
@@ -428,7 +430,7 @@ hoard apps delete todo --yes                        # gone: files, deployments a
 | `unexpected HTTP 404 from ... (not a hoard API response)`                         | URL is an app host or wrong path                                      | Log in with the console's URL                                                         |
 | `ERROR ... [bare_import]`, `[node_import]`, `[npm_import]`, `[remote_import]`     | Package import                                                        | Copy the code into `api/_lib/` and import it relatively, or use a web API             |
 | `ERROR ... [no_default_export]`                                                   | Function has no `export default`                                      | Add one; helpers must be imported by a function                                       |
-| `ERROR api [api_stripped]`                                                        | Every file is under `api/`                                            | Add `index.html` (or any file) at the root                                            |
+| `import_outside_app` on deploy or put, `ERROR ... [import_outside_app]`           | An import leaves the app (`../..` past the root, `/abs`, `file:`)     | Copy the file into the app and import it by relative path                             |
 | `no app "x" in this organization` (exit 5)                                        | First deploy                                                          | Add `--create`                                                                        |
 | `That label is taken. Pick another.` (exit 7)                                     | Labels are global                                                     | Choose another `--app` label                                                          |
 | `quota_exceeded` on deploy or `apps create` (exit 6)                              | Org storage or app count limit                                        | `hoard usage`; delete something or ask the admin                                      |

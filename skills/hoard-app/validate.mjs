@@ -292,13 +292,11 @@ export function validate(entries, { syntax = null } = {}) {
     return finish(r);
   }
 
-  // apps.stripTopDir: drop one shared top-level directory.
+  // apps.stripTopDir: drop one shared top-level directory, unless it is
+  // reserved (apps.ReservedTopDir: api/ is an API-only app, not a wrapper).
   const top = items[0].segs[0];
-  const strip = items.every((it) => it.segs[0] === top && !(it.segs.length === 1 && it.entry.kind !== 'dir'));
+  const strip = top !== 'api' && items.every((it) => it.segs[0] === top && !(it.segs.length === 1 && it.entry.kind !== 'dir'));
   for (const it of items) it.final = (strip ? it.segs.slice(1) : it.segs).join('/');
-  if (strip && top === 'api') {
-    error('api_stripped', 'api', 'every file is under api/, and the server strips a single shared top directory, so api/x.js would deploy as x.js and no function would exist; add a file at the app root (index.html, robots.txt...)');
-  }
   const conflict = checkShape(items);
   if (conflict) error('file_dir_conflict', conflict, 'used as both a file and a directory; the server rejects the bundle');
 
@@ -339,6 +337,19 @@ function checkShape(items) {
   return '';
 }
 
+// apps.ResolveImport: join like URL resolution does (percent-escapes decoded,
+// so "%2e%2e" climbs; query and fragment dropped); null when it leaves the app.
+export function resolveImport(from, spec) {
+  spec = spec.replace(/[?#].*$/s, '');
+  try {
+    spec = decodeURIComponent(spec);
+  } catch {
+    // keep it as written, like url.PathUnescape failing
+  }
+  const target = path.posix.join(path.posix.dirname(from), spec);
+  return target === '..' || target.startsWith('../') || target.startsWith('/') ? null : target;
+}
+
 // Returns the in-app target of a loadable relative import, or '' (reported).
 export function checkSpecifier(error, p, spec, exists) {
   switch (classify(spec)) {
@@ -358,8 +369,8 @@ export function checkSpecifier(error, p, spec, exists) {
       error('absolute_import', p, `imports "${spec}": absolute paths point at the server's filesystem, not your app; use a relative path like "./lib.js"`);
       return '';
   }
-  const target = path.posix.join(path.posix.dirname(p), spec);
-  if (target === '..' || target.startsWith('../')) {
+  const target = resolveImport(p, spec);
+  if (target === null) {
     error('import_outside_app', p, `imports "${spec}", which is outside the app; keep imported files inside the app directory`);
     return '';
   }

@@ -2,6 +2,7 @@ package edge
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -73,7 +75,7 @@ func TestEntryFile(t *testing.T) {
 		EntriesDir: filepath.Join(dir, "apps", "app_1", "entries", "dep_1"),
 		Script:     []string{"api", "my fn#1.js"},
 	}
-	p, err := rt.entryFile(c)
+	p, _, err := rt.entryFile(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,6 +92,86 @@ func TestEntryFile(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(c.AppDir, "package.json")); err != nil {
 		t.Fatal("missing app-level stop marker")
+	}
+
+	// A shim left by an older hoard is replaced once per process.
+	stale := filepath.Join(c.EntriesDir, "runtime.js")
+	os.WriteFile(stale, []byte("// old"), 0o640)
+	if _, _, err := New(Options{DataDir: dir}).entryFile(c); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(stale); string(b) == "// old" {
+		t.Fatal("stale runtime.js kept")
+	}
+}
+
+// The deno.json next to every entry is the import map that confines a
+// worker's module graph to its own deployment.
+func TestImportMapConfinesDeployment(t *testing.T) {
+	real := t.TempDir()
+	link := filepath.Join(t.TempDir(), "data")
+	if err := os.Symlink(real, link); err != nil {
+		t.Fatal(err)
+	}
+	app := filepath.Join(link, "apps", "app_1")
+	c := Call{
+		AppDir:     app,
+		DeployDir:  filepath.Join(app, "deploys", "dep_1"),
+		EntriesDir: filepath.Join(app, "entries", "dep_1"),
+		Script:     []string{"api", "x.js"},
+	}
+	os.MkdirAll(c.DeployDir, 0o750)
+	entry, sb, err := New(Options{DataDir: link}).entryFile(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realApp := filepath.Join(real, "apps", "app_1")
+	if sb.appDir != realApp || !strings.HasPrefix(entry, realApp+"/entries/dep_1/") {
+		t.Fatalf("paths not resolved through the symlink: %+v %s", sb, entry)
+	}
+	b, err := os.ReadFile(filepath.Join(realApp, "entries", "dep_1", "deno.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m struct{ Imports map[string]string }
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"file:///": "hoard-denied:/"}
+	for _, d := range []string{
+		realApp + "/deploys/dep_1/", realApp + "/entries/dep_1/",
+		"/var/tmp/sb-compile-edge-runtime/app_1/deploys/dep_1/", "/var/tmp/sb-compile-edge-runtime/app_1/entries/dep_1/",
+	} {
+		want["file://"+d] = "file://" + d
+	}
+	if !reflect.DeepEqual(m.Imports, want) {
+		t.Fatalf("import map:\n%s", b)
+	}
+	// What the runtime would do with the map: longest matching prefix wins.
+	resolve := func(u string) string {
+		best := ""
+		for k := range m.Imports {
+			if strings.HasPrefix(u, k) && len(k) > len(best) {
+				best = k
+			}
+		}
+		return m.Imports[best] + strings.TrimPrefix(u, best)
+	}
+	for u, allowed := range map[string]bool{
+		"file://" + realApp + "/deploys/dep_1/api/lib.js":                       true,
+		"file://" + realApp + "/entries/dep_1/runtime.js":                       true,
+		"file:///var/tmp/sb-compile-edge-runtime/app_1/deploys/dep_1/lib/x.js":  true,
+		"file://" + realApp + "/deploys/dep_0/api/old.js":                       false,
+		"file://" + realApp + "/deploys/dep_1x/api/x.js":                        false,
+		"file://" + real + "/apps/app_2/deploys/dep_9/api/secret.js":            false,
+		"file://" + real + "/hoard.json":                                        false,
+		"file:///etc/passwd":                                                    false,
+		"file:///var/tmp/sb-compile-edge-runtime/app_2/deploys/dep_9/api/x.js":  false,
+		"file:///var/tmp/sb-compile-edge-runtime/app_1/deploys/dep_1x/api/x.js": false,
+	} {
+		if got := !strings.HasPrefix(resolve(u), "hoard-denied:"); got != allowed {
+			t.Errorf("%s allowed=%v, want %v", u, got, allowed)
+		}
 	}
 }
 

@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"path"
 	"sort"
 	"strings"
 
@@ -142,9 +141,7 @@ func Validate(entries []Entry, syntax SyntaxChecker) *Report {
 		sortIssues(r)
 		return r
 	}
-	if top := stripTopDir(items); top == "api" {
-		r.errorf("api_stripped", "api", "every file is under api/, and the server strips a single shared top directory, so api/x.js would deploy as x.js and no function would exist; add a file at the app root (index.html, robots.txt...)")
-	}
+	stripTopDir(items)
 	if err := checkShape(items); err != "" {
 		r.errorf("file_dir_conflict", err, "used as both a file and a directory; the server rejects the bundle")
 	}
@@ -174,12 +171,13 @@ func Validate(entries []Entry, syntax SyntaxChecker) *Report {
 }
 
 // stripTopDir mirrors apps.stripTopDir: drop one shared top-level directory
-// when every entry lives under it. Returns the stripped directory, or "".
+// when every entry lives under it, unless it is reserved (api/). Returns the
+// stripped directory, or "".
 func stripTopDir(items []liveItem) string {
 	top := items[0].segs[0]
-	strip := true
+	strip := !apps.ReservedTopDir(top)
 	for _, it := range items {
-		if it.segs[0] != top || (len(it.segs) == 1 && it.entry.Kind != KindDir) {
+		if !strip || it.segs[0] != top || (len(it.segs) == 1 && it.entry.Kind != KindDir) {
 			strip = false
 			break
 		}
@@ -217,8 +215,6 @@ func checkShape(items []liveItem) string {
 	return ""
 }
 
-func isModule(p string) bool { return strings.HasSuffix(p, ".js") || strings.HasSuffix(p, ".mjs") }
-
 // checkModules follows every api/**/*.js function and what it imports.
 func checkModules(r *Report, byPath map[string]*liveItem, syntax SyntaxChecker) {
 	var queue, fns []string
@@ -229,7 +225,7 @@ func checkModules(r *Report, byPath map[string]*liveItem, syntax SyntaxChecker) 
 	}
 	sort.Strings(fns)
 	queue = append(queue, fns...)
-	scanned := map[string]jsInfo{}
+	scanned := map[string]apps.JSInfo{}
 	imported := map[string]bool{}
 	r.SyntaxChecked = syntax != nil
 	for len(queue) > 0 {
@@ -241,23 +237,23 @@ func checkModules(r *Report, byPath map[string]*liveItem, syntax SyntaxChecker) 
 		src, err := byPath[p].entry.Read()
 		if err != nil {
 			r.errorf("unreadable", p, "cannot read: %v", err)
-			scanned[p] = jsInfo{}
+			scanned[p] = apps.JSInfo{}
 			continue
 		}
-		info := scanJS(string(src))
+		info := apps.ScanJS(string(src))
 		scanned[p] = info
 		if syntax != nil {
 			if err := syntax(p, src); err != nil {
 				r.errorf("syntax", p, "%v", err)
 			}
 		}
-		if info.usesRequire {
+		if info.UsesRequire {
 			r.errorf("require", p, "require() does not exist in functions (they are ES modules); use import from a relative path, or inline the code")
 		}
-		if info.dynamicUnknown {
+		if info.DynamicUnknown {
 			r.warnf("dynamic_import", p, "import() with a computed specifier can't be checked; only relative paths to files in this app load")
 		}
-		for _, spec := range info.specifiers {
+		for _, spec := range info.Specifiers {
 			target := checkSpecifier(r, p, spec, func(t string) bool { return byPath[t] != nil })
 			if target == "" {
 				continue
@@ -266,17 +262,17 @@ func checkModules(r *Report, byPath map[string]*liveItem, syntax SyntaxChecker) 
 				r.warnf("helper_public", target, "imported by a function but also served publicly as a static file; move it under api/ (e.g. api/_lib/) to keep server code private")
 			}
 			imported[target] = true
-			if isModule(target) {
+			if apps.IsModule(target) {
 				queue = append(queue, target)
 			}
 		}
 	}
 	for _, p := range fns {
-		if !scanned[p].defaultExport && !imported[p] {
+		if !scanned[p].DefaultExport && !imported[p] {
 			r.errorf("no_default_export", p, "no default export: write `export default async function (req, env, ctx) {...}` or `export default { async fetch(req, env, ctx) {...} }` (files only imported by other functions are fine)")
 			continue
 		}
-		if imported[p] && !scanned[p].defaultExport {
+		if imported[p] && !scanned[p].DefaultExport {
 			continue // helper module, not an endpoint
 		}
 		route := "/" + strings.TrimSuffix(p, ".js")
@@ -294,20 +290,20 @@ func checkModules(r *Report, byPath map[string]*liveItem, syntax SyntaxChecker) 
 // checkSpecifier reports an import the runtime can't load and returns the
 // resolved in-app path of a loadable relative import ("" when reported).
 func checkSpecifier(r *Report, p, spec string, exists func(string) bool) string {
-	switch classify(spec) {
-	case specNode:
+	switch apps.ClassifySpecifier(spec) {
+	case apps.SpecNode:
 		r.errorf("node_import", p, "imports %q: node: modules fail to load in hoard functions; use web APIs (fetch, crypto, TextEncoder, URL...) instead", spec)
-	case specNpm:
+	case apps.SpecNpm:
 		r.errorf("npm_import", p, "imports %q: npm: and jsr: packages can't be fetched by the runtime; copy the code you need into a file in this app", spec)
-	case specRemote:
+	case apps.SpecRemote:
 		r.errorf("remote_import", p, "imports %q: remote modules are blocked; download the module into this app and import it by relative path", spec)
-	case specBare:
+	case apps.SpecBare:
 		r.errorf("bare_import", p, "imports %q: bare package names don't resolve (no node_modules, no import map); copy the code into this app and import it as \"./file.js\"", spec)
-	case specAbsolute:
+	case apps.SpecAbsolute:
 		r.errorf("absolute_import", p, "imports %q: absolute paths point at the server's filesystem, not your app; use a relative path like \"./lib.js\"", spec)
-	case specRelative:
-		target := path.Join(path.Dir(p), spec)
-		if strings.HasPrefix(target, "../") || target == ".." {
+	case apps.SpecRelative:
+		target, ok := apps.ResolveImport(p, spec)
+		if !ok {
 			r.errorf("import_outside_app", p, "imports %q, which is outside the app; keep imported files inside the app directory", spec)
 			return ""
 		}
