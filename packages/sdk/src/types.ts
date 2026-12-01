@@ -126,6 +126,32 @@ export interface AdminOrg extends Org {
   limits: QuotaLimits;
 }
 
+// Live sync shapes (GET /sync/{shape}). Rows of members, invitations,
+// api_keys, my_orgs (Membership) and admin_users (AdminUser) are the REST
+// types above; these are the shapes without a REST twin.
+
+/** `usage` shape: one row per org, keyed by orgId. */
+export interface UsageRow extends Usage {
+  orgId: string;
+  updatedAt: number;
+}
+
+/** `org_quotas` / `admin_org_quotas` shapes: keyed by orgId. */
+export interface OrgQuotaRow {
+  orgId: string;
+  overrides: QuotaOverrides;
+  limits: QuotaLimits;
+  /** Platform defaults; only on `admin_org_quotas`. */
+  defaults?: QuotaLimits;
+  updatedAt: number;
+}
+
+/** `admin_orgs` shape: join `admin_org_quotas` on orgId for limits. */
+export interface AdminOrgRow extends Org {
+  members: number;
+  usage: Usage;
+}
+
 /** Change-log position a mutation produced; the sync feed confirms it. */
 export interface TxResult {
   txid: number;

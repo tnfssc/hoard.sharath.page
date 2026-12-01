@@ -9,12 +9,14 @@ import {
 } from "@hoard/ui/components/ui/dropdown-menu";
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem } from "@hoard/ui/components/ui/sidebar";
 import { humanError } from "@hoard/ui/lib/human-error";
+import { useLiveQuery } from "@tanstack/react-db";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";
 import { toast } from "sonner";
 
 import { hoard, principalChanged } from "@/lib/hoard";
+import { useActiveMembership, useLive } from "@/lib/live";
 
 function initials(name: string) {
   return name
@@ -29,7 +31,10 @@ function initials(name: string) {
 export function OrgSwitcher({ me }: { me: Me }) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const active = me.activeOrg;
+  const active = useActiveMembership();
+  // Live: joining or leaving an org elsewhere shows up here without a reload.
+  const { myOrgs } = useLive();
+  const orgs = useLiveQuery((q) => q.from({ o: myOrgs }).orderBy(({ o }) => o.name, "asc"));
 
   const switchOrg = useMutation({
     mutationFn: (orgId: string) => hoard.setActiveOrg(orgId),
@@ -64,7 +69,7 @@ export function OrgSwitcher({ me }: { me: Me }) {
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-(--radix-dropdown-menu-trigger-width) min-w-56" align="start">
             <DropdownMenuLabel className="text-xs text-muted-foreground">Organizations</DropdownMenuLabel>
-            {me.orgs.map((org) => (
+            {(orgs.isReady ? orgs.data : me.orgs).map((org) => (
               <DropdownMenuItem
                 key={org.id}
                 disabled={switchOrg.isPending}

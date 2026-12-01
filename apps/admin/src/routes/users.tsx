@@ -11,20 +11,22 @@ import {
 import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
 import { relativeTime } from "@hoard/ui/lib/format";
-import { humanError } from "@hoard/ui/lib/human-error";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLiveQuery } from "@tanstack/react-db";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { MoreHorizontal } from "lucide-react";
-import { toast } from "sonner";
 
-import { hoard, meQuery, usersQuery } from "@/lib/hoard";
+import { meQuery } from "@/lib/hoard";
+import { toastOnFailure, useLive } from "@/lib/live";
 
 export const Route = createFileRoute("/users")({
   component: Users,
 });
 
 function Users() {
-  const users = useQuery(usersQuery);
+  const { users: collection } = useLive();
+  // Live: sign-ups, joins and other admins' bans show without a reload.
+  const users = useLiveQuery((q) => q.from({ u: collection }).orderBy(({ u }) => u.createdAt, "asc"));
   const me = useQuery(meQuery);
 
   return (
@@ -35,10 +37,10 @@ function Users() {
           Ban accounts or grant platform admin. Banning signs the user out everywhere.
         </p>
       </div>
-      {users.isPending ? (
+      {users.isLoadingError ? (
+        <p className="text-sm text-muted-foreground">Users could not be loaded. Refresh to retry.</p>
+      ) : !users.isReady ? (
         <Skeleton className="h-64 w-full" />
-      ) : users.isError ? (
-        <p className="text-sm text-muted-foreground">{humanError(users.error, "Users could not be loaded.")}</p>
       ) : (
         <div className="rounded-lg border">
           <Table>
@@ -54,7 +56,7 @@ function Users() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {users.data.users.map((u) => (
+              {users.data.map((u) => (
                 <UserRow key={u.id} user={u} isSelf={u.id === me.data?.user?.id} />
               ))}
             </TableBody>
@@ -66,12 +68,9 @@ function Users() {
 }
 
 function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
-  const queryClient = useQueryClient();
-  const update = useMutation({
-    mutationFn: (body: { banned?: boolean; platformAdmin?: boolean }) => hoard.admin.updateUser(user.id, body),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin"] }),
-    onError: (err) => toast.error(humanError(err)),
-  });
+  const { users } = useLive();
+  // Optimistic: the badge flips now, rolls back if the server refuses.
+  const update = (fn: (draft: AdminUser) => void) => toastOnFailure(users.update(user.id, fn));
   const banned = user.bannedAt !== null;
 
   return (
@@ -93,26 +92,29 @@ function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
         {isSelf ? null : (
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                disabled={update.isPending}
-                aria-label={`Actions for ${user.name}`}
-              >
+              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${user.name}`}>
                 <MoreHorizontal />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
                 disabled={user.adminViaEnv}
-                onSelect={() => update.mutate({ platformAdmin: !user.platformAdmin })}
+                onSelect={() =>
+                  update((d) => {
+                    d.platformAdmin = !user.platformAdmin;
+                  })
+                }
               >
                 {user.platformAdmin ? "Remove platform admin" : "Make platform admin"}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant={banned ? "default" : "destructive"}
-                onSelect={() => update.mutate({ banned: !banned })}
+                onSelect={() =>
+                  update((d) => {
+                    d.bannedAt = banned ? null : Date.now();
+                  })
+                }
               >
                 {banned ? "Unban" : "Ban"}
               </DropdownMenuItem>

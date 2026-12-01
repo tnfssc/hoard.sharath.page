@@ -1,10 +1,11 @@
 import { SidebarInset, SidebarProvider } from "@hoard/ui/components/ui/sidebar";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Navigate, Outlet, createFileRoute, redirect, useRouterState } from "@tanstack/react-router";
+import { useEffect } from "react";
 
 import { AppHeader } from "@/components/app-header";
 import { AppSidebar } from "@/components/app-sidebar";
-import { meQuery } from "@/lib/hoard";
+import { followPrincipal, meQuery } from "@/lib/hoard";
 
 export const Route = createFileRoute("/app")({
   // The server is the real guard (every API call checks the session); this
@@ -21,6 +22,9 @@ export const Route = createFileRoute("/app")({
 function AppLayout() {
   const { data: me } = useSuspenseQuery(meQuery);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  // A refetched me (focus, a feed restart) can show another org or user:
+  // live collections follow it.
+  useEffect(() => followPrincipal(me), [me]);
 
   // Every tenant screen needs an active org; send org-less users to create one.
   if (!me.activeOrg && pathname !== "/app/orgs/new") {

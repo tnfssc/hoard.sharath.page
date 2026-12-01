@@ -29,23 +29,26 @@ import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
 import { relativeTime } from "@hoard/ui/lib/format";
 import { humanError } from "@hoard/ui/lib/human-error";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLiveQuery } from "@tanstack/react-db";
+import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { KeyRound, Plus } from "lucide-react";
 import { useState } from "react";
-import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
-import { apiKeysQuery, hoard, meQuery } from "@/lib/hoard";
+import { hoard, meQuery } from "@/lib/hoard";
+import { toastOnFailure, useActiveMembership, useLive } from "@/lib/live";
 
 export const Route = createFileRoute("/app/api-keys")({
   component: ApiKeys,
 });
 
 function ApiKeys() {
-  const keys = useQuery(apiKeysQuery);
+  const { apiKeys } = useLive();
+  const keys = useLiveQuery((q) => q.from({ k: apiKeys }).orderBy(({ k }) => k.createdAt, "desc"));
   const me = useQuery(meQuery);
-  const canRevoke = (k: ApiKey) => me.data?.activeOrg?.role === "admin" || k.userId === me.data?.user?.id;
+  const isAdmin = useActiveMembership()?.role === "admin";
+  const canRevoke = (k: ApiKey) => isAdmin || k.userId === me.data?.user?.id;
 
   return (
     <>
@@ -54,11 +57,11 @@ function ApiKeys() {
         description="Keys let CLIs and coding agents act in this organization with your role."
         actions={<CreateKeyDialog />}
       />
-      {keys.isPending ? (
+      {keys.isLoadingError ? (
+        <p className="text-sm text-muted-foreground">API keys could not be loaded. Refresh to retry.</p>
+      ) : !keys.isReady ? (
         <Skeleton className="h-40 w-full" />
-      ) : keys.isError ? (
-        <p className="text-sm text-muted-foreground">{humanError(keys.error, "API keys could not be loaded.")}</p>
-      ) : keys.data.apiKeys.length === 0 ? (
+      ) : keys.data.length === 0 ? (
         <Empty className="min-h-64 border border-dashed">
           <EmptyHeader>
             <EmptyMedia variant="icon">
@@ -83,7 +86,7 @@ function ApiKeys() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {keys.data.apiKeys.map((k) => (
+              {keys.data.map((k) => (
                 <TableRow key={k.id}>
                   <TableCell className="font-medium">{k.name}</TableCell>
                   <TableCell className="font-mono text-xs text-muted-foreground">{k.prefix}…</TableCell>
@@ -103,16 +106,14 @@ function ApiKeys() {
 }
 
 function CreateKeyDialog() {
-  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [secret, setSecret] = useState<string | null>(null);
+  // Not optimistic: the secret exists only in this response. The list picks
+  // the key up from the live feed.
   const create = useMutation({
     mutationFn: () => hoard.org.createApiKey(name),
-    onSuccess: async (res) => {
-      setSecret(res.key);
-      await queryClient.invalidateQueries({ queryKey: ["org", "api-keys"] });
-    },
+    onSuccess: (res) => setSecret(res.key),
   });
 
   function reset(next: boolean) {
@@ -196,16 +197,11 @@ function CreateKeyDialog() {
 }
 
 function RevokeKey({ apiKey }: { apiKey: ApiKey }) {
-  const queryClient = useQueryClient();
-  const revoke = useMutation({
-    mutationFn: () => hoard.org.revokeApiKey(apiKey.id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org", "api-keys"] }),
-    onError: (err) => toast.error(humanError(err)),
-  });
+  const { apiKeys } = useLive();
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <Button variant="ghost" size="sm" disabled={revoke.isPending}>
+        <Button variant="ghost" size="sm">
           Revoke
         </Button>
       </AlertDialogTrigger>
@@ -218,7 +214,7 @@ function RevokeKey({ apiKey }: { apiKey: ApiKey }) {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={() => revoke.mutate()}>Revoke key</AlertDialogAction>
+          <AlertDialogAction onClick={() => toastOnFailure(apiKeys.delete(apiKey.id))}>Revoke key</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

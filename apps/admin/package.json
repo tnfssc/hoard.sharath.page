@@ -11,7 +11,9 @@
   },
   "dependencies": {
     "@hoard/sdk": "workspace:*",
+    "@hoard/sync": "workspace:*",
     "@hoard/ui": "workspace:*",
+    "@tanstack/react-db": "1.0.0-rc.1.6",
     "@tanstack/react-query": "^5.108.4",
     "@tanstack/react-router": "^1.170.46",
     "lucide-react": "^1.85.0",
