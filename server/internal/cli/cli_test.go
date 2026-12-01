@@ -285,9 +285,21 @@ func TestCLIAgainstServer(t *testing.T) {
 	h.must(ExitAuth, "apps")
 	delete(h.env, "HOARD_TOKEN")
 
-	// Wrong URL (not a hoard API) gets a clear message.
+	// Wrong URL (not a hoard API) gets a clear message naming the env var.
 	h.env["HOARD_URL"] = h.srv.URL + "/somewhere"
-	if code := h.run("", "apps"); code == 0 || !strings.Contains(h.stderr.String(), "control plane") {
+	if code := h.run("", "apps"); code == 0 || !strings.Contains(h.stderr.String(), "control plane") ||
+		!strings.Contains(h.stderr.String(), "HOARD_URL="+h.srv.URL+"/somewhere from the environment") {
 		t.Fatalf("wrong URL: %d %s", code, h.stderr.String())
+	}
+	delete(h.env, "HOARD_URL")
+
+	// A stale token from the old file host (a JWT) is named, not sent.
+	h.env["HOARD_TOKEN"] = "eyJhbGciOi.x.y"
+	if code := h.run("", "apps"); code != ExitAuth || !strings.Contains(h.stderr.String(), "old hoard file host") {
+		t.Fatalf("legacy token: %d %s", code, h.stderr.String())
+	}
+	// Piped stdin beats the environment at login, and the shadowing is flagged.
+	if code := h.run(h.key+"\n", "login", "--url", h.srv.URL); code != 0 || !strings.Contains(h.stderr.String(), "HOARD_TOKEN set in the environment override") {
+		t.Fatalf("login with stale env: %d %s", code, h.stderr.String())
 	}
 }

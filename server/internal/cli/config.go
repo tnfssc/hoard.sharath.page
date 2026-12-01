@@ -81,9 +81,19 @@ func (c *ctx) loadConfig() (Config, error) {
 		return cfg, err
 	}
 	if v := strings.TrimSpace(c.Getenv("HOARD_URL")); v != "" {
+		if v != cfg.URL {
+			c.urlFromEnv = v
+		}
 		cfg.URL = v
 	}
 	if v := strings.TrimSpace(c.Getenv("HOARD_TOKEN")); v != "" {
+		// The old hoard file host used HOARD_URL/HOARD_TOKEN too (with JWT
+		// tokens); a stale export would silently shadow `hoard login`.
+		if !strings.HasPrefix(v, "hrd_") {
+			return cfg, &cliError{code: ExitAuth, kind: "foreign_token",
+				msg:  "HOARD_TOKEN in the environment is not a hoard API key (those start with hrd_); it is probably for the old hoard file host",
+				hint: "unset HOARD_TOKEN and HOARD_URL to use the login from hoard login, or set them to the new server's URL and an hrd_ key"}
+		}
 		cfg.Token = v
 	}
 	if cfg.URL == "" || cfg.Token == "" {

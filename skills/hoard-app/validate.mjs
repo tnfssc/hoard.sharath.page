@@ -27,7 +27,13 @@ export const MAX_FILES = 5000;
 const QUIET_HIDDEN = new Set(['.hoard.json', '.git', '.gitignore', '.DS_Store', '__MACOSX', '.env', '.vscode', '.idea']);
 
 export const fmtBytes = (n) =>
-  n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 ** 2).toFixed(1)} MiB`;
+  n < 1024
+    ? `${n} B`
+    : n < 1024 ** 2
+      ? `${(n / 1024).toFixed(1)} KiB`
+      : n < 1024 ** 3
+        ? `${(n / 1024 ** 2).toFixed(1)} MiB`
+        : `${(n / 1024 ** 3).toFixed(1)} GiB`;
 
 // apps.PathSegments: reject backslash, NUL, absolute and ".."; drop "" and ".".
 function pathSegments(p) {

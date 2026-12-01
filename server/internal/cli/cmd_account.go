@@ -59,14 +59,22 @@ func (c *ctx) login(args []string) error {
 	if err != nil {
 		return err
 	}
+	// Token sources, most explicit first: --token, piped stdin, HOARD_TOKEN,
+	// then a prompt on a terminal.
 	tok := f["token"]
-	if tok == "" || tok == "-" {
+	if tok == "-" {
+		tok = ""
+	}
+	tty := isTerminal(c.Stdin)
+	if tok == "" && !tty && c.Stdin != nil {
+		line, _ := bufio.NewReader(c.Stdin).ReadString('\n')
+		tok = line
+	}
+	if strings.TrimSpace(tok) == "" {
 		tok = c.Getenv("HOARD_TOKEN")
 	}
-	if tok == "" || f["token"] == "-" {
-		if isTerminal(c.Stdin) {
-			fmt.Fprint(c.Stderr, "API key (hrd_..., from the console's API keys page): ")
-		}
+	if strings.TrimSpace(tok) == "" && tty {
+		fmt.Fprint(c.Stderr, "API key (hrd_..., from the console's API keys page): ")
 		line, _ := bufio.NewReader(c.Stdin).ReadString('\n')
 		tok = line
 	}
@@ -88,8 +96,22 @@ func (c *ctx) login(args []string) error {
 	if me.ActiveOrg != nil {
 		org = me.ActiveOrg.Name
 	}
-	c.out(map[string]any{"ok": true, "url": base, "email": me.User.Email, "org": me.ActiveOrg, "config": p}, func(w io.Writer) {
+	var shadow []string
+	if v := strings.TrimSpace(c.Getenv("HOARD_URL")); v != "" && v != base {
+		shadow = append(shadow, "HOARD_URL")
+	}
+	if v := strings.TrimSpace(c.Getenv("HOARD_TOKEN")); v != "" && v != tok {
+		shadow = append(shadow, "HOARD_TOKEN")
+	}
+	warning := ""
+	if len(shadow) > 0 {
+		warning = strings.Join(shadow, " and ") + " set in the environment override this login; unset them (e.g. `unset HOARD_URL HOARD_TOKEN`) for hoard commands to use it"
+	}
+	c.out(map[string]any{"ok": true, "url": base, "email": me.User.Email, "org": me.ActiveOrg, "config": p, "warning": warning}, func(w io.Writer) {
 		fmt.Fprintf(w, "Logged in to %s as %s (org %s). Saved to %s\n", base, me.User.Email, org, p)
+		if warning != "" {
+			fmt.Fprintln(c.Stderr, "warning:", warning)
+		}
 	})
 	return nil
 }
@@ -133,7 +155,11 @@ func (c *ctx) whoami(args []string) error {
 		return err
 	}
 	c.out(map[string]any{"ok": true, "url": cl.base, "email": me.User.Email, "via": me.Via, "org": me.ActiveOrg}, func(w io.Writer) {
-		fmt.Fprintf(w, "server: %s\nuser:   %s\n", cl.base, me.User.Email)
+		src := ""
+		if c.urlFromEnv != "" {
+			src = " (from HOARD_URL)"
+		}
+		fmt.Fprintf(w, "server: %s%s\nuser:   %s\n", cl.base, src, me.User.Email)
 		if me.ActiveOrg != nil {
 			fmt.Fprintf(w, "org:    %s (%s, %s)\n", me.ActiveOrg.Name, me.ActiveOrg.Slug, me.ActiveOrg.Role)
 		}

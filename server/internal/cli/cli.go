@@ -93,6 +93,9 @@ func Main(args []string, env Env) int {
 type ctx struct {
 	Env
 	json bool
+	// urlFromEnv is HOARD_URL when it overrides a different stored login,
+	// so connection errors can point at it.
+	urlFromEnv string
 }
 
 // cliError is an error with an exit code and an optional next step.
@@ -115,6 +118,9 @@ func (c *ctx) fail(err error) int {
 	var ce *cliError
 	if !errors.As(err, &ce) {
 		ce = &cliError{code: ExitFailure, kind: "error", msg: err.Error()}
+	}
+	if c.urlFromEnv != "" && ce.kind != "foreign_token" && (ce.kind == "network" || ce.kind == "unexpected_response" || ce.code == ExitAuth) {
+		ce.hint = "HOARD_URL=" + c.urlFromEnv + " from the environment overrides the stored login; unset it (and HOARD_TOKEN) if it is stale. " + ce.hint
 	}
 	if c.json {
 		out := map[string]any{"ok": false, "error": map[string]any{"code": ce.kind, "message": ce.msg, "hint": ce.hint}}
