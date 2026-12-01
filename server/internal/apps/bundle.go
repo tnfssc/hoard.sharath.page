@@ -209,6 +209,16 @@ func Hidden(segs []string) bool {
 	return false
 }
 
+// ManifestFile is the app manifest at the bundle root (connector bindings
+// and other per-app settings). It deploys like any file but is never served.
+const ManifestFile = "hoard.json"
+
+// Private reports whether static serving must hide a path: Hidden paths and
+// the root manifest.
+func Private(segs []string) bool {
+	return Hidden(segs) || (len(segs) == 1 && segs[0] == ManifestFile)
+}
+
 type bundleItem struct {
 	index int // position in the archive, to align the two passes
 	segs  []string
