@@ -106,6 +106,8 @@ type Runtime struct {
 	lastStart time.Time
 	failures  int
 	stop      chan struct{}
+	// sandboxLogged: the "sandbox required" refusal was logged (under mu).
+	sandboxLogged bool
 
 	entryMu sync.Mutex
 }
@@ -320,8 +322,11 @@ func (rt *Runtime) startLocked() (*process, error) {
 	stderr, _ := cmd.StderrPipe()
 	p, sbErr, err := launch(cmd, []uint16{uint16(proxyPort)}, rt.opts.RequireSandbox)
 	if errors.Is(err, errSandboxRequired) {
-		slog.Error("edge-runtime not started: the Landlock network sandbox is unavailable; set FN_SANDBOX=optional to run functions without it",
-			"reason", sbErr)
+		if !rt.sandboxLogged { // every function call retries; log once
+			rt.sandboxLogged = true
+			slog.Error("edge-runtime not started: the Landlock network sandbox is unavailable; set FN_SANDBOX=optional to run functions without it",
+				"reason", sbErr)
+		}
 		return nil, fmt.Errorf("%w: the network sandbox for functions (Landlock, Linux 6.7+) is unavailable here (%v); the operator can set FN_SANDBOX=optional to run without it",
 			ErrUnavailable, sbErr)
 	}
