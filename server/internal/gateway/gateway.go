@@ -263,19 +263,27 @@ func (g *Gateway) serveStatic(w http.ResponseWriter, r *http.Request, site *apps
 		g.notFound(w, r, site)
 		return
 	}
-	serveFile(w, r, p, info, http.StatusOK)
+	serveFile(w, r, p, info, http.StatusOK, protected(site))
 }
 
 // notFound serves the app's own /404.html when it has one.
 func (g *Gateway) notFound(w http.ResponseWriter, r *http.Request, site *apps.Site) {
 	if p, info, err := apps.Resolve(site.DeployDir, []string{"404.html"}); err == nil && info.Mode().IsRegular() {
-		serveFile(w, r, p, info, http.StatusNotFound)
+		serveFile(w, r, p, info, http.StatusNotFound, protected(site))
 		return
 	}
 	plain(w, http.StatusNotFound, "Not found.")
 }
 
-func serveFile(w http.ResponseWriter, r *http.Request, p string, info os.FileInfo, status int) {
+// protected reports whether the app needs sign-in. Its files must never sit
+// in a shared cache: Cloudflare stores static file types by default, and would
+// otherwise answer later visitors without asking hoard's Access gate.
+func protected(site *apps.Site) bool {
+	p, err := access.ParsePolicy(site.App.AccessPolicy)
+	return err != nil || p.Mode != access.ModePublic
+}
+
+func serveFile(w http.ResponseWriter, r *http.Request, p string, info os.FileInfo, status int, private bool) {
 	f, err := os.Open(p)
 	if err != nil {
 		plain(w, http.StatusNotFound, "Not found.")
@@ -291,6 +299,9 @@ func serveFile(w http.ResponseWriter, r *http.Request, p string, info os.FileInf
 	h := w.Header()
 	h.Set("Content-Type", apps.ContentType(info.Name(), head[:n]))
 	h.Set("Cache-Control", "no-cache")
+	if private {
+		h.Set("Cache-Control", "private, no-cache")
+	}
 	h.Set("X-Content-Type-Options", "nosniff")
 	if status != http.StatusOK {
 		h.Set("Cache-Control", "no-store")

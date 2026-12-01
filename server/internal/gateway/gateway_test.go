@@ -231,3 +231,17 @@ func TestCookieGuard(t *testing.T) {
 		t.Fatalf("Set-Cookie = %q", got)
 	}
 }
+
+func TestProtectedNeverShared(t *testing.T) {
+	for policy, want := range map[string]bool{
+		`{"mode":"public"}`:                        false,
+		`{"mode":"org"}`:                           true,
+		`{"mode":"allowlist","emails":["a@b.io"]}`: true,
+		`garbage`: true,
+	} {
+		site := &apps.Site{App: &apps.App{AccessPolicy: json.RawMessage(policy)}}
+		if got := protected(site); got != want {
+			t.Errorf("protected(%s) = %v, want %v", policy, got, want)
+		}
+	}
+}
