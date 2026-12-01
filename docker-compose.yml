@@ -10,6 +10,8 @@ services:
     environment:
       # Public URL of the control plane; drives invite links and secure cookies.
       BASE_URL: ${BASE_URL:-http://localhost:3000}
+      # Apps are served at <label>.<APPS_DOMAIN>; empty = hoard.localhost for a localhost BASE_URL.
+      APPS_DOMAIN: ${APPS_DOMAIN:-}
       # Comma-separated emails that are always platform admins.
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       # open | invite (first account is always allowed).

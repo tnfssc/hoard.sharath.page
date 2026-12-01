@@ -185,6 +185,8 @@ func (f *Feed) stream(w http.ResponseWriter, r *http.Request, subs []*sub, reche
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-f.closing:
+			return nil
 		case <-wake:
 		case <-beat.C:
 		}

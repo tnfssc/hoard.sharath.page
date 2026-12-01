@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"hoard.sharath.page/server/internal/access"
@@ -34,11 +35,14 @@ type DataPlane struct {
 	Access  *access.Service
 	Logs    *fnlogs.Service
 	proxyLn net.Listener
+	loops   sync.WaitGroup
 }
 
 // Setup builds the data plane and mounts /apps and /usage routes on core.
-// Call before core.Handler(). Background work stops when ctx ends.
+// Call before core.Handler(). Background work stops when ctx ends; Close waits
+// for it, so cancel ctx first.
 func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Server) (*DataPlane, error) {
+	d := &DataPlane{}
 	key := make([]byte, 32)
 	if _, err := rand.Read(key); err != nil {
 		return nil, err
@@ -68,9 +72,9 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 		return nil, err
 	}
 	gw.Access = acc
-	go acc.Run(ctx)
+	d.loops.Go(func() { acc.Run(ctx) })
 	meter := metering.New(st)
-	go meter.Run(ctx, 5*time.Second)
+	d.loops.Go(func() { meter.Run(ctx, 5*time.Second) })
 	logs, err := fnlogs.New(ctx, st, func(ctx context.Context, appID string) (string, bool, error) {
 		site, err := svc.SiteByID(ctx, appID)
 		if err != nil {
@@ -82,7 +86,7 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 		return nil, err
 	}
 	gw.Logs = logs
-	go logs.Run(ctx)
+	d.loops.Go(func() { logs.Run(ctx) })
 
 	// The egress proxy listens on loopback; it is the only address the
 	// function runtime may connect to.
@@ -100,11 +104,11 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 		return nil, err
 	}
 	proxy := &egress.Proxy{Signer: signer, Internal: conns.WithInternal(gw.Internal()), OnUsage: gw.OnEgress}
-	go func() {
+	d.loops.Go(func() {
 		if err := proxy.Serve(ln); err != nil && ctx.Err() == nil {
 			slog.Error("egress proxy stopped", "err", err)
 		}
-	}()
+	})
 
 	core.Mount(apps.NewAPI(svc, gw.URLFor).Routes()...)
 	core.Mount(meter.Routes()...)
@@ -117,7 +121,8 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 	}
 	slog.Info("data plane ready", "apps_domain", cfg.AppsDomain, "control_host", cfg.ControlHost,
 		"egress_proxy", ln.Addr().String(), "functions", fn)
-	return &DataPlane{Gateway: gw, Runtime: rt, Meter: meter, Access: acc, Logs: logs, proxyLn: ln}, nil
+	d.Gateway, d.Runtime, d.Meter, d.Access, d.Logs, d.proxyLn = gw, rt, meter, acc, logs, ln
+	return d, nil
 }
 
 // Handler routes app hosts to the data plane and everything else to control,
@@ -129,10 +134,13 @@ func (d *DataPlane) Handler(control http.Handler) http.Handler {
 	return d.Gateway.Router(mux)
 }
 
-// Close stops the runtime and the proxy and flushes usage and logs.
+// Close stops the runtime and the proxy, waits for the background loops (ctx
+// passed to Setup must have ended) and flushes usage and logs. Call it before
+// closing the database.
 func (d *DataPlane) Close() {
 	d.Runtime.Close()
 	d.proxyLn.Close()
+	d.loops.Wait()
 	if err := d.Meter.Flush(context.Background()); err != nil {
 		slog.Warn("flush usage", "err", err)
 	}

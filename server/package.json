@@ -8,7 +8,7 @@
     "typecheck": "go vet ./...",
     "lint": "test -z \"$($(go env GOROOT)/bin/gofmt -l .)\" || ($(go env GOROOT)/bin/gofmt -l . && echo \"gofmt: run pnpm format\" && exit 1)",
     "format": "go fmt ./...",
-    "test": "go test ./..."
+    "test": "go test ./... && node --test ../skills/hoard-app/validate.test.mjs"
   },
   "devDependencies": {
     "@hoard/admin": "workspace:*",
