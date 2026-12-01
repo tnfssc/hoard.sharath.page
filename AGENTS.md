@@ -17,6 +17,9 @@ Foundation built (2026-12-02): Go core (auth, sessions, orgs, members, invitatio
 API), console + admin panels, Docker image. Not built: apps/deploys, functions runtime, host routing/domains,
 Access, sync feed, connectors, metering. The old Go file host lives in `legacy/go/` for reference only.
 
+Access gateway built (2026-12-02): per-app policies, control-host handshake, revocable app sessions, identity
+JWT for functions (`server/internal/access`, `docs/access.md`, notes `platform/access-*.md`).
+
 When a note and the code disagree, the code wins — fix the note in the same change.
 
 ## Stack
@@ -36,6 +39,7 @@ apps/admin/        System app at "/admin": platform admin
 packages/sdk/      @hoard/sdk: core API client + wire types (+ slug rules shared with Go)
 packages/ui/       @hoard/ui: shadcn components, theme, styles, motion tokens, helpers
 docs/core-api.md   Core API reference
+docs/access.md     Access gateway: policies, identity headers for functions
 legacy/go/         Previous file-host prototype (not built or shipped)
 skills/, wisdom/   Agent skills and project lore (kept from the prototype)
 ```

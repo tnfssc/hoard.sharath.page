@@ -45,6 +45,8 @@ Put a TLS proxy (Caddy, Traefik, cloudflared) in front for the internet and set 
 | `ADMIN_EMAILS`                               | —                           | Comma-separated emails that are always platform admins      |
 | `SIGNUP_MODE`                                | `open`                      | `open`, or `invite` (only with an invitation link)          |
 | `SESSION_TTL`                                | `720h`                      | Session lifetime (sliding)                                  |
+| `HOARD_SECRET`                               | `$DATA_DIR/hoard.secret`    | ≥32 chars; signs Access state cookies and identity JWTs     |
+| `TRUSTED_PROXIES`                            | —                           | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted |
 | `DEFAULT_QUOTA_STORAGE_BYTES`                | `1073741824`                | Per-org default storage                                     |
 | `DEFAULT_QUOTA_MAX_APPS`                     | `10`                        | Per-org default app count                                   |
 | `DEFAULT_QUOTA_FN_REQUESTS_PER_DAY`          | `100000`                    | Per-org default function requests per day                   |

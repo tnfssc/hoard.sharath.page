@@ -53,9 +53,11 @@ Each has the default the agent went with, so work could continue.
     control-plane host until host routing exists; `VITE_HOARD_API_URL` is the seam.
 17. **Server secret.** None needed yet (tokens are 256-bit random, stored hashed). Access JWTs and signed URLs
     will need one. Default when that lands: `HOARD_SECRET` env, else auto-generated into `DATA_DIR` (0600).
+    **Built 2026-12-02** with Access (`server-secret-and-proxies.md`).
 18. **Rate limiting behind a proxy.** Limits key on the TCP peer IP; behind a tunnel all clients share it
     (sign-in is limited per IP+email, so no global lockout, but weaker). Default: no `X-Forwarded-For` trust
-    until a `TRUSTED_PROXIES` setting exists.
+    until a `TRUSTED_PROXIES` setting exists. `TRUSTED_PROXIES` now exists (Access uses it); the limiter
+    doesn't yet.
 19. **Landing copy** mentions per-org subdomains and access allowlists, which aren't built yet. Default: keep it
     as product direction. Tone it down until shipped?
 20. **App labels are global, no org suffix.** Any free label or a random one, unique per instance. Enforce
@@ -71,3 +73,17 @@ Each has the default the agent went with, so work could continue.
     deploys to admins? Default as built.
 27. **Plain `go build` has no runtime** (static sites only, functions 503); release/Docker builds run
     `scripts/fetch-edge-runtime.sh` and build with `-tags edgeruntime`. Default as built.
+28. **Access discloses identity to app owners without a consent screen.** Any signed-in hoard user who opens
+    an app whose allowlist matches them (an org can list `@gmail.com`) is signed in silently, and the app's
+    functions learn their email. Cloudflare Access behaves the same. Default: no consent screen. Add one for
+    non-members (remembered per app)?
+29. **Signing out of hoard ends the user's app sessions on every device**, not just this browser's. Other
+    devices that still hold a console session re-enter apps with an invisible redirect, so the cost is a bounce.
+    Default as built (matches "logout revokes every app"). Scope it to the signing-out session instead?
+30. **App logout (`/.hoard/logout`) ends only that app's session**, then shows a page with a "Sign out of
+    hoard" button (POST, CSRF-guarded). Cloudflare's app logout signs out of everything via GET. Default:
+    two steps, so a sibling app can't force a full sign-out with an `<img>`. Make app logout global?
+31. **App session lifetime is fixed at 24 h** (`access.SessionTTL`), not per policy. Default as built; add a
+    per-policy `sessionHours` if needed.
+32. **Access UI and SDK types aren't built** (another agent owns the panels and `packages/sdk`): no console
+    screens for policies or "my app sessions" yet; the API is in `docs/core-api.md`.

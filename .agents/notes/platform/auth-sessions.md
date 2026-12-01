@@ -17,9 +17,10 @@ description: Agent decision 2026-12-02 — how Go auth works: argon2id passwords
   (Secure, Path=/, no Domain → tenant subdomains can't read or overwrite it). HttpOnly, SameSite=Lax.
 - **Active org** lives on the session row and is re-checked against `members` on every request; removal from an
   org clears it on all the user's sessions.
-- **No server secret.** Tokens and API keys have 256 bits of entropy, so a plain hash suffices and secret
-  rotation can't log everyone out. A `HOARD_SECRET` will be needed for signed things later (Access JWTs,
-  signed URLs); see open questions.
+- **No server secret for sessions.** Tokens and API keys have 256 bits of entropy, so a plain hash suffices
+  and secret rotation can't log everyone out. Signed things (Access state cookies and JWTs) use `HOARD_SECRET`
+  (`server-secret-and-proxies.md`).
+- **Sign-out and bans also revoke app sessions** (Access) through `api.Server.OnRevokeUser`, in the same write.
 - **Platform admins:** the first account (counted inside the serialized write) plus `ADMIN_EMAILS`. Env admins
   are effective admins regardless of the DB flag and can't be demoted in the UI. Admins can't ban or demote
   themselves. Ban deletes all sessions; API keys of banned users stop working.
