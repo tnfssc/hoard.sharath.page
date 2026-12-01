@@ -178,3 +178,14 @@ Each has the default the agent went with, so work could continue.
     a local simulation; no real account was used. Wildcard published-application routes in the dashboard are
     reported to work by third parties, not by Cloudflare docs. Default: document both dashboard and config-file
     paths; verify on your account.
+66. **Function logs are opt-in per app, all-or-nothing** (`decision-function-logs-opt-in.md`): off by default,
+    one toggle for console lines and request records. Default: as built. Want failed-request records always on
+    (useful for boot errors, but stores visitor paths without anyone opting in)?
+67. **Log retention: newest 10k entries and 3 days per app, not charged to storage.** Worst case ~40 MB per app
+    (4 KB lines). Default: fixed constants. Env knobs, or count against the org's storage quota?
+68. **Query strings are dropped from request records** (tokens live there). Default: drop. Keep them, or keep
+    them with known-secret parameters redacted?
+69. **Any org member can turn logs on, read and delete them** (same as deploy). Default: members. Restrict
+    toggling or deleting to admins?
+70. **Visitors get a `Hoard-Request-Id` response header** on function responses while logs are on (to look a
+    failing request up). Default: yes. Fine to expose, or keep it function-side only?

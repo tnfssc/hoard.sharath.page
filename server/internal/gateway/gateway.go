@@ -25,6 +25,7 @@ import (
 	"hoard.sharath.page/server/internal/config"
 	"hoard.sharath.page/server/internal/edge"
 	"hoard.sharath.page/server/internal/egress"
+	"hoard.sharath.page/server/internal/fnlogs"
 	"hoard.sharath.page/server/internal/metering"
 	"hoard.sharath.page/server/internal/quota"
 	"hoard.sharath.page/server/internal/store"
@@ -38,6 +39,8 @@ type Gateway struct {
 	Meter   *metering.Meter
 	Access  access.Checker
 	Signer  *egress.Signer
+	// Logs records function logs for apps that turned them on (nil = off).
+	Logs *fnlogs.Service
 
 	limitsMu sync.Mutex
 	limits   map[string]cachedLimits
@@ -392,7 +395,13 @@ func (g *Gateway) serveFunction(w *countingWriter, r *http.Request, site *apps.S
 		jsonErr(w, http.StatusInternalServerError, "internal", "Something went wrong.")
 		return
 	}
+	logs := g.Logs != nil && a.LogsEnabled
 	if !ok {
+		if logs {
+			g.Logs.Request(fnlogs.RequestRecord{AppID: a.ID, OrgID: a.OrgID, DeploymentID: *a.ActiveDeploymentID,
+				Method: r.Method, Path: r.URL.Path, Status: http.StatusTooManyRequests, Start: time.Now(),
+				Outcome: fnlogs.OutcomeQuotaExceeded, Message: "The organization's daily function request quota is used up."})
+		}
 		wait := untilMidnightUTC(time.Now())
 		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
 		jsonErr(w, http.StatusTooManyRequests, "quota_exceeded",
@@ -418,13 +427,42 @@ func (g *Gateway) serveFunction(w *countingWriter, r *http.Request, site *apps.S
 			WorkerTimeoutMs: lifetime.Milliseconds(), Wall: wall},
 	}
 	call.ConnectorsToken = g.Signer.ConnectorsToken(a.ID, depID)
+	if logs {
+		// Visitors get the id back to look the request up in the logs.
+		call.RequestID = fnlogs.NewRequestID()
+		w.Header().Set("Hoard-Request-Id", call.RequestID)
+	}
 	start := time.Now()
 	res := g.Runtime.Serve(w, r, call)
 	wallMs := time.Since(start).Milliseconds()
 	g.Meter.Add(a.OrgID, a.ID, metering.Counters{WallMs: max(wallMs, 1), EgressBytes: w.n})
+	if logs {
+		g.Logs.Request(fnlogs.RequestRecord{AppID: a.ID, OrgID: a.OrgID, DeploymentID: depID, RequestID: call.RequestID,
+			Method: r.Method, Path: r.URL.Path, Status: res.Status, Start: start, WallMs: wallMs,
+			Outcome: outcome(res.ErrorCode), Message: res.ErrorMessage})
+	}
 	if res.ErrorCode != "" {
 		slog.Info("function error", "app", a.ID, "script", strings.Join(script, "/"), "code", res.ErrorCode, "status", res.Status, "wall_ms", wallMs)
 	}
+}
+
+// outcome maps the runtime's error codes to function log outcomes.
+func outcome(code string) string {
+	switch code {
+	case "":
+		return fnlogs.OutcomeOK
+	case "exception":
+		return fnlogs.OutcomeException
+	case "limit_exceeded":
+		return fnlogs.OutcomeLimitExceeded
+	case "wall_timeout":
+		return fnlogs.OutcomeTimeout
+	case "boot_error":
+		return fnlogs.OutcomeBootError
+	case "canceled":
+		return fnlogs.OutcomeCanceled
+	}
+	return fnlogs.OutcomeError
 }
 
 // Internal serves InternalHost behind the egress proxy: the event worker's
@@ -441,8 +479,21 @@ func (g *Gateway) onEvent(e edge.Event) {
 		g.Meter.Add(e.Org, e.App, metering.Counters{CPUMs: e.CPUMs})
 	}
 	switch e.Type {
+	case "Log":
+		if g.Logs != nil {
+			g.Logs.Console(context.Background(), fnlogs.Line{AppID: e.App, DeploymentID: e.Deploy,
+				RequestID: e.RequestID, Level: e.Level, Message: e.Message, TS: e.TS})
+		}
 	case "BootFailure", "UncaughtException":
 		slog.Info("function event", "type", e.Type, "app", e.App, "detail", e.Detail)
+		// Errors thrown outside a request (timers, unawaited promises) only
+		// show up here. A worker stopped for exceeding a limit also reports
+		// "Uncaught null"; its request record already says why. Boot
+		// failures are on the request record too.
+		if g.Logs != nil && e.Type == "UncaughtException" && !strings.HasSuffix(e.Detail, "Uncaught null") {
+			g.Logs.Console(context.Background(), fnlogs.Line{AppID: e.App, DeploymentID: e.Deploy,
+				Level: fnlogs.LevelError, Message: e.Detail, TS: e.TS})
+		}
 	}
 }
 

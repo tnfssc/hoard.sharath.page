@@ -21,7 +21,8 @@ description: Verified 2026-12-02 — how hoard runs functions in embedded edge-r
 
 - `edge-runtime start -i 127.0.0.1 -p <free port> --policy per_request`. The embedded main service and event
   worker are written to `DATA_DIR/runtime/js-<hash>/`.
-- Env is minimal: `HTTP(S)_PROXY` (hoard's egress proxy) and `HOARD_EDGE_SECRET`.
+- Env is minimal: `HTTP(S)_PROXY` (hoard's egress proxy), `HOARD_EDGE_SECRET` and `NO_COLOR=1` (plain console
+  text for function logs).
 - It is started from a locked OS thread that first applies **Landlock (ABI ≥ 4): TCP connect only to the egress
   proxy port**. Pdeathsig SIGKILL. If Landlock can't be applied the runtime isn't started unless
   `FN_SANDBOX=optional` (`decision-fn-sandbox-fail-closed.md`).
@@ -55,8 +56,14 @@ description: Verified 2026-12-02 — how hoard runs functions in embedded edge-r
 
 Each new worker gets a no-op warm-up request (`x-hoard-warmup`, answered by runtime.js) before the visitor's.
 Without it, boot CPU (~10 ms even for an empty module) landed in the first request's budget and killed it at
-random (`fix-cold-start-cpu.md`). Boot errors return 500 with server paths scrubbed. Each entries dir has a `deno.json` import map that confines
-the worker's modules to its own deployment (`fix-function-import-sandbox.md`).
+random (`fix-cold-start-cpu.md`).
+
+Boot errors (parse/link) return 500 `boot_error`; a throw while the module evaluates surfaces as an event loop
+error on the first request and returns 500 `exception`. Server paths are scrubbed from both, and from console
+lines, by one scrubber (`js/scrub.js`, used by the main service, the event worker and the shim). Each entries dir
+has a `deno.json` import map that confines the worker's modules to its own deployment
+(`fix-function-import-sandbox.md`). Console output and per-request outcomes feed function logs
+(`function-logs.md`).
 
 ## Numbers (this box)
 

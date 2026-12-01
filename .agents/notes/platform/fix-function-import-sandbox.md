@@ -36,10 +36,12 @@ and `gotcha-api-only-bundle-stripped.md`.
    file in the tree. Bare, `npm:`, `node:` and missing imports are left alone: they only break the app's own
    function, and single-file puts must land in any order.
 3. **`allow_read`** narrowed from the app dir to the deployment dir. It doesn't gate the graph, so it's tidy-up only.
-4. **Error text.** `main/index.ts` `scrub()` makes the deployment's paths relative and turns map refusals into
+4. **Error text.** One scrubber, `js/scrub.js`, makes the deployment's paths relative and turns map refusals into
    "Import refused: a function can only import files inside its own deployment." It also hides any other
-   `file:///`, `DATA_DIR` (`HOARD_DATA_DIRS`, as given and symlink-resolved) or VFS path. `runtime.js` does the same
-   for `Uncaught exception:`. What user code returns itself is not scrubbed; it can only see VFS paths anyway.
+   `file:///`, `DATA_DIR` (`HOARD_DATA_DIRS`, as given and symlink-resolved) or VFS path. The main service uses it
+   for boot and worker errors, `runtime.js` (Go copies `scrub.js` into each entries dir) for `Uncaught exception:`,
+   and the event worker for function-log console lines (`function-logs.md`). What user code returns itself is not
+   scrubbed; it can only see VFS paths anyway.
 
 Hardlinks: `cloneTree` only links files from the same app's previous deployment, and puts replace by rename, so no
 link reaches another app. Bundles still refuse links outright.

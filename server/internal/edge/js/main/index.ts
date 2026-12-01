@@ -14,44 +14,17 @@ const DENY_NET = [
   "169.254.169.254", "[fd00:ec2::254]", "metadata.google.internal",
 ];
 
-// Host paths never reach visitors or app logs: errors name files relative to
-// the deployment. DATA_DIR (as given and with symlinks resolved) comes from Go;
-// VFS is where the runtime mounts a worker's modules while it runs.
-let DATA_DIRS: string[] = [];
-try {
-  DATA_DIRS = JSON.parse(Deno.env.get("HOARD_DATA_DIRS") ?? "[]");
-} catch {
-  // keep the generic rules below
-}
-const VFS = "/var/tmp/sb-compile-edge-runtime/";
-const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const PATH_TAIL = "[^\\s\"'`)]*";
+import { dataDirs, scrub as scrubPaths, VFS } from "../scrub.js";
 
-// scrub rewrites a runtime error for the app: the deployment's own files
-// become deployment-relative, imports refused by the import map (Go writes it
-// next to the entry; see internal/edge) say so, and any other host path is
-// hidden.
+// Host paths never reach visitors or app logs: errors name files relative to
+// the deployment (host form while the graph builds, VFS form while it runs)
+// and hide DATA_DIR, which Go passes as given and symlink-resolved.
+const DATA_DIRS = dataDirs();
+
 function scrub(msg: string, service: string, deployDir: string): string {
-  msg = msg.replace(
-    /Unsupported scheme "hoard-denied" for module "hoard-denied:[^"]*"\.?(?:\s*Supported schemes:(?:\s*- "[^"]*")*)?/g,
-    "Import refused: a function can only import files inside its own deployment.",
-  );
-  msg = msg.replace(/hoard-denied:[^\s"'`)]*/g, "(outside this deployment)");
   const app = service.split("/").filter(Boolean).pop() ?? "";
   const deployVFS = VFS + app + deployDir.slice(service.length);
-  for (const dir of [deployDir, deployVFS]) {
-    if (!dir) continue;
-    const enc = new URL("file://" + dir + "/").href;
-    msg = msg.replaceAll(enc, "").replaceAll("file://" + dir + "/", "").replaceAll(dir + "/", "");
-  }
-  for (const dir of [...DATA_DIRS, VFS]) {
-    if (!dir) continue;
-    const enc = new URL("file://" + dir).href;
-    for (const d of new Set([enc, "file://" + dir, dir])) {
-      msg = msg.replace(new RegExp(escapeRe(d) + PATH_TAIL, "g"), "(server path)");
-    }
-  }
-  return msg.replace(/file:\/\/\/[^\s"'`)]*/g, "(server path)");
+  return scrubPaths(msg, [deployDir, deployVFS], DATA_DIRS);
 }
 
 // Idle workers hold ~12 MB each; retire them after a minute.
@@ -59,10 +32,16 @@ setInterval(() => {
   EdgeRuntime.userWorkers.tryCleanupIdleWorkers(60_000).catch(() => {});
 }, 30_000);
 
+// x-hoard-error* headers tell Go the outcome for metering and function logs;
+// Go strips them before the visitor sees the response.
 function fail(status: number, code: string, message: string): Response {
   return new Response(JSON.stringify({ error: { code, message } }), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "x-hoard-error": code },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "x-hoard-error": code,
+      "x-hoard-error-message": encodeURIComponent(message.slice(0, 1000)),
+    },
   });
 }
 
@@ -110,6 +89,9 @@ Deno.serve(async (req: Request) => {
   const ref = h.get("x-hoard-ref") ?? "";
   const kvToken = h.get("x-hoard-kv-token") ?? "";
   const connectorsToken = h.get("x-hoard-connectors-token") ?? "";
+  // Set only when the app's function logs are on: the isolate tags console
+  // lines with it (runtime.js), and the function can read it.
+  const requestId = h.get("x-hoard-request-id") ?? "";
   let limits: { cpuSoftMs: number; cpuHardMs: number; memoryMb: number; workerTimeoutMs: number };
   try {
     limits = JSON.parse(h.get("x-hoard-limits") ?? "");
@@ -120,6 +102,8 @@ Deno.serve(async (req: Request) => {
 
   const headers = new Headers();
   for (const [k, v] of h) if (!k.startsWith("x-hoard-")) headers.append(k, v);
+  headers.delete("hoard-request-id");
+  if (requestId) headers.set("hoard-request-id", requestId);
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
   const inner = new Request(publicURL, { method: req.method, headers, body: hasBody ? req.body : null });
   EdgeRuntime.applySupabaseTag(req, inner);
@@ -173,6 +157,10 @@ Deno.serve(async (req: Request) => {
     if (name === "WorkerRequestCancelled" || /cancel/i.test(msg)) {
       return fail(503, "cancelled", "Function was stopped before it answered.");
     }
+    // The worker's event loop died: a throw while the module evaluated, or
+    // an uncaught error in a timer before the function answered.
+    const m = /^event loop error: (?:Uncaught )?([\s\S]*)$/.exec(msg);
+    if (m) return fail(500, "exception", "Uncaught exception: " + scrub(m[1], service, deployDir));
     return fail(500, "worker_error", "Function failed: " + scrub(msg, service, deployDir));
   }
 });

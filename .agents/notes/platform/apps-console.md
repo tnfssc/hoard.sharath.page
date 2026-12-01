@@ -50,6 +50,13 @@ Requests = function + static (tooltip splits them). CPU lands when a worker ends
 Account page with app sessions, org default policy and the app's connector bindings: `access-console.md`,
 `connectors-console.md`.
 
+## Logs tab
+
+`/app/apps/<id>/logs` (route file `apps.$appId_.logs.tsx`, un-nested so both pages share the `AppTabs` bar):
+logs toggle (optimistic on the `apps` row), live tail over `GET /apps/{id}/logs?follow=1` (EventSource, 200-line
+backlog, applied once per frame, newest first by time), pause (keeps the stream, holds new lines), level filter
+(remounts the tail), outcome badges on request rows, delete. Not a sync shape on purpose (`function-logs.md`).
+
 ## Not built
 
 - Rename in the UI (the collection handler supports it), file browser / single-file edits, KV viewer.

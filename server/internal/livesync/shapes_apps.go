@@ -66,6 +66,7 @@ type appRow struct {
 	ActiveDeploymentID *string           `json:"activeDeploymentId"`
 	ActiveDeployment   *activeDeployment `json:"activeDeployment"`
 	KVBytes            int64             `json:"kvBytes"`
+	LogsEnabled        bool              `json:"logsEnabled"`
 	CreatedBy          string            `json:"createdBy"`
 	CreatedAt          int64             `json:"createdAt"`
 	UpdatedAt          int64             `json:"updatedAt"`
@@ -73,7 +74,7 @@ type appRow struct {
 	Today              todayUsage        `json:"today"`
 }
 
-const appRowSQL = `SELECT a.id, a.org_id, a.label, a.name, a.access_policy, a.active_deployment_id, a.kv_bytes,
+const appRowSQL = `SELECT a.id, a.org_id, a.label, a.name, a.access_policy, a.active_deployment_id, a.kv_bytes, a.logs_enabled,
 	a.created_by, a.created_at, a.updated_at, d.created_at, d.size, d.file_count,
 	COALESCE(u.requests, 0), COALESCE(u.static_requests, 0), COALESCE(u.cpu_ms, 0), COALESCE(u.egress_bytes, 0)
 	FROM apps a
@@ -86,7 +87,7 @@ func (env Env) scanApp(rows *sql.Rows) (Row, error) {
 	var policy string
 	var active sql.NullString
 	var depAt, depSize, depFiles sql.NullInt64
-	err := rows.Scan(&a.ID, &a.OrgID, &a.Label, &a.Name, &policy, &active, &a.KVBytes, &a.CreatedBy, &a.CreatedAt,
+	err := rows.Scan(&a.ID, &a.OrgID, &a.Label, &a.Name, &policy, &active, &a.KVBytes, &a.LogsEnabled, &a.CreatedBy, &a.CreatedAt,
 		&a.UpdatedAt, &depAt, &depSize, &depFiles,
 		&a.Today.Requests, &a.Today.StaticRequests, &a.Today.CPUMs, &a.Today.EgressBytes)
 	a.AccessPolicy = json.RawMessage(policy)

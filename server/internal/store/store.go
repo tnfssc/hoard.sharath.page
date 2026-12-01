@@ -89,6 +89,23 @@ func (s *Store) Write(ctx context.Context, fn func(tx Tx) error) (txid int64, er
 	return txid, nil
 }
 
+// WriteQuiet runs fn in a serialized transaction like Write but does not wake
+// sync streams. Only for tables outside the change log (function logs), whose
+// write rate would otherwise make every open stream re-check the log.
+func (s *Store) WriteQuiet(ctx context.Context, fn func(tx Tx) error) (err error) {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	if err = fn(tx); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return mapErr(tx.Commit())
+}
+
 // mapErr turns driver-specific constraint errors into ErrConflict. Both
 // tursogo and modernc report SQLite's message text.
 func mapErr(err error) error {

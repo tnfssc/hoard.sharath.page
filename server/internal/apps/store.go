@@ -19,10 +19,13 @@ type App struct {
 	AccessPolicy       json.RawMessage `json:"accessPolicy"`
 	ActiveDeploymentID *string         `json:"activeDeploymentId"`
 	KVBytes            int64           `json:"kvBytes"`
-	CreatedBy          string          `json:"createdBy"`
-	CreatedAt          int64           `json:"createdAt"`
-	UpdatedAt          int64           `json:"updatedAt"`
-	URL                string          `json:"url,omitempty"`
+	// LogsEnabled turns on function logs (console output and per-request
+	// records, see internal/fnlogs). Off by default.
+	LogsEnabled bool   `json:"logsEnabled"`
+	CreatedBy   string `json:"createdBy"`
+	CreatedAt   int64  `json:"createdAt"`
+	UpdatedAt   int64  `json:"updatedAt"`
+	URL         string `json:"url,omitempty"`
 }
 
 // Deployment JSON matches the `deployments` rows in the change log.
@@ -40,13 +43,13 @@ type Deployment struct {
 	Active    bool   `json:"active"`
 }
 
-const appCols = `id, org_id, label, name, access_policy, active_deployment_id, kv_bytes, created_by, created_at, updated_at`
+const appCols = `id, org_id, label, name, access_policy, active_deployment_id, kv_bytes, logs_enabled, created_by, created_at, updated_at`
 
 func scanApp(row interface{ Scan(...any) error }) (*App, error) {
 	var a App
 	var policy string
 	var active sql.NullString
-	if err := row.Scan(&a.ID, &a.OrgID, &a.Label, &a.Name, &policy, &active, &a.KVBytes, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt); err != nil {
+	if err := row.Scan(&a.ID, &a.OrgID, &a.Label, &a.Name, &policy, &active, &a.KVBytes, &a.LogsEnabled, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt); err != nil {
 		return nil, err
 	}
 	a.AccessPolicy = json.RawMessage(policy)

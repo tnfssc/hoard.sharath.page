@@ -6,7 +6,7 @@ description: Agent decision 2026-12-02 — functions refuse to run when the Land
 # Functions fail closed without the network sandbox
 
 **Status:** agent decision 2026-12-02, built in `server/internal/edge` (`launch`, `startLocked`) and
-`config.FnSandboxRequired`. Open-questions #57.
+`config.FnSandboxRequired`. Open-questions #62.
 
 - Before: when Landlock network rules were unavailable (kernel < 6.7, Landlock disabled, seccomp blocking the
   syscalls) edge-runtime started unconfined with a log warning. Without Landlock, `node:net`-style raw sockets
