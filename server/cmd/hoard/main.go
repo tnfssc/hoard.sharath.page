@@ -119,6 +119,7 @@ func serve() error {
 		IdleTimeout:       120 * time.Second,
 	}
 	go janitor(ctx, st)
+	go core.Sync().Run(ctx)
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
