@@ -114,6 +114,13 @@ func (c *Connection) configJSON() string {
 	return string(b)
 }
 
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 func notFound(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.ErrNotFound
@@ -152,8 +159,8 @@ func connByRef(ctx context.Context, q store.Q, orgID, ownerID, name string) (*Co
 // listConns lists org connections plus ownerID's own; all=true lists every
 // member's too (admins).
 func listConns(ctx context.Context, q store.Q, orgID, ownerID string, all bool) ([]*Connection, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+connCols+` FROM connections WHERE org_id = ? AND (? OR owner_id = '' OR owner_id = ?)
-		ORDER BY owner_id, name`, orgID, all, ownerID)
+	rows, err := q.QueryContext(ctx, `SELECT `+connCols+` FROM connections WHERE org_id = ? AND (? = 1 OR owner_id = '' OR owner_id = ?)
+		ORDER BY owner_id, name`, orgID, boolInt(all), ownerID)
 	if err != nil {
 		return nil, err
 	}

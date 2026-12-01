@@ -352,7 +352,13 @@ func TestPrivateAddressesBlockedByDefault(t *testing.T) {
 }
 
 func TestOwnership(t *testing.T) {
-	h := newHarness(t, db.DriverSQLite)
+	for _, driver := range []string{db.DriverTurso, db.DriverSQLite} {
+		t.Run(driver, func(t *testing.T) { testOwnership(t, driver) })
+	}
+}
+
+func testOwnership(t *testing.T, driver string) {
+	h := newHarness(t, driver)
 	up := newUpstream(t, nil)
 	xConn := h.secretConn("usr_x", ScopeOwner, "github", up.URL, "token-of-x", nil)
 	yConn := h.secretConn("usr_y", ScopeOwner, "github", up.URL, "token-of-y", nil)

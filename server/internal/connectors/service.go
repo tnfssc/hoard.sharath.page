@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -122,7 +123,7 @@ func ReadManifest(dir string) (*Manifest, error) {
 		return nil, merr("hoard.json is larger than 64 KB.")
 	}
 	b := make([]byte, info.Size())
-	if _, err := f.Read(b); err != nil && info.Size() > 0 {
+	if _, err := io.ReadFull(f, b); err != nil {
 		return nil, err
 	}
 	return ParseManifest(b)
