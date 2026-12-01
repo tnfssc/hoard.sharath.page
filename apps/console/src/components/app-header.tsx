@@ -8,8 +8,11 @@ import {
 } from "@hoard/ui/components/ui/breadcrumb";
 import { Separator } from "@hoard/ui/components/ui/separator";
 import { SidebarTrigger } from "@hoard/ui/components/ui/sidebar";
+import { useLiveQuery } from "@tanstack/react-db";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
+
+import { useLive } from "@/lib/live";
 
 const LABELS: Record<string, string> = {
   app: "Overview",
@@ -30,10 +33,14 @@ function labelFor(segment: string) {
 export function AppHeader() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const segments = pathname.split("/").filter(Boolean);
+  // App ids in the path show as the app's label.
+  const { apps } = useLive();
+  const appList = useLiveQuery((q) => q.from({ a: apps }));
+  const appLabels = useMemo(() => new Map((appList.data ?? []).map((a) => [a.id, a.label])), [appList.data]);
   const crumbs = segments.map((segment, index) => ({
     href: `/${segments.slice(0, index + 1).join("/")}`,
     isLast: index === segments.length - 1,
-    label: labelFor(segment),
+    label: appLabels.get(segment) ?? (segment.startsWith("app_") ? "App" : labelFor(segment)),
     linkable: !NO_PAGE.has(segment),
   }));
 

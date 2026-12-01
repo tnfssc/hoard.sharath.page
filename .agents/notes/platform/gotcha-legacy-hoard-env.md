@@ -17,4 +17,4 @@ description: Verified 2026-12-02 — the old file host's HOARD_URL/HOARD_TOKEN e
   - connection or auth errors mention `HOARD_URL=...` when it overrides a stored login;
   - `login` prefers a piped token over `HOARD_TOKEN` and warns when the env would shadow the new login;
   - the skill tells agents to run with `env -u HOARD_URL -u HOARD_TOKEN`.
-- Renaming the new variables would avoid the clash entirely (open-questions #50).
+- Renaming the new variables would avoid the clash entirely (open-questions #55).

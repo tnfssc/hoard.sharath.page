@@ -21,6 +21,9 @@ routing/domains, Access, connectors, metering. The old Go file host lives in `le
 Access gateway built (2026-12-02): per-app policies, control-host handshake, revocable app sessions, identity
 JWT for functions (`server/internal/access`, `docs/access.md`, notes `platform/access-*.md`).
 
+Apps UI built (2026-12-02): live apps/deployments/usage shapes, console app list, create, upload with local
+bundle checks, rollback, access policy, usage charts; admin apps list (`platform/apps-console.md`).
+
 When a note and the code disagree, the code wins — fix the note in the same change.
 
 ## Stack

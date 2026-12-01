@@ -9,13 +9,14 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -77,35 +78,54 @@ func healthcheck() error {
 }
 
 func serve() error {
-	cfg, err := config.Load(os.Getenv)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return run(ctx, os.Getenv, nil)
+}
+
+// run serves until ctx ends or the listener fails, then shuts down in
+// dependency order: drain HTTP, stop background loops and wait for them, stop
+// the data plane (edge-runtime, egress proxy, final usage flush), and only then
+// close the database. ready, if set, receives the bound address.
+func run(ctx context.Context, getenv func(string) string, ready func(addr string)) error {
+	cfg, err := config.Load(getenv)
 	if err != nil {
 		return fmt.Errorf("invalid configuration:\n%w", err)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
+	// bg scopes background work; it also ends when the listener fails.
+	bg, cancelBg := context.WithCancel(ctx)
+	defer cancelBg()
 
-	driver := os.Getenv("DB_DRIVER")
+	driver := getenv("DB_DRIVER")
 	if driver == "" {
 		driver = db.DriverTurso
 	}
-	conn, err := db.Open(ctx, driver, cfg.DatabaseURL, cfg.DataDir)
+	conn, err := db.Open(bg, driver, cfg.DatabaseURL, cfg.DataDir)
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
+	defer func() {
+		if err := conn.Close(); err != nil {
+			slog.Warn("close database", "err", err)
+		}
+	}()
 	st := store.New(conn)
 	core := api.New(cfg, st)
-	dp, err := dataplane.Setup(ctx, cfg, st, core)
+	dp, err := dataplane.Setup(bg, cfg, st, core)
 	if err != nil {
 		return err
 	}
-	defer dp.Close()
+	// Deferred after conn.Close, so it runs first; cancelBg before it.
+	defer func() {
+		cancelBg()
+		dp.Close()
+	}()
 
-	console, err := sysapps.Load("console", "", os.Getenv("HOARD_DEV_CONSOLE_URL"))
+	console, err := sysapps.Load("console", "", getenv("HOARD_DEV_CONSOLE_URL"))
 	if err != nil {
 		return err
 	}
-	admin, err := sysapps.Load("admin", "/admin", os.Getenv("HOARD_DEV_ADMIN_URL"))
+	admin, err := sysapps.Load("admin", "/admin", getenv("HOARD_DEV_ADMIN_URL"))
 	if err != nil {
 		return err
 	}
@@ -128,26 +148,43 @@ func serve() error {
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	go janitor(ctx, st)
-	go core.Sync().Run(ctx)
+	// Live sync streams never end on their own; close them as shutdown starts.
+	srv.RegisterOnShutdown(core.Sync().Close)
+
+	ln, err := net.Listen("tcp", cfg.Addr)
+	if err != nil {
+		return err
+	}
+	var loops sync.WaitGroup
+	defer func() {
+		cancelBg()
+		loops.Wait()
+	}()
+	loops.Go(func() { janitor(bg, st) })
+	loops.Go(func() { core.Sync().Run(bg) })
 
 	errc := make(chan error, 1)
-	go func() { errc <- srv.ListenAndServe() }()
-	slog.Info("hoard listening", "addr", cfg.Addr, "base_url", cfg.BaseURL.String(), "db", driver,
+	go func() { errc <- srv.Serve(ln) }()
+	slog.Info("hoard listening", "addr", ln.Addr().String(), "base_url", cfg.BaseURL.String(), "db", driver,
 		"version", version, "dev_console", console.Dev(), "dev_admin", admin.Dev())
+	if ready != nil {
+		ready(ln.Addr().String())
+	}
 
 	select {
 	case err := <-errc:
-		if !errors.Is(err, http.ErrServerClosed) {
-			return err
-		}
+		return err
 	case <-ctx.Done():
 		slog.Info("shutting down")
 		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return srv.Shutdown(shutdown)
+		// In-flight requests finish against an open database; the deferred
+		// steps above then stop background work and close it.
+		if err := srv.Shutdown(shutdown); err != nil {
+			return fmt.Errorf("http shutdown: %w", err)
+		}
+		return nil
 	}
-	return nil
 }
 
 // securityHeaders applies response headers every control-plane response

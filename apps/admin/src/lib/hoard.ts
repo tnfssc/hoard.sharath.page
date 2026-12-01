@@ -1,4 +1,11 @@
-import { createHoardClient, type AdminOrgRow, type AdminUser, type Me, type OrgQuotaRow } from "@hoard/sdk";
+import {
+  createHoardClient,
+  type AdminOrgRow,
+  type AdminUser,
+  type AppRow,
+  type Me,
+  type OrgQuotaRow,
+} from "@hoard/sdk";
 import { PrincipalScope, createSyncClient } from "@hoard/sync";
 import { QueryClient, queryOptions } from "@tanstack/react-query";
 
@@ -42,6 +49,7 @@ export const live = new PrincipalScope((signal) => {
         ),
     }),
     orgs: sync.collection<AdminOrgRow>({ shape: "admin_orgs", getKey: (o) => o.id }),
+    apps: sync.collection<AppRow>({ shape: "admin_apps", getKey: (a) => a.id }),
     quotas: sync.collection<OrgQuotaRow>({
       shape: "admin_org_quotas",
       getKey: (q) => q.orgId,

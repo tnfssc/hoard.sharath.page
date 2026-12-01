@@ -23,6 +23,8 @@ description: Agent decision 2026-12-02 — usage_daily columns and their meaning
     `http://hoard.internal/events`.
   - CPU lands when a worker ends (killed, idle-evicted after 60 s, or at its 5 min lifetime), not per request.
 - Counters accumulate in memory and flush every 5 s, on shutdown and before usage reads, so a crash loses ≤ 5 s.
+  Flushes also announce changed rows to the live feed at most once a minute per row
+  (`decision-live-usage-throttle.md`).
   This assumes one hoard process per data dir.
 - **Daily quota:**
   - The per-org count for today is seeded from `usage_daily` on first use, then kept in memory.

@@ -1,11 +1,14 @@
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@hoard/ui/components/ui/card";
 import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { formatBytes, formatNumber, percentUsed } from "@hoard/ui/lib/format";
-import { useLiveQuery } from "@tanstack/react-db";
+import { eq, useLiveQuery } from "@tanstack/react-db";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
+import { useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/page-header";
+import { UsageCharts } from "@/components/apps/usage-chart";
+import { lastDays, totalsByDay, utcDay } from "@/lib/apps";
 import { meQuery } from "@/lib/hoard";
 import { useLive } from "@/lib/live";
 
@@ -56,9 +59,16 @@ function Overview() {
   const me = useQuery(meQuery);
   const org = me.data?.activeOrg;
   // Live: an admin's quota change or new usage shows without a reload.
-  const { usage: usageRows, quotas } = useLive();
+  const { usage: usageRows, quotas, usageDaily } = useLive();
   const usageQ = useLiveQuery((q) => q.from({ u: usageRows }).findOne());
   const quotaQ = useLiveQuery((q) => q.from({ q: quotas }).findOne());
+  // org_usage.fnRequestsToday isn't on the feed (it churns per request);
+  // today's usage_daily rows are, throttled to about once a minute.
+  const [today] = useState(() => utcDay(Date.now()));
+  const todayQ = useLiveQuery((q) => q.from({ d: usageDaily }).where(({ d }) => eq(d.day, today)));
+  const fnRequestsToday = todayQ.isReady
+    ? todayQ.data.reduce((n, d) => n + d.requests, 0)
+    : (usageQ.data?.fnRequestsToday ?? 0);
   const usage = usageQ.data;
   const limits = quotaQ.data?.limits;
 
@@ -79,7 +89,7 @@ function Overview() {
           <Meter label="Apps" used={usage.apps} limit={limits.maxApps} format={formatNumber} />
           <Meter
             label="Function requests today"
-            used={usage.fnRequestsToday}
+            used={fnRequestsToday}
             limit={limits.fnRequestsPerDay}
             format={formatNumber}
           />
@@ -92,6 +102,38 @@ function Overview() {
           </Card>
         </div>
       )}
+      <OrgUsage />
     </>
+  );
+}
+
+const CHART_DAYS = 14;
+
+/** Every app's daily usage summed: the same charts as an app's page. */
+function OrgUsage() {
+  const { usageDaily } = useLive();
+  const rows = useLiveQuery((q) => q.from({ d: usageDaily }));
+  const [days] = useState(() => lastDays(CHART_DAYS));
+  const totals = useMemo(() => totalsByDay(rows.data ?? [], days), [rows.data, days]);
+  return (
+    <section className="space-y-3" aria-labelledby="org-usage-heading">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 id="org-usage-heading" className="text-lg font-semibold tracking-tight">
+          Usage
+        </h2>
+        <p className="text-xs text-muted-foreground">All apps, UTC days. Live, updated at most once a minute.</p>
+      </div>
+      {rows.isLoadingError ? (
+        <p className="text-sm text-muted-foreground">Usage could not be loaded. Refresh to retry.</p>
+      ) : !rows.isReady ? (
+        <div className="grid gap-4 md:grid-cols-3">
+          {[0, 1, 2].map((i) => (
+            <Skeleton key={i} className="h-56" />
+          ))}
+        </div>
+      ) : (
+        <UsageCharts days={totals} label="All apps" />
+      )}
+    </section>
   );
 }

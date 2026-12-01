@@ -70,6 +70,20 @@ func parseProxies(raw string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
+// AppURL is the public URL of the app with this label, using BASE_URL's
+// scheme and port, e.g. http://todo.hoard.localhost:3000/. Empty when app
+// hosting is off.
+func (c Config) AppURL(label string) string {
+	if c.AppsDomain == "" {
+		return ""
+	}
+	host := label + "." + c.AppsDomain
+	if p := c.BaseURL.Port(); p != "" {
+		host = net.JoinHostPort(host, p)
+	}
+	return c.BaseURL.Scheme + "://" + host + "/"
+}
+
 func loadDataPlane(get func(key, def string) string, cfg *Config) []error {
 	var errs []error
 	host := strings.ToLower(cfg.BaseURL.Hostname())

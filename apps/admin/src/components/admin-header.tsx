@@ -18,6 +18,7 @@ const NAV = [
   { to: "/", label: "Overview" },
   { to: "/users", label: "Users" },
   { to: "/orgs", label: "Organizations" },
+  { to: "/apps", label: "Apps" },
 ] as const;
 
 const navLinkClass =

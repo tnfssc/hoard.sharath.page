@@ -7,7 +7,7 @@ description: Verified 2026-12-02, not fixed — a function's relative import can
 
 **Status:** found 2026-12-02 while probing imports for the hoard-app skill; still reproduces after the Access
 and connectors merge (29bdf41). Not fixed; owner of
-`server/internal/edge` should decide (open-questions #45).
+`server/internal/edge` should decide (open-questions #50).
 
 - The worker's `servicePath` is `DATA_DIR/apps/<app_id>` and `allow_read` lists it, but module graph loading
   ignores `allow_read`. From `api/x.js`, `../../../../<other_app_id>/deploys/<dep_id>/lib/shared.js` **loaded

@@ -1,8 +1,12 @@
 import type {
+  AccessPolicy,
   AdminOrg,
   AdminStats,
   AdminUser,
   ApiKey,
+  App,
+  DeployResult,
+  Deployment,
   Invitation,
   Me,
   Member,
@@ -14,6 +18,8 @@ import type {
   Role,
   TxResult,
   Usage,
+  UsageCounters,
+  UsageDay,
 } from "./types";
 
 export const DEFAULT_BASE_URL = "/_hoard/api/v1";
@@ -40,6 +46,8 @@ export interface ClientOptions {
   fetch?: typeof fetch;
 }
 
+type UsageResponse = { since: string; days: UsageDay[]; total: UsageCounters };
+
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 /**
@@ -52,7 +60,10 @@ export function createHoardClient(options: ClientOptions = {}) {
 
   async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
     const headers: Record<string, string> = { Accept: "application/json" };
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    // Blobs (bundles, files) go as raw bytes; everything else as JSON.
+    const raw = body instanceof Blob;
+    if (raw) headers["Content-Type"] = body.type || "application/octet-stream";
+    else if (body !== undefined) headers["Content-Type"] = "application/json";
     if (options.apiKey) headers.Authorization = `Bearer ${options.apiKey}`;
     // Cookie-authenticated mutations must prove same-origin intent.
     else if (method !== "GET") headers[CSRF_HEADER] = "1";
@@ -62,7 +73,7 @@ export function createHoardClient(options: ClientOptions = {}) {
       res = await doFetch(`${baseUrl}${path}`, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: raw ? body : body === undefined ? undefined : JSON.stringify(body),
         credentials: "same-origin",
       });
     } catch {
@@ -120,6 +131,27 @@ export function createHoardClient(options: ClientOptions = {}) {
       createApiKey: (name: string) =>
         request<{ apiKey: ApiKey; key: string } & TxResult>("POST", "/org/api-keys", { name }),
       revokeApiKey: (id: string) => request<TxResult>("DELETE", `/org/api-keys/${enc(id)}`),
+    },
+    apps: {
+      list: () => request<{ apps: App[] }>("GET", "/apps"),
+      /** Empty label = random. */
+      create: (body: { label?: string; name?: string }) => request<{ app: App } & TxResult>("POST", "/apps", body),
+      get: (id: string) => request<{ app: App }>("GET", `/apps/${enc(id)}`),
+      rename: (id: string, name: string) => request<TxResult>("PATCH", `/apps/${enc(id)}`, { name }),
+      delete: (id: string) => request<TxResult>("DELETE", `/apps/${enc(id)}`),
+      deployments: (id: string) => request<{ deployments: Deployment[] }>("GET", `/apps/${enc(id)}/deployments`),
+      /** A zip or tar.gz bundle; becomes the active deployment. */
+      deploy: (id: string, bundle: Blob) => request<DeployResult>("POST", `/apps/${enc(id)}/deployments`, bundle),
+      /** No deploymentId = the deployment before the active one. */
+      rollback: (id: string, deploymentId?: string) =>
+        request<DeployResult>("POST", `/apps/${enc(id)}/rollback`, deploymentId ? { deploymentId } : undefined),
+      setAccess: (id: string, policy: AccessPolicy) =>
+        request<{ accessPolicy: AccessPolicy } & TxResult>("PUT", `/apps/${enc(id)}/access`, policy),
+      usage: (id: string, days = 30) => request<UsageResponse>("GET", `/apps/${enc(id)}/usage?days=${days}`),
+    },
+    usage: {
+      daily: (days = 30, appId?: string) =>
+        request<UsageResponse>("GET", `/usage/daily?days=${days}${appId ? `&appId=${enc(appId)}` : ""}`),
     },
     invitations: {
       get: (id: string) => request<PublicInvitation>("GET", `/invitations/${enc(id)}`),

@@ -36,12 +36,14 @@ type Server struct {
 
 func New(cfg config.Config, st *store.Store) *Server {
 	s := &Server{cfg: cfg, st: st, limiter: newLimiter(10, time.Minute), now: time.Now}
-	s.feed = livesync.New(st, livesync.CoreShapes(livesync.Env{
+	env := livesync.Env{
 		BaseURL:       cfg.BaseURL.String(),
 		IsAdminEmail:  cfg.IsAdminEmail,
 		QuotaDefaults: cfg.QuotaDefaults,
 		Now:           func() time.Time { return s.now() },
-	})...)
+		AppURL:        cfg.AppURL,
+	}
+	s.feed = livesync.New(st, append(livesync.CoreShapes(env), livesync.AppShapes(env)...)...)
 	return s
 }
 

@@ -38,21 +38,35 @@ type key struct{ org, app, day string }
 
 type orgDay struct{ org, day string }
 
+// DefaultPublishEvery caps how often one usage_daily row is announced on the
+// live sync feed (see Meter.PublishEvery).
+const DefaultPublishEvery = time.Minute
+
 // Meter accumulates usage and answers "how many function requests has this
 // org made today" without a query per request.
 type Meter struct {
 	st  *store.Store
 	now func() time.Time
+	// PublishEvery is the minimum gap between two change-log entries for one
+	// usage_daily row. Counters still land every flush; only the live feed's
+	// view is throttled (leading edge, then at most once per gap), so steady
+	// traffic costs one log row per app per minute instead of one per flush.
+	PublishEvery time.Duration
 
 	mu      sync.Mutex
 	pending map[key]*Counters
 	// today holds per-org request totals for a day: the persisted sum read on
 	// first use plus everything counted since.
 	today map[orgDay]int64
+	// dirty rows changed since they were last published; published holds
+	// when (unix ms) each row was last published.
+	dirty     map[key]bool
+	published map[key]int64
 }
 
 func New(st *store.Store) *Meter {
-	return &Meter{st: st, now: time.Now, pending: map[key]*Counters{}, today: map[orgDay]int64{}}
+	return &Meter{st: st, now: time.Now, PublishEvery: DefaultPublishEvery, pending: map[key]*Counters{},
+		today: map[orgDay]int64{}, dirty: map[key]bool{}, published: map[key]int64{}}
 }
 
 // Day formats t as the usage_daily day key.
@@ -134,24 +148,36 @@ func (m *Meter) Run(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// Flush writes pending counters to usage_daily. On failure they are merged
-// back so nothing is lost.
+// Flush writes pending counters to usage_daily and publishes rows that are
+// due (see PublishEvery). On failure everything is merged back so nothing is
+// lost.
 func (m *Meter) Flush(ctx context.Context) error {
 	m.mu.Lock()
 	batch := m.pending
 	m.pending = map[key]*Counters{}
+	now := m.now()
+	nowMs := now.UnixMilli()
 	// Drop other days' quota totals so the map doesn't grow forever.
-	today := Day(m.now())
+	today := Day(now)
 	for od := range m.today {
 		if od.day != today {
 			delete(m.today, od)
 		}
 	}
+	for k := range batch {
+		m.dirty[k] = true
+	}
+	var publish []key
+	for k := range m.dirty {
+		if nowMs-m.published[k] >= m.PublishEvery.Milliseconds() {
+			publish = append(publish, k)
+			delete(m.dirty, k)
+		}
+	}
 	m.mu.Unlock()
-	if len(batch) == 0 {
+	if len(batch) == 0 && len(publish) == 0 {
 		return nil
 	}
-	now := m.now().UnixMilli()
 	_, err := m.st.Write(ctx, func(tx store.Tx) error {
 		orgs := map[string]bool{}
 		for k, c := range batch {
@@ -172,14 +198,22 @@ func (m *Meter) Flush(ctx context.Context) error {
 		for org := range orgs {
 			if _, err := tx.ExecContext(ctx, `UPDATE org_usage SET fn_requests_today =
 				(SELECT COALESCE(SUM(requests), 0) FROM usage_daily WHERE org_id = ? AND day = ?), updated_at = ? WHERE org_id = ?`,
-				org, today, now, org); err != nil {
+				org, today, nowMs, org); err != nil {
+				return err
+			}
+		}
+		// The usage_daily_pub trigger logs these for the live feed.
+		for _, k := range publish {
+			if _, err := tx.ExecContext(ctx, `UPDATE usage_daily SET published_at = ? WHERE org_id = ? AND app_id = ? AND day = ?`,
+				nowMs, k.org, k.app, k.day); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if err != nil {
-		m.mu.Lock()
 		for k, c := range batch {
 			p, ok := m.pending[k]
 			if !ok {
@@ -188,9 +222,21 @@ func (m *Meter) Flush(ctx context.Context) error {
 			}
 			p.add(*c)
 		}
-		m.mu.Unlock()
+		for _, k := range publish {
+			m.dirty[k] = true
+		}
+		return err
 	}
-	return err
+	for _, k := range publish {
+		m.published[k] = nowMs
+	}
+	// Past days stop changing once their dirty rows are out.
+	for k := range m.published {
+		if k.day != today && !m.dirty[k] {
+			delete(m.published, k)
+		}
+	}
+	return nil
 }
 
 // Row is one usage_daily row.

@@ -68,7 +68,8 @@ function Orgs() {
             </TableHeader>
             <TableBody>
               {orgs.data.map(({ o, q }) => (
-                <TableRow key={o.id}>
+                // Target of the apps page's org links (#<orgId>).
+                <TableRow key={o.id} id={o.id} className="scroll-mt-20 target:bg-muted">
                   <TableCell>
                     <div className="font-medium">{o.name}</div>
                     <div className="font-mono text-xs text-muted-foreground">{o.slug}</div>

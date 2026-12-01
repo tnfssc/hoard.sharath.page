@@ -72,7 +72,7 @@ Each has the default the agent went with, so work could continue.
 26. **Roles.** Members create/deploy/edit/rollback; admins delete apps and set access policies. Restrict
     deploys to admins? Default as built.
 27. **Plain `go build` has no runtime** (static sites only, functions 503). Docker embeds it since 2026-12-02;
-    `pnpm build` and release binaries still don't (#48, `finding-runtime-missing-from-builds.md`).
+    `pnpm build` and release binaries still don't (#53, `finding-runtime-missing-from-builds.md`).
 28. **Sync: rows re-read, not shipped from triggers.** The feed treats `changes` as row pointers and re-reads
     each row with the shape's scoped query (`decision-sync-row-pointers.md`). Default: as built. Costs one keyed
     query per batch per stream; fine for the control plane.
@@ -99,7 +99,8 @@ Each has the default the agent went with, so work could continue.
 36. **App session lifetime is fixed at 24 h** (`access.SessionTTL`), not per policy. Default as built; add a
     per-policy `sessionHours` if needed.
 37. **Access UI and SDK types aren't built** (another agent owns the panels and `packages/sdk`): no console
-    screens for policies or "my app sessions" yet; the API is in `docs/core-api.md`.
+    screens for policies or "my app sessions" yet; the API is in `docs/core-api.md`. Update 2026-12-02: the
+    per-app policy editor is built (`apps-console.md`); org default policy and "my app sessions" are not.
 38. **Owner connections follow each deployment's deployer.** If member Y edits one file in X's app, the new
     deployment uses Y's `owner:*` connections (or fails to deploy when Y has none). Alternative: pin the owner
     at first deploy and let only that member redeploy. Default: deployer per deployment
@@ -117,23 +118,37 @@ Each has the default the agent went with, so work could continue.
     per-invocation call cap or per-connection rate limit. Default as built.
 44. **OAuth callbacks require the same signed-in user who started the flow**, so a CLI-started flow must be
     finished in a browser signed in as that user. Default as built.
-45. **Relative imports escape the app** (security): a function can import another app's modules and any readable
+45. **Live usage is throttled to once a minute per app/day** (`decision-live-usage-throttle.md`): the first
+    change shows within ~5 s, then at most one log row per app per minute (≤ 1440/app/day). Default: 60 s. Faster
+    (more log rows, earlier retention refetches) or an env knob?
+46. **Apps empty state links the agent skill on GitHub** (`SKILL_URL` in `apps/console/src/lib/apps.ts`,
+    `develop` branch) and shows `hoard deploy ./my-app --app my-app --create`. A self-hosted instance may not want
+    to point at GitHub. Default: GitHub link. Serve the skill from the binary instead?
+47. **Usage chart "Requests" = function + static requests**; the quota meter counts function requests only.
+    Default as built (the tooltip and table split them). Chart function requests only?
+48. **Deployments shape hides pruned deployments** (they have no files and can't be activated), so the UI shows
+    at most the active one plus 10 kept. Default as built. Want a full history view (REST)?
+49. **Default DB driver.** The "turso segfault on shutdown" was purego < v0.11 under tursogo. It is fixed by
+    pinning purego v0.11.3 (`db-shutdown-crash.md`). It still shows turso's risk as a default: a native `.so`
+    extracted at runtime, an old purego, and a pre-1.0 driver. Recommendation: default `DB_DRIVER=sqlite`
+    (modernc) and keep `turso` opt-in until tursogo 1.0. Default as built: still `turso` (not switched).
+50. **Relative imports escape the app** (security): a function can import another app's modules and any readable
     `.json` on the host via `../` paths, and boot errors leak host paths. The CLI/validator refuse escaping imports,
     but the server doesn't. Default: documented, not fixed (edge owner). Fix before inviting untrusted users.
     `gotcha-cross-app-module-import.md`.
-46. **Functions may import relative files** (the brief said "no imports"). The runtime loads them, so the skill
+51. **Functions may import relative files** (the brief said "no imports"). The runtime loads them, so the skill
     and validators allow in-app relative imports (helpers in `api/_lib/`) and reject packages. Default: allow.
     `finding-function-imports.md`.
-47. **An app that is only `api/` gets its functions stripped** by the server's top-dir rule. Default: validators
+52. **An app that is only `api/` gets its functions stripped** by the server's top-dir rule. Default: validators
     error (`api_stripped`), server unchanged. Stop stripping when the top dir is `api`?
     `gotcha-api-only-bundle-stripped.md`.
-48. **Release binaries and `pnpm build` lack the function runtime.** Default: Dockerfile fixed (verified);
+53. **Release binaries and `pnpm build` lack the function runtime.** Default: Dockerfile fixed (verified);
     release.yml and `pnpm build` untouched (per-arch blobs; arm64 never run). Embed in releases too?
-49. **Where agents get the skill.** README's paste-in prompt downloads `SKILL.md` + `validate.mjs` from
+54. **Where agents get the skill.** README's paste-in prompt downloads `SKILL.md` + `validate.mjs` from
     raw.githubusercontent.com (needs the repo public). Default: that. Alternative: the server serves a
     version-matched copy (e.g. `/_hoard/skill/`) and `hoard skill install` writes it locally.
-50. **CLI env names collide with the old file host** (`HOARD_URL`/`HOARD_TOKEN`, still exported in your shell with
+55. **CLI env names collide with the old file host** (`HOARD_URL`/`HOARD_TOKEN`, still exported in your shell with
     a JWT). Default: keep the names, detect non-`hrd_` tokens and explain (`gotcha-legacy-hoard-env.md`).
     Rename (e.g. `HOARD_API_KEY`)?
-51. **`hoard deploy` writes `<dir>/.hoard.json`** (`{"app","url"}`, never deployed) so redeploys need no flags.
+56. **`hoard deploy` writes `<dir>/.hoard.json`** (`{"app","url"}`, never deployed) so redeploys need no flags.
     Default: yes. Fine to write into the user's app directory?

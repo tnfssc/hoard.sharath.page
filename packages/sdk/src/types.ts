@@ -35,6 +35,8 @@ export interface PublicConfig {
   signupMode: "open" | "invite";
   needsBootstrap: boolean;
   baseUrl: string;
+  /** App URL with a `{label}` placeholder, e.g. `http://{label}.hoard.localhost:3000/`; "" when hosting is off. */
+  appUrlTemplate: string;
 }
 
 export interface Member {
@@ -150,6 +152,81 @@ export interface OrgQuotaRow {
 export interface AdminOrgRow extends Org {
   members: number;
   usage: Usage;
+}
+
+// Apps (data plane).
+
+/**
+ * Who may open an app. Stored as JSON on the app; enforced by the access
+ * gateway. `@domain` entries in `emails` match every address at that domain.
+ */
+export type AccessPolicy =
+  { mode: "public" } | { mode: "org" } | { mode: "allowlist"; emails?: string[]; orgMembers?: boolean };
+
+export interface App {
+  id: string;
+  orgId: string;
+  /** Whole first DNS label of the app host, globally unique. */
+  label: string;
+  name: string;
+  accessPolicy: AccessPolicy;
+  activeDeploymentId: string | null;
+  kvBytes: number;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+  /** Public URL; "" or absent when app hosting is off. */
+  url?: string;
+}
+
+export interface Deployment {
+  id: string;
+  appId: string;
+  orgId: string;
+  createdBy: string;
+  createdAt: number;
+  fileCount: number;
+  size: number;
+  /** `pruned` deployments have no files left and can't be activated. */
+  status: "ready" | "pruned";
+  source: "bundle" | "file" | "delete";
+  note: string;
+  /** Only on REST lists; live rows compare with the app's activeDeploymentId. */
+  active?: boolean;
+}
+
+export interface DeployResult extends TxResult {
+  app: App;
+  deployment: Deployment;
+}
+
+export interface UsageCounters {
+  /** Function invocations (what the daily request quota counts). */
+  requests: number;
+  staticRequests: number;
+  wallMs: number;
+  cpuMs: number;
+  /** Bytes sent to visitors plus bytes moved by outbound subrequests. */
+  egressBytes: number;
+  subrequests: number;
+}
+
+/** `GET /usage/daily` and `GET /apps/{id}/usage` row. */
+export interface UsageDay extends UsageCounters {
+  appId: string;
+  /** UTC day, `YYYY-MM-DD`. */
+  day: string;
+}
+
+/** `usage_daily` shape: keyed `${appId}/${day}`, last 31 UTC days. */
+export type UsageDailyRow = UsageDay;
+
+/** `apps` / `admin_apps` shapes. */
+export interface AppRow extends App {
+  url: string;
+  activeDeployment: { id: string; createdAt: number; size: number; fileCount: number } | null;
+  /** Today's (UTC) counters; announced at most once a minute. */
+  today: Pick<UsageCounters, "requests" | "staticRequests" | "cpuMs" | "egressBytes">;
 }
 
 /** Change-log position a mutation produced; the sync feed confirms it. */

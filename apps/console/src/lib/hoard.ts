@@ -1,11 +1,15 @@
 import {
   createHoardClient,
   type ApiKey,
+  type AppRow,
+  type Deployment,
   type Invitation,
   type Me,
   type Member,
   type Membership,
   type OrgQuotaRow,
+  type TxResult,
+  type UsageDailyRow,
   type UsageRow,
 } from "@hoard/sdk";
 import { PrincipalScope, createSyncClient } from "@hoard/sync";
@@ -68,6 +72,29 @@ export const live = new PrincipalScope((signal) => {
     usage: sync.collection<UsageRow>({ shape: "usage", getKey: (u) => u.orgId }),
     quotas: sync.collection<OrgQuotaRow>({ shape: "org_quotas", getKey: (q) => q.orgId }),
     myOrgs: sync.collection<Membership>({ shape: "my_orgs", getKey: (o) => o.id }),
+    apps: sync.collection<AppRow>({
+      shape: "apps",
+      getKey: (a) => a.id,
+      // Rollback (activeDeploymentId), access policy and rename are each
+      // known client-side, so they apply now and settle on the feed.
+      onUpdate: ({ transaction }) =>
+        Promise.all(
+          transaction.mutations.flatMap(({ original: o, modified: m }) => {
+            const calls: Promise<TxResult>[] = [];
+            if (m.activeDeploymentId && m.activeDeploymentId !== o.activeDeploymentId) {
+              calls.push(hoard.apps.rollback(o.id, m.activeDeploymentId));
+            }
+            if (JSON.stringify(m.accessPolicy) !== JSON.stringify(o.accessPolicy)) {
+              calls.push(hoard.apps.setAccess(o.id, m.accessPolicy));
+            }
+            if (m.name !== o.name) calls.push(hoard.apps.rename(o.id, m.name));
+            return calls;
+          }),
+        ),
+      onDelete: ({ transaction }) => Promise.all(transaction.mutations.map((m) => hoard.apps.delete(m.original.id))),
+    }),
+    deployments: sync.collection<Deployment>({ shape: "deployments", getKey: (d) => d.id }),
+    usageDaily: sync.collection<UsageDailyRow>({ shape: "usage_daily", getKey: (u) => `${u.appId}/${u.day}` }),
   };
 });
 

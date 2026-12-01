@@ -14,4 +14,4 @@ description: Verified 2026-12-02 — the server strips a single shared top-level
 - `hoard validate` and `validate.mjs` mirror the strip and report `api_stripped` (error) when the stripped
   directory is `api`; the skill says to keep `index.html` (or any file) at the root.
 - Server-side options: strip only when the top dir isn't `api`, or stop stripping for CLI uploads (the CLI packs
-  paths relative to the app dir, so it never needs the strip). Open-questions #47.
+  paths relative to the app dir, so it never needs the strip). Open-questions #52.

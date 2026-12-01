@@ -9,6 +9,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"hoard.sharath.page/server/internal/auth"
@@ -27,10 +28,14 @@ type Feed struct {
 	shapes    map[string]Shape
 	Heartbeat time.Duration
 	Retention Retention
+
+	closing   chan struct{}
+	closeOnce sync.Once
 }
 
 func New(st *store.Store, shapes ...Shape) *Feed {
-	f := &Feed{st: st, shapes: map[string]Shape{}, Heartbeat: DefaultHeartbeat, Retention: DefaultRetention}
+	f := &Feed{st: st, shapes: map[string]Shape{}, Heartbeat: DefaultHeartbeat, Retention: DefaultRetention,
+		closing: make(chan struct{})}
 	for _, sh := range shapes {
 		f.Register(sh)
 	}
@@ -47,6 +52,11 @@ func (f *Feed) Register(sh Shape) {
 	}
 	f.shapes[sh.Name] = sh
 }
+
+// Close ends open live streams; clients reconnect and resume from their last
+// event id. Streams never finish on their own, so call it when the HTTP server
+// starts shutting down, or Shutdown waits out its whole timeout.
+func (f *Feed) Close() { f.closeOnce.Do(func() { close(f.closing) }) }
 
 // Run compacts the change log hourly until ctx ends.
 func (f *Feed) Run(ctx context.Context) {
