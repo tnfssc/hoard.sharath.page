@@ -1,68 +1,155 @@
 # Hoard
 
-A self-hostable little cloud — think a mini Cloudflare Workers + Pages + Access — shipped as **one binary**.
-Users belong to organizations; a console lets members manage their org, members, invitations and API keys, and
-an admin panel lets platform admins manage users, organizations and per-org quotas.
+A self-hostable little cloud, like a mini Cloudflare **Workers + Pages + Access**, shipped as **one binary**.
 
-> **Status:** platform foundation. Accounts, orgs, invitations, API keys, quotas, the console and admin panel
-> work. Deploying sites/apps, the functions runtime, custom domains, access policies and live sync are next.
-> The previous file host lives in [`legacy/go/`](legacy/go/).
+- **Apps:** a directory of static files plus JavaScript functions in `api/`, deployed with `hoard deploy`, served at
+  `https://<app>.<your-apps-domain>/`. Every deploy is kept; rollback is instant.
+- **Functions:** Workers-style `export default (req, env) => Response`, run in V8 isolates (Supabase edge-runtime,
+  embedded) with a per-app key-value store (`env.KV`), per-org CPU and request quotas, and outbound `fetch` limited to
+  the public internet.
+- **Access:** per-app policies (public, org members, email allowlist); signed-in visitors' identity reaches your code
+  as a signed header. See [docs/access.md](docs/access.md).
+- **Connectors:** functions call third-party APIs through `env.CONNECTORS` with credentials hoard holds; the token
+  never enters the isolate. See [docs/connectors.md](docs/connectors.md).
+- **Orgs and quotas:** users belong to organizations; a console manages apps, members, invitations and API keys; an
+  admin panel manages users, orgs and quotas.
+- **Built for coding agents:** the [`hoard-app` skill](skills/hoard-app/SKILL.md) teaches an agent to write an app,
+  validate it locally and deploy it in one shot.
 
-## Run it
+> **Status:** core, apps, functions, KV, deployments, metering, Access, connectors (API keys and OAuth2), live sync
+> for the panels and the CLI work. Custom domains and MCP connectors are next. The previous file host lives in
+> [`legacy/go/`](legacy/go/).
 
-### Docker
-
-```sh
-cp .env.example .env        # optional: BASE_URL, ADMIN_EMAILS, SIGNUP_MODE
-docker compose up -d --build
-```
-
-Open http://localhost:3000 and create an account. **The first account becomes the platform admin.** Data lives in
-the `data` volume (`/data/hoard.db`).
+## Quick start
 
 ### Binary
 
 ```sh
-pnpm install && pnpm build   # needs mise (or Go 1.27 + Node 24 + pnpm)
-./dist/hoard                 # serves on :3000, data in ./data
+mise install && pnpm install
+scripts/fetch-edge-runtime.sh            # function runtime blob (needs docker + zstd); skip for static-only
+pnpm build                               # panels -> embedded -> dist/hoard
+(cd server && go build -tags edgeruntime -trimpath -ldflags "-s -w" -o ../dist/hoard ./cmd/hoard)
+./dist/hoard                             # serves on :3000, data in ./data
 ```
 
-The binary embeds both panels and applies database migrations on start. On Linux it needs glibc (the default
-Turso engine is loaded at runtime); `DB_DRIVER=sqlite` uses a pure-Go SQLite instead.
+Open http://localhost:3000 and create an account: **the first account becomes the platform admin.** Apps are served
+at `http://<label>.hoard.localhost:3000/` (browsers and curl resolve `*.localhost` to your machine).
 
-Put a TLS proxy (Caddy, Traefik, cloudflared) in front for the internet and set `BASE_URL` to the public
-`https://` URL; that turns on secure host-only cookies and HSTS.
+Without `-tags edgeruntime` the binary still serves the panels and static apps, but functions answer
+`503 functions_unavailable` (or set `EDGE_RUNTIME_BIN` to an edge-runtime v1.80.0 binary). Functions need Linux
+with glibc 2.34+; on macOS the binary runs everything else.
+
+### Docker
+
+```sh
+cp .env.example .env        # optional: BASE_URL, APPS_DOMAIN, ADMIN_EMAILS, SIGNUP_MODE
+docker compose up -d --build
+```
+
+Data lives in the `data` volume (`/data/hoard.db`, app files, runtime cache). The image embeds the function runtime.
+
+### Behind a Cloudflare Tunnel
+
+Hoard needs two kinds of hostnames: the control plane (console, admin, API) and a wildcard for apps.
+
+```sh
+BASE_URL=https://hoard.example.com      # control plane
+APPS_DOMAIN=example-apps.com            # apps at https://<label>.example-apps.com/
+```
+
+`~/.cloudflared/config.yml`:
+
+```yaml
+tunnel: <tunnel-id>
+credentials-file: /home/you/.cloudflared/<tunnel-id>.json
+ingress:
+  - hostname: hoard.example.com
+    service: http://localhost:3000
+  - hostname: "*.example-apps.com"
+    service: http://localhost:3000
+  - service: http_status:404
+```
+
+DNS: proxied CNAMEs `hoard` and `*` pointing at `<tunnel-id>.cfargotunnel.com` (`cloudflared tunnel route dns
+<tunnel> hoard.example.com`, and the wildcard in the dashboard). Things to know:
+
+- Cloudflare's free certificate covers one level of subdomain, so put apps directly under a zone (`*.example-apps.com`
+  or `*.example.com`), not `*.apps.example.com`, unless you pay for Advanced Certificate Manager.
+- A separate registrable domain for apps (as above) keeps tenant apps from sharing a site with the console.
+- Cloudflare limits request bodies to 100 MB on Free/Pro; hoard's upload limit matches.
+
+## Deploy an app
+
+```sh
+printf '%s\n' "$KEY" | hoard login --url https://hoard.example.com   # API key from the console's API keys page
+hoard deploy ./todo --app todo --create                              # validate, upload, activate; prints the URL
+hoard put todo index.html ./todo/index.html                          # one-file hot update
+hoard rollback todo                                                  # previous deployment
+hoard help                                                           # everything else
+```
+
+The same binary is server and CLI. Release builds for Linux and macOS work as the CLI on any machine. The full
+guide (layout, function contract, KV, limits, access, troubleshooting) is the
+[`hoard-app` skill](skills/hoard-app/SKILL.md).
+
+### Paste this into your coding agent
+
+> Set up deploys to my hoard server at `https://hoard.example.com`.
+>
+> 1. Install the `hoard-app` skill: download
+>    `https://raw.githubusercontent.com/tnfssc/hoard.sharath.page/develop/skills/hoard-app/SKILL.md` and `validate.mjs`
+>    from the same folder into your skills directory (for Claude Code: `~/.claude/skills/hoard-app/`). If you can't
+>    install skills, read SKILL.md now and follow it for the rest of this session.
+> 2. Get the `hoard` CLI as the skill's Setup section says, and check `hoard version`.
+> 3. Ask me for an API key (I create it in the console under **API keys**), then log in with
+>    `printf '%s\n' "<key>" | hoard login --url https://hoard.example.com`. Never print the key again.
+> 4. Confirm with `hoard whoami`, then tell me you're ready. From now on, when I ask for an app: write it as the skill
+>    describes, run `hoard validate`, `hoard deploy`, check the live URL with curl, and give me the link.
 
 ## Configuration
 
-| Variable                                     | Default                     | Meaning                                                     |
-| -------------------------------------------- | --------------------------- | ----------------------------------------------------------- |
-| `PORT` / `ADDR`                              | `3000` / `:$PORT`           | Listen address                                              |
-| `BASE_URL`                                   | `http://localhost:$PORT`    | Public URL; invite links, cookie security                   |
-| `DATA_DIR`                                   | `./data` (`/data` in Docker)| Database and runtime cache                                  |
-| `DATABASE_URL`                               | `file:$DATA_DIR/hoard.db`   | Local database file                                         |
-| `DB_DRIVER`                                  | `turso`                     | `turso` (Turso engine) or `sqlite` (modernc, pure Go)       |
-| `ADMIN_EMAILS`                               | —                           | Comma-separated emails that are always platform admins      |
-| `SIGNUP_MODE`                                | `open`                      | `open`, or `invite` (only with an invitation link)          |
-| `SESSION_TTL`                                | `720h`                      | Session lifetime (sliding)                                  |
-| `HOARD_SECRET`                               | `$DATA_DIR/hoard.secret`    | ≥32 chars; signs Access state cookies and identity JWTs     |
-| `TRUSTED_PROXIES`                            | —                           | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted |
-| `DEFAULT_QUOTA_STORAGE_BYTES`                | `1073741824`                | Per-org default storage                                     |
-| `DEFAULT_QUOTA_MAX_APPS`                     | `10`                        | Per-org default app count                                   |
-| `DEFAULT_QUOTA_FN_REQUESTS_PER_DAY`          | `100000`                    | Per-org default function requests per day                   |
-| `DEFAULT_QUOTA_CPU_MS_PER_REQUEST`           | `10`                        | Per-request CPU limit                                       |
+Server settings are environment variables:
 
-Admins can override any quota per organization in the admin panel.
+| Variable                            | Default                                      | Meaning                                                                    |
+| ----------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------- |
+| `PORT` / `ADDR`                     | `3000` / `:$PORT`                            | Listen address                                                             |
+| `BASE_URL`                          | `http://localhost:$PORT`                     | Public URL of the control plane: links, cookie security (https → Secure)   |
+| `CONTROL_HOST`                      | `BASE_URL`'s host                            | Hostname that serves console, admin and API                                |
+| `APPS_DOMAIN`                       | `hoard.localhost` for a localhost `BASE_URL` | Apps are served at `<label>.<APPS_DOMAIN>`; empty turns app hosting off    |
+| `DATA_DIR`                          | `./data` (`/data` in Docker)                 | Database, app files, runtime cache                                         |
+| `DATABASE_URL`                      | `file:$DATA_DIR/hoard.db`                    | Local database file                                                        |
+| `DB_DRIVER`                         | `turso`                                      | `turso` (Turso engine) or `sqlite` (modernc, pure Go); same file format    |
+| `ADMIN_EMAILS`                      | —                                            | Comma-separated emails that are always platform admins                     |
+| `SIGNUP_MODE`                       | `open`                                       | `open`, or `invite` (only with an invitation link; first account allowed)  |
+| `SESSION_TTL`                       | `720h`                                       | Console session lifetime (sliding), at least `1h`                          |
+| `HOARD_SECRET`                      | generated into `$DATA_DIR/hoard.secret`      | ≥ 32 chars; signs Access state cookies and identity JWTs                   |
+| `TRUSTED_PROXIES`                   | —                                            | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted (tunnels)      |
+| `CONNECTORS_ALLOW_PRIVATE`          | —                                            | `1` lets connectors reach private addresses; dev and tests only            |
+| `DEFAULT_QUOTA_STORAGE_BYTES`       | `1073741824`                                 | Per-org storage (active deployments + KV)                                  |
+| `DEFAULT_QUOTA_MAX_APPS`            | `10`                                         | Per-org app count                                                          |
+| `DEFAULT_QUOTA_FN_REQUESTS_PER_DAY` | `100000`                                     | Per-org function requests per UTC day                                      |
+| `DEFAULT_QUOTA_CPU_MS_PER_REQUEST`  | `10`                                         | Per-request CPU limit for functions                                        |
+| `FN_MEMORY_MB`                      | `128`                                        | Memory per function isolate (16–4096)                                      |
+| `FN_WALL_TIMEOUT`                   | `30s`                                        | Wall-clock limit per function request (1s–15m)                             |
+| `EDGE_RUNTIME_BIN`                  | embedded copy                                | Path to an edge-runtime binary to use instead                              |
+
+Admins can override any quota per organization in the admin panel. Access-related settings are in
+[docs/access.md](docs/access.md).
+
+The CLI reads `~/.config/hoard/config.json` (written by `hoard login`; `HOARD_CONFIG` moves it), and `HOARD_URL` /
+`HOARD_TOKEN` override it.
 
 ## API
 
-Everything the panels do goes through the core API at `/_hoard/api/v1`, usable from scripts with an API key:
+Everything the panels and the CLI do goes through the core API at `/_hoard/api/v1`, usable from scripts with an API
+key:
 
 ```sh
-curl -H "Authorization: Bearer hrd_…" https://hoard.example.com/_hoard/api/v1/org/usage
+curl -H "Authorization: Bearer hrd_…" https://hoard.example.com/_hoard/api/v1/apps
 ```
 
-Reference: [docs/core-api.md](docs/core-api.md). TypeScript client: [`packages/sdk`](packages/sdk).
+Reference: [docs/core-api.md](docs/core-api.md). Access: [docs/access.md](docs/access.md). TypeScript client:
+[`packages/sdk`](packages/sdk).
 
 ## Develop
 
@@ -70,6 +157,7 @@ Reference: [docs/core-api.md](docs/core-api.md). TypeScript client: [`packages/s
 mise install && pnpm install
 pnpm dev        # http://localhost:3000 — Go server proxying both Vite dev servers with HMR
 pnpm typecheck && pnpm lint && pnpm test && pnpm build
+scripts/e2e-dataplane.sh   # end-to-end: real binary, functions, KV, limits, SSRF, quotas
 ```
 
 Layout, conventions and agent notes: [AGENTS.md](AGENTS.md).

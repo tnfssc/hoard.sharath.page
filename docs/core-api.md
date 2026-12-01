@@ -66,6 +66,33 @@ Times are unix milliseconds. Types: `packages/sdk/src/types.ts`.
 
 Outside the API: `GET /healthz` and `GET /_hoard/healthz` → `{ok}` (database ping).
 
+## Apps and usage
+
+Mounted by the data plane (`server/internal/apps`, `server/internal/metering`). `{id}` is an app id (`app_…`)
+inside the caller's org. Deploy, file and rollback routes return `{app, deployment, txid}`, with `app.url` the
+public URL (`<label>.<APPS_DOMAIN>`, empty when `APPS_DOMAIN` is unset). The `hoard` CLI wraps all of these
+(`hoard help`).
+
+| Method & path                     | Who       | Body → response                                                                                   |
+| --------------------------------- | --------- | ------------------------------------------------------------------------------------------------- |
+| `GET /apps`                       | member    | → `{apps}`                                                                                        |
+| `POST /apps`                      | member    | `{label?, name?}` → `201 {app, txid}`; empty label = random; `409 label_taken`                    |
+| `GET /apps/{id}`                  | member    | → `{app}`                                                                                         |
+| `PATCH /apps/{id}`                | member    | `{name}` → `{txid}`                                                                               |
+| `DELETE /apps/{id}`               | org admin | → `{txid}`; removes files, deployments and KV                                                     |
+| `GET /apps/{id}/deployments`      | member    | → `{deployments}` (newest first, `active` marks the live one)                                     |
+| `POST /apps/{id}/deployments`     | member    | raw zip or tar.gz body (≤ 100 MB, ≤ 256 MB unpacked, ≤ 5000 files) → `201`; activates it          |
+| `POST /apps/{id}/rollback`        | member    | `{deploymentId?}` (default: the one before the active) → `200`                                    |
+| `GET /apps/{id}/files`            | member    | → `{files: [{path, size}]}` of the active deployment                                              |
+| `PUT /apps/{id}/files/{path}`     | member    | raw file body → `200`; new deployment = active + this file                                        |
+| `DELETE /apps/{id}/files/{path}`  | member    | → `200`; new deployment = active − this file                                                      |
+| `PUT /apps/{id}/access`           | org admin | access policy JSON, e.g. `{"mode":"org"}` → `{accessPolicy, txid}` (see [access.md](access.md))   |
+| `GET /usage/daily?days=30&appId=` | member    | → `{since, days: [{appId, day, requests, staticRequests, cpuMs, wallMs, egressBytes, …}], total}` |
+| `GET /apps/{id}/usage?days=30`    | member    | same, one app                                                                                     |
+
+Bundle errors: `400 invalid_bundle` (unsafe path, link, file/dir clash, no files), `413 too_large`,
+`400 invalid_path`, `403 quota_exceeded` (storage or app count).
+
 ## Live sync
 
 Read-only feed of named **shapes** for TanStack DB collections (client: `@hoard/sync`). The scope comes only

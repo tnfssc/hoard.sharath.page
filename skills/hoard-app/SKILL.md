@@ -1,210 +1,367 @@
 ---
 name: hoard-app
-description: Build and deploy a small web app on hoard.sharath.page, a private file host that also runs apps. An app is a static HTML/CSS/JS front end plus backend functions in api/ with per-app key-value storage, served from a link that expires (TTL up to 7 days). Use when the user asks to build, deploy, host or share a small web app, dashboard, tool, form or API on hoard, and a HOARD_TOKEN is available.
+description: Build and deploy a small web app (static HTML/CSS/JS plus JavaScript functions in api/ with per-app key-value storage) to a hoard server, a self-hosted mini Cloudflare Workers + Pages + Access. Each app gets its own hostname. Use when the user asks to build, deploy, host, update, roll back or share a small web app, tool, dashboard, form or JSON API on hoard, or mentions `hoard deploy`.
 ---
 
 # hoard apps
 
-A hoard app is a directory: static files (plain HTML/CSS/JS, no build step) plus backend functions in `api/`, plus per-app key-value storage. You validate it locally, upload it in one request, and get a public URL. The app is gone when its TTL expires.
+A hoard app is a directory. Static files are served as they are; `api/**/*.js` files run as functions; each app gets
+its own key-value store (`env.KV`). You write the directory, run `hoard validate`, then `hoard deploy`. You get a URL
+like `https://todo.apps.example.com/`. Every deploy is kept, so a rollback is one command.
 
-Apps share hoard's origin; browser storage is visible to other apps on it.
-
-## When to use
-
-- The user wants a small interactive page, dashboard, tool, form, or JSON API shared by link.
-- Not for plain files (use `hoard-upload`), anything needing a real database or long-running jobs, or anything needing secrets.
+There is no build step on the server. If the user wants React/Vite/etc., build locally and deploy the output
+directory (`dist/`), with any functions copied into `dist/api/`.
 
 ## Setup
 
-Same environment as `hoard-upload`:
+1. **The `hoard` binary.** The server binary is also the CLI. Check `hoard version`. If it's missing:
+   - Download the release build for your OS (`linux`/`darwin`, `amd64`/`arm64`) and put it on PATH:
+     `curl -fsSL -o ~/.local/bin/hoard https://github.com/tnfssc/hoard.sharath.page/releases/latest/download/hoard-linux-amd64 && chmod +x ~/.local/bin/hoard`
+   - Or build it from the repo: `cd server && go build -o ~/.local/bin/hoard ./cmd/hoard` (Go 1.27). That is enough
+     for the CLI. To *run a server* from source, build the panels first (`pnpm install && pnpm build`, see the
+     README), or the console pages are missing.
+   - No binary at all: see [Without the binary](#without-the-binary).
+2. **Check for stale `HOARD_*` variables first**, then **log in** with an API key. The user creates the key in the
+   hoard console (**API keys** page) and gives you the key (`hrd_...`) and the server URL (the console's address).
+   Don't print the key back.
+   ```bash
+   env | grep -o '^HOARD_[A-Z_]*'                                        # any output? read the next paragraph
+   printf '%s\n' "$KEY" | hoard login --url https://hoard.example.com   # token on stdin stays out of shell history
+   hoard whoami                                                          # must show this server and the user's org
+   ```
+   `HOARD_URL` and `HOARD_TOKEN` in the environment **override** the stored login (`~/.config/hoard/config.json`,
+   0600); that is for CI. The old hoard file host used the same names (plus `HOARD_TENANT`, ignored now: the org
+   comes from the key). `hoard` ignores them, with a `note:` line, when `HOARD_TOKEN` isn't an `hrd_` key and a login
+   is stored, so the old values are harmless after `hoard login`. If `HOARD_TOKEN` *is* an `hrd_` key for another
+   server, run commands as `env -u HOARD_URL -u HOARD_TOKEN hoard ...`: `unset` in one shell call doesn't carry over
+   to the next in most agent shells. An API key belongs to one org and acts with its creator's role there.
 
-- `HOARD_URL`: base URL, e.g. `https://hoard.sharath.page`
-- `HOARD_TENANT`: tenant namespace
-- `HOARD_TOKEN`: bearer token for that tenant
-
-Check they are set without printing the token: `[ -n "$HOARD_URL" ] && [ -n "$HOARD_TENANT" ] && [ -n "$HOARD_TOKEN" ] && echo ok`. If one is missing, ask the user. Do not mint tokens or fall back to anonymous.
+Every command takes `--json` (one JSON document on stdout, errors included). Exit codes: 0 ok, 1 failure, 2 usage,
+3 invalid bundle, 4 auth, 5 not found, 6 quota or size limit, 7 label taken.
 
 ## Writing an app
 
-### Layout
+### Layout and routing
 
 ```
-myapp/
-  index.html        required: entry point, served at the app root
-  app.js            static file: plain JS, loaded by index.html
-  style.css         static file
+todo/
+  index.html            GET /            (directories serve their index.html)
+  app.js, style.css     GET /app.js ...  (any file outside api/ is public, as is)
+  404.html              optional: served with status 404 for missing static paths
   api/
-    todos.js        function: GET|POST|DELETE  <app>/api/todos
-    stats/index.js  function: any method       <app>/api/stats
+    todos.js            any method  /api/todos
+    stats/index.js      any method  /api/stats
+    _lib/json.js        helper module, imported by functions (never served as a file)
 ```
 
-- Only `index.html` is required. Directories serve their own `index.html`.
-- Static files are served with GET/HEAD only and `Cache-Control: no-cache`. Writes go through `api/`.
-- Only `api/**/*.js` runs as code. Everything else under `api/` is unreachable.
-- Skip `node_modules`, `.git`, and build output. Dotfiles and `__MACOSX` are dropped by the server anyway.
+- A request for `/api/<p>` runs `api/<p>.js`, else `api/<p>/index.js`. There are **no path parameters**:
+  `/api/todos/42` looks for `api/todos/42.js`. Use the query string: `/api/todos?id=42`.
+- Nothing under `api/` is served as a static file. Only `.js` there runs (no `.ts`).
+- Static files answer GET and HEAD only (other methods get 405). They are sent with `Cache-Control: no-cache` and an
+  ETag, so a deploy shows up on the next load. There is no SPA fallback: unknown paths get `404.html` or a plain 404.
+  Use hash routing (`#/settings`) for client-side routes, or add a real `index.html` per route.
+- **Pretty dynamic URLs** (`/abc123` for a short link, `/u/ana` for a profile) have no server-side route. Options:
+  - Put the parameter in a query to a function, which can answer with a real redirect or page:
+    `/api/go?c=abc123` → `302`. Best for curl, bots and link previews.
+  - Or make `404.html` a tiny page whose script reads `location.pathname` and forwards
+    (`location.replace("/api/go?c=" + encodeURIComponent(location.pathname.slice(1)))`). Browsers get pretty
+    links; the first response is still a 404, so non-browser clients don't follow it.
+- Dotfiles and dot-directories (`.env`, `.well-known/`) are never deployed. `node_modules/` would be deployed as public
+  files; keep it out.
+- If **every** file is inside one directory (e.g. only `api/`), the server strips that directory. Keep at least one
+  file (normally `index.html`) at the root. The validator catches this.
 
-### Relative URLs only
+### URLs
 
-The app lives under a sub-path (`/t/<tenant>/a/<id>/`), so every URL in HTML, CSS and JS must be relative:
-
-```html
-<script src="app.js"></script>        <!-- right -->
-<script src="/app.js"></script>       <!-- wrong: points at hoard's root -->
-```
-
-```js
-fetch("api/todos")       // right: resolves to <app>/api/todos
-fetch("/api/todos")      // wrong: resolves to hoard's root, not your app
-```
-
-Users must open the app URL with its trailing slash (`.../a/<id>/`). Without it, relative URLs resolve one level too high. Give the link with the slash.
+The app is the whole origin of its own hostname (`<label>.<apps-domain>`), so both `/api/todos` and `api/todos`
+work. `localStorage`, cookies and service workers belong to this app alone. The control plane's session cookie never
+reaches your app.
 
 ### Functions
 
-A request to `api/<p>` runs `api/<p>.js`, or else `api/<p>/index.js`. Any HTTP method reaches it. Use the query string for parameters:
-
-- `api/todos/42` does NOT reach `api/todos.js`. Use `api/todos?id=42`.
-
-Each function file is one self-contained ES module:
+Each function is an ES module whose default export handles a web-standard `Request` and returns a `Response`:
 
 ```js
 export default async function (req, env, ctx) {
-  return new Response("hello");
+  const url = new URL(req.url); // the public URL, e.g. https://todo.apps.example.com/api/todos?id=1
+  return Response.json({ hello: url.searchParams.get("name") ?? "world" });
 }
 ```
 
-or equivalently:
+`export default { async fetch(req, env, ctx) { ... } }` works too. `ctx.waitUntil(promise)` keeps work going after
+the response, for things nobody waits on (logging, a cache warm-up). **`await` every KV write that the next request
+reads** (a counter, a just-created item); a write left to `waitUntil` may land after the browser's next request.
+
+Redirects pass through to the browser, with absolute or relative `Location`:
+`return new Response(null, { status: 302, headers: { location: target } })`. `Response.redirect()` needs an absolute
+URL (`Response.redirect(new URL("/", req.url), 302)`).
+
+- **Imports:** only relative imports of files in the app (`import { json } from "./_lib/json.js"`, also
+  `../`, `import()` with a literal path, and `import data from "./data.json" with { type: "json" }`). Bare names
+  (`lodash`), `npm:`, `jsr:`, `node:` and `https://` imports fail at boot. To use a library, copy a self-contained ESM
+  build of it into `api/_lib/` and import it relatively. Put helpers under `api/` (they are not served as files);
+  helpers elsewhere work but anyone can download them.
+- **APIs:** web platform globals: `fetch`, `Request`/`Response`/`Headers`, `URL`, `crypto` (`randomUUID`, `subtle`),
+  `TextEncoder`/`TextDecoder`, streams, `setTimeout`, `structuredClone`, `atob`/`btoa`. No filesystem, no
+  `Deno.env`/`process.env`, no `Buffer`, no `require`. There are **no secrets or environment variables** yet: don't
+  put API keys in code (the files are on the server and helpers outside `api/` are public).
+- **Outbound `fetch`** reaches the public internet only. Loopback, private ranges and cloud metadata addresses are
+  blocked, as are raw sockets and WebSocket clients.
+- Uncaught exceptions become a 500 whose body is `Uncaught exception: <message>`. Returning something that isn't a
+  `Response` is a 500 too.
+- Module-level variables may survive between requests to a warm isolate, but isolates come and go (idle 60 s, at most
+  5 min, every deploy). Keep state in `env.KV`.
+
+### Key-value storage: `env.KV`
+
+Per app, strings in and out, kept across deploys and rollbacks, deleted with the app.
 
 ```js
-export default {
-  async fetch(req, env, ctx) {
-    return new Response("hello");
-  },
-};
+await env.KV.put("todo:1", JSON.stringify(todo)); // value must be a string
+const raw = await env.KV.get("todo:1"); // string, or null if missing
+await env.KV.delete("todo:1"); // missing keys are fine
+const keys = await env.KV.list({ prefix: "todo:" }); // array of key strings, sorted, at most 1000
 ```
 
-Rules, and why:
+Each call is a round trip (it doesn't use CPU time, but it adds latency); fetch many keys with `Promise.all`. There
+are no transactions: two requests doing get-then-put on the same key can lose an update. So:
 
-- **No `import`, no `require()`, no dynamic `import()`, no npm packages, no other local files.** Each function is loaded alone; put helpers in the same file.
-- **Web-standard APIs only.** Functions run in a Cloudflare Workers-style runtime (workerd). Use `fetch`, `Request`, `Response`, `URL`, `URLSearchParams`, `crypto` (`randomUUID()`, `subtle`), `TextEncoder`/`TextDecoder`, streams, `JSON`. There is no filesystem and no `process.env`. Functions have no secrets; only `env.KV` is available.
-- `req.url` is the public URL of the request. Use it to read query parameters.
-- Outbound `fetch` reaches the public internet only. Localhost and private IP ranges are blocked.
-- A function must finish in about 30 seconds. An uncaught exception becomes a 500 response containing the message. Infinite loops get killed and briefly disrupt every app on the host, so bound every loop.
-
-### Key-value storage (`env.KV`)
-
-Per-app, strings only. Store objects with `JSON.stringify` and `JSON.parse`.
+- **One key per item** (`link:<code>`, `todo:<id>`), listed by prefix, never one big JSON array that every write
+  rewrites.
+- **Counters:** keep them in their own key, separate from the item, and accept that simultaneous hits can drop a
+  count (exact counts need one key per event, e.g. `click:<code>:<time>-<random>`, counted with `list`).
 
 ```js
-await env.KV.put("counter", "5");                       // write a string
-const v = await env.KV.get("counter");                  // string | null
-await env.KV.delete("counter");
-const keys = await env.KV.list({ prefix: "todo:" });    // array of key strings
+// one item, one counter, both awaited
+await env.KV.put(`link:${code}`, JSON.stringify({ code, url, created: Date.now() }));
+const n = Number((await env.KV.get(`clicks:${code}`)) ?? "0") + 1;
+await env.KV.put(`clicks:${code}`, String(n));
 ```
 
-- Limits: key at most 128 bytes, value at most 1 MiB, at most 10,000 keys per app.
-- Data belongs to one app and is deleted with it. A redeploy starts with an empty KV.
+### Limits
 
-### Worked example: todo list
+| Limit                       | Value                                                    | When exceeded                           |
+| --------------------------- | -------------------------------------------------------- | --------------------------------------- |
+| CPU per request             | org quota, default **10 ms** (waiting on fetch/KV is free) | 503 `limit_exceeded`                   |
+| Memory per isolate          | 128 MB (server setting)                                  | 503 `limit_exceeded`                    |
+| Wall time per request       | 30 s (server setting)                                    | 504 `wall_timeout`                      |
+| Function requests per day   | org quota, default 100,000 (UTC day; static files free)  | 429 `quota_exceeded` until 00:00 UTC    |
+| Storage                     | org quota, default 1 GiB (active deployments + KV)       | deploy / `KV.put` refused               |
+| Apps                        | org quota, default 10                                    | `apps create` refused                   |
+| Bundle                      | 100 MB compressed upload, 256 MB unpacked, 5000 files     | deploy refused                          |
+| KV                          | key 1-128 bytes, value up to 1 MiB, 10,000 keys per app  | `KV.put` throws                         |
+| Rollback history            | last 10 deployments besides the active one               | older ones are pruned                   |
 
-This example is valid as written. It is tested by the validator, so copy it verbatim.
+`hoard usage` shows the org's real limits and today's counters. 10 ms of CPU is plenty for JSON APIs over KV, not for
+image processing or big loops.
 
-#### `myapp/index.html`
+### Access and visitor identity
+
+New apps get the org's default policy (public unless an admin changed it; `hoard access <app>` shows it). An org
+admin can restrict an app to org members or an email allowlist:
+
+```bash
+hoard access todo org                                              # members of the app's org
+hoard access todo allowlist --emails ana@example.com,@example.org  # people / whole domains (add --org-members to include the org)
+hoard access todo public
+```
+
+On a protected app, visitors sign in with their hoard account first. Without a valid app session:
+
+- GET/HEAD page loads, including a plain `curl` GET, get a `302` to the sign-in flow on the console;
+- `fetch()`-style requests (any non-GET method, or `Sec-Fetch-Mode` other than `navigate`) get
+  `401 {"error":{"code":"access_required"}}`. The page should reload itself on a 401.
+
+Requests that get through carry the visitor's identity; hoard strips any client-sent copies, so functions can trust
+them as-is:
+
+```js
+export default async function (req) {
+  const email = req.headers.get("hoard-access-authenticated-user-email"); // null on public apps
+  return Response.json({ email }); // also: hoard-access-authenticated-user-id, hoard-access-jwt-assertion (signed JWT)
+}
+```
+
+- Public apps get none of these headers: show "not signed in" rather than failing.
+- The page itself can't read request headers, so expose identity through a function (`/api/me`) and fetch it.
+- `/.hoard/` paths on the app host are hoard's (e.g. link to `/.hoard/logout` for sign-out); cookies named
+  `hoard_*` are hoard's too.
+- **Testing a protected app from the shell** needs a hoard *user* sign-in (an API key can't open apps). Only do this
+  with an account the user gave you for testing; otherwise ask them to check in their browser:
+  ```bash
+  CTL=https://hoard.example.com; APP=https://todo.apps.example.com; JAR=$(mktemp)
+  curl -fsS -c "$JAR" -b "$JAR" -H 'X-Hoard-CSRF: 1' -H 'content-type: application/json' \
+    -d '{"email":"ana@example.com","password":"..."}' "$CTL/_hoard/api/v1/auth/sign-in" -o /dev/null
+  curl -fsSL -c "$JAR" -b "$JAR" "$APP/" | head -c 200   # -L follows authorize -> callback -> page (3 redirects)
+  curl -fsS -b "$JAR" "$APP/api/me"                       # now carries the app session cookie
+  curl -sS -o /dev/null -w '%{http_code}\n' "$APP/"       # anonymous: 302
+  ```
+
+Claims, JWT verification (JWKS) and the sign-in flow:
+[docs/access.md](https://github.com/tnfssc/hoard.sharath.page/blob/develop/docs/access.md).
+
+### Connectors: calling third-party APIs with stored credentials
+
+Functions have no secrets. To call an API that needs a token (GitHub, Linear, Slack, any REST API), the user (or an
+org admin) stores a **connection** in the console, and the app declares it in a `hoard.json` file at the app root
+(read by the server on deploy, never served; different from the CLI's `.hoard.json`):
+
+```json
+{ "connectors": { "gh": { "connection": "owner:github", "allow": ["GET /user", "GET /repos/"] } } }
+```
+
+```js
+const res = await env.CONNECTORS.gh.fetch("/user"); // hoard adds the credential; the token never reaches your code
+```
+
+Public apps that declare connectors also need `"publicData": true` in `hoard.json`. Deploy errors
+(`invalid_manifest`, `connection_not_found`, `public_data_required`) and call errors (`ConnectorError` with a `code`)
+are listed in [docs/connectors.md](https://github.com/tnfssc/hoard.sharath.page/blob/develop/docs/connectors.md).
+Don't invent connection names: ask the user which connection to use.
+
+## Worked example: todo list
+
+Copy these files as they are. They pass `hoard validate` and run on a real server.
+
+`todo/index.html`
 
 ```html
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Todos</title>
-</head>
-<body>
-  <main>
-    <h1>Todos</h1>
-    <form id="add">
-      <input id="text" placeholder="What needs doing?" required maxlength="200">
-      <button>Add</button>
-    </form>
-    <ul id="list"></ul>
-  </main>
-  <script src="app.js"></script>
-</body>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Todos</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <main>
+      <h1>Todos</h1>
+      <form id="add">
+        <input id="text" placeholder="What needs doing?" required maxlength="200" autocomplete="off" />
+        <button>Add</button>
+      </form>
+      <ul id="list"></ul>
+    </main>
+    <script src="app.js"></script>
+  </body>
 </html>
 ```
 
-#### `myapp/app.js`
+`todo/style.css`
+
+```css
+body { font: 16px/1.5 system-ui, sans-serif; max-width: 32rem; margin: 3rem auto; padding: 0 1rem; }
+form { display: flex; gap: 0.5rem; }
+input { flex: 1; padding: 0.4rem; }
+li { display: flex; gap: 0.5rem; align-items: center; padding: 0.25rem 0; }
+li.done span { text-decoration: line-through; opacity: 0.6; }
+li span { flex: 1; }
+```
+
+`todo/app.js`
 
 ```js
 const list = document.querySelector("#list");
 
-async function load() {
-  const res = await fetch("api/todos");
-  const todos = await res.json();
-  list.replaceChildren(...todos.map(render));
+async function api(method, query = "", body) {
+  const res = await fetch("/api/todos" + query, {
+    method,
+    headers: body ? { "content-type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error(`${method} /api/todos: ${res.status} ${await res.text()}`);
+  return res.json();
 }
 
 function render(todo) {
   const li = document.createElement("li");
-  li.textContent = todo.text + " ";
+  li.className = todo.done ? "done" : "";
+  const box = document.createElement("input");
+  box.type = "checkbox";
+  box.checked = todo.done;
+  box.onchange = () => api("PATCH", `?id=${encodeURIComponent(todo.id)}`, { done: box.checked }).then(load);
+  const text = document.createElement("span");
+  text.textContent = todo.text;
   const del = document.createElement("button");
-  del.textContent = "x";
-  del.onclick = async () => {
-    await fetch(`api/todos?id=${encodeURIComponent(todo.id)}`, { method: "DELETE" });
-    load();
-  };
-  li.append(del);
+  del.textContent = "Delete";
+  del.onclick = () => api("DELETE", `?id=${encodeURIComponent(todo.id)}`).then(load);
+  li.append(box, text, del);
   return li;
+}
+
+async function load() {
+  list.replaceChildren(...(await api("GET")).map(render));
 }
 
 document.querySelector("#add").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const text = document.querySelector("#text").value.trim();
+  const input = document.querySelector("#text");
+  const text = input.value.trim();
   if (!text) return;
-  await fetch("api/todos", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ text }),
-  });
-  e.target.reset();
+  await api("POST", "", { text });
+  input.value = "";
   load();
 });
 
 load();
 ```
 
-#### `myapp/api/todos.js`
+`todo/api/_lib/http.js` (a helper: imported, never served)
 
 ```js
-// GET lists todos, POST adds one, DELETE ?id=... removes one.
-// Each todo is stored in env.KV under "todo:<id>".
+export const json = (data, status = 200) => Response.json(data, { status });
+
+export async function readJSON(req) {
+  try {
+    return await req.json();
+  } catch {
+    return null;
+  }
+}
+```
+
+`todo/api/todos.js`
+
+```js
+// GET lists todos, POST {text} adds one, PATCH ?id= {done} updates one, DELETE ?id= removes one.
+// One KV key per todo ("todo:<id>"), so concurrent edits of different todos never clash.
+import { json, readJSON } from "./_lib/http.js";
+
+const key = (id) => `todo:${id}`;
+
 export default async function (req, env) {
-  const json = (data, status = 200) =>
-    new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json" } });
+  const id = new URL(req.url).searchParams.get("id");
 
   if (req.method === "GET") {
     const keys = await env.KV.list({ prefix: "todo:" });
-    const todos = [];
-    for (const key of keys) {
-      const value = await env.KV.get(key);
-      if (value !== null) todos.push(JSON.parse(value));
-    }
-    todos.sort((a, b) => a.created - b.created);
-    return json(todos);
+    const values = await Promise.all(keys.map((k) => env.KV.get(k)));
+    const todos = values.filter((v) => v !== null).map((v) => JSON.parse(v));
+    return json(todos.sort((a, b) => a.created - b.created));
   }
 
   if (req.method === "POST") {
-    const { text } = await req.json();
-    if (typeof text !== "string" || !text.trim()) return json({ error: "text required" }, 400);
-    const todo = { id: crypto.randomUUID(), text: text.trim().slice(0, 200), created: Date.now() };
-    await env.KV.put(`todo:${todo.id}`, JSON.stringify(todo));
+    const body = await readJSON(req);
+    const text = typeof body?.text === "string" ? body.text.trim().slice(0, 200) : "";
+    if (!text) return json({ error: "text is required" }, 400);
+    const todo = { id: crypto.randomUUID(), text, done: false, created: Date.now() };
+    await env.KV.put(key(todo.id), JSON.stringify(todo));
     return json(todo, 201);
   }
 
+  if (!id || id.length > 64) return json({ error: "?id= is required" }, 400);
+
+  if (req.method === "PATCH") {
+    const raw = await env.KV.get(key(id));
+    if (raw === null) return json({ error: "no such todo" }, 404);
+    const body = await readJSON(req);
+    const todo = { ...JSON.parse(raw), done: Boolean(body?.done) };
+    await env.KV.put(key(id), JSON.stringify(todo));
+    return json(todo);
+  }
+
   if (req.method === "DELETE") {
-    const id = new URL(req.url).searchParams.get("id");
-    if (!id || id.length > 64) return json({ error: "id required" }, 400);
-    await env.KV.delete(`todo:${id}`);
+    await env.KV.delete(key(id));
     return json({ ok: true });
   }
 
@@ -212,108 +369,102 @@ export default async function (req, env) {
 }
 ```
 
-## Validate
-
-Run the bundled validator. It applies the server's bundle rules and checks that each function is a valid standalone module. It can also build the tarball:
+## Validate, deploy, verify
 
 ```bash
-node skills/hoard-app/validate.mjs myapp --out .tmp/myapp.tar.gz
+hoard validate todo                       # same rules as the server; nothing is uploaded
+hoard deploy todo --app todo --create     # first deploy: creates the app "todo"
 ```
 
-(`skills/hoard-app/` is the path inside this repo. Use wherever the skill is installed.)
+- `validate` prints `ERROR path: message [code]` lines (exit 3) and `WARN` lines (advisory). Fix every ERROR. It also
+  syntax-checks functions when `node` is on PATH.
+- `deploy` validates again, packs the directory, uploads it and switches traffic to it in one step. It prints the
+  URL and the function routes. It writes `todo/.hoard.json` (`{"app": "todo"}`, never deployed), so later deploys
+  are just `hoard deploy todo`.
+- The label becomes the hostname: 3-40 characters, `a-z`, `0-9`, single hyphens, starting with a letter, unique on
+  the whole server. Without `--app`, `--create` picks a random label.
 
-- Exit 0: no errors. Warnings are advisory. Read them, then deploy.
-- Exit 1: errors. Each line says `ERROR <path>: <what to fix>`. Fix and rerun. The tarball is written only when there are no errors.
-- `node validate.mjs <bundle.tar.gz>` validates an existing tarball. Zip input is rejected; build a tar.gz with `--out` instead.
-
-What it checks: `index.html` at the root (after stripping a single shared top-level directory); no absolute paths, `..`, symlinks, hardlinks or devices; at most 2000 files; each `api/**/*.js` has an `export default`, no imports or `require()`, and passes `node --check`; warnings for root-absolute URLs (`src="/`, `fetch("/`, `url(/`, `"/api/`), skipped dotfiles, non-JS files under `api/`, files over 10 MB, and totals over 50 MB.
-
-## Deploy
+Verify against the live app before telling the user it works. Use the URL `deploy` printed (also in `.hoard.json`
+and `hoard apps list`); don't build it yourself, the scheme, port and apps domain depend on the server:
 
 ```bash
-curl -fsS -T .tmp/myapp.tar.gz \
-  -H "Authorization: Bearer $HOARD_TOKEN" \
-  "$HOARD_URL/t/$HOARD_TENANT/apps?ttl=7d"
+URL=https://todo.apps.example.com   # exactly what deploy printed, without the trailing slash
+curl -fsS "$URL/" | head -c 200
+curl -fsS -X POST "$URL/api/todos" -H 'content-type: application/json' -d '{"text":"try hoard"}'
+curl -fsS "$URL/api/todos"
 ```
 
-- Success is `201` with JSON: `{"id", "url", "expires_at", "file_count", "size"}`.
-- Save the `id` in a `.hoard-app` file next to the app directory, e.g. `echo '{"id":"<id>","url":"<url>"}' > myapp/.hoard-app`. You need it to update or delete the app later. Dotfiles are skipped from bundles, so it is not deployed. The validator prints a `WARN` for it; that is expected.
-- `ttl` works like file uploads. Use `7d` or less. Values above the tenant's max are rejected. Omitting it uses the tenant default.
-- The bundle is sent as the raw body. Do not use `-F`.
+A protected app answers these with `302` (GET) or `401 access_required` (POST) instead: test while it is still
+public, or sign in as described under [Access](#access-and-visitor-identity).
 
-## Verify
-
-Check the front end and one API route against the live app. Use the `url` from the response, which ends in `/`:
+## Change, roll back, delete
 
 ```bash
-URL="<url from the deploy response>"
-curl -fsS "$URL" | head -c 300
-curl -fsS "${URL}api/todos"
+hoard deploy todo                                   # whole directory: new deployment, KV kept
+hoard put todo api/todos.js todo/api/todos.js       # one file: new deployment = previous + this file
+hoard rm todo old.html                              # one file removed: new deployment
+hoard deployments todo                              # history, * marks the live one
+hoard rollback todo                                 # back to the previous deployment
+hoard rollback todo dep_...                         # or to a specific one
+hoard apps list                                     # all apps in the org, with URLs
+hoard apps delete todo --yes                        # gone: files, deployments and KV data
 ```
 
-Expect the HTML from `index.html`, and `[]` from the API for a fresh app. If the API returns an error, check the troubleshooting table below before changing anything.
-
-## Changing an app
-
-Updates keep the same `id` and URL, and KV data is kept. Use the `id` from `.hoard-app`.
-
-Whole bundle (use after validating, for larger changes). Replaces all files:
-
-```bash
-node skills/hoard-app/validate.mjs myapp --out .tmp/myapp.tar.gz
-curl -fsS -X PUT -T .tmp/myapp.tar.gz \
-  -H "Authorization: Bearer $HOARD_TOKEN" \
-  "$HOARD_URL/t/$HOARD_TENANT/apps/<id>"
-```
-
-Add `?ttl=7d` to set a new expiry. Without it the expiry is unchanged. Success is `200` with the same JSON as create.
-
-Single file (quick edits). Create or replace one file, or remove one:
-
-```bash
-node --check myapp/api/todos.js   # catch syntax errors before upload, for edited api/*.js files
-curl -fsS -X PUT -T myapp/api/todos.js \
-  -H "Authorization: Bearer $HOARD_TOKEN" \
-  "$HOARD_URL/t/$HOARD_TENANT/apps/<id>/files/api/todos.js"
-curl -fsS -X DELETE -H "Authorization: Bearer $HOARD_TOKEN" \
-  "$HOARD_URL/t/$HOARD_TENANT/apps/<id>/files/old.html"
-```
-
-- Path rules match bundles: no `..`, no absolute paths, and `api/` files must still pass the validator's function checks.
-- The next request runs the new code. Run `node --check` and the validator on edited `api/*.js` files before PUT; a broken function returns 500 for everyone using it.
-- Prefer a whole-bundle PUT after several edits, so the local directory and the deployed app match.
-
-Delete the app when the user wants it gone:
-
-```bash
-curl -fsS -X DELETE -H "Authorization: Bearer $HOARD_TOKEN" \
-  "$HOARD_URL/t/$HOARD_TENANT/apps/<id>"
-```
-
-Deleting removes the app's KV data too. If the user needs that data, export it first.
-
-## List apps
-
-```bash
-curl -fsS -H "Authorization: Bearer $HOARD_TOKEN" "$HOARD_URL/t/$HOARD_TENANT/apps"
-```
+- Argument order is `hoard put <app> <path-in-app> <local-file>`: where it goes, then where it comes from (`-` reads
+  stdin).
+- `put` checks a function's imports against the deployed files and its syntax first. Edits are live on the next
+  request. After several `put`s, run a full `hoard deploy` so the directory and the live app match.
+- Rollback switches files and functions instantly; KV data is not rolled back. **Your local directory doesn't
+  change**: after a rollback it no longer matches the live app, and the next `hoard deploy` ships the local files
+  again. Revert the local edit too (or tell the user) if the rollback is meant to stick.
+- Deleting an app and changing access need an org admin; any member can deploy, put and roll back.
 
 ## Troubleshooting
 
-| Symptom | Cause | Fix |
-| --- | --- | --- |
-| Validator: `ERROR index.html: missing` | Entry point not at bundle root, or wrapped in an extra folder with other entries | Put `index.html` at the top of the app directory |
-| Validator: `ERROR ...: imports another module` or `require()` | Function is not standalone | Inline the helper into the same `api/*.js` file |
-| Validator: `syntax error at line N` | Invalid JS in a function | Fix the line; `node --check` on the file reproduces it |
-| Deploy `400` (path, symlink, hardlink, file count) | Bundle rule broken | Run the validator on the directory and rebuild with `--out` |
-| Deploy `400` about TTL | `ttl` is above the tenant max | Use a shorter `ttl` such as `ttl=3d` |
-| Deploy `413` | Over the tenant upload limit | Shrink the app; the user can raise the tenant limit |
-| Deploy `401` (`missing bearer token` or invalid) | Missing or wrong `HOARD_TOKEN` | Ask the user for a valid token; do not retry |
-| Page loads blank; console shows 404 for `/app.js` or `/api/...` | Absolute URLs | Make them relative: `app.js`, `api/todos` |
-| Page 404 or wrong content | URL missing the trailing slash, or wrong `id` | Open `.../a/<id>/` with the slash |
-| API returns 404 | No `api/<p>.js` or `api/<p>/index.js` matches | Match the file path; `api/todos/42` needs `api/todos.js` |
-| API returns 500 with a message | Uncaught exception in the function | Read the message, fix, redeploy |
-| API times out | Over ~30 seconds | Remove long loops; split large work; avoid slow outbound calls |
-| `fetch` to `localhost` or a private IP fails | Outbound calls are public internet only | Call public endpoints only |
-| `KV.put` fails | Key over 128 bytes, value over 1 MiB, or 10,000 keys | Shorten keys, split large values, or prune |
-| Non-GET to a static file is rejected | Static files are GET/HEAD only | Route writes through `api/` |
+| What you see                                                                      | Cause                                                                 | Fix                                                                                   |
+| --------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `error: not logged in to a hoard server` (exit 4)                                 | No login and no `HOARD_URL`/`HOARD_TOKEN`                             | Ask the user for the URL and an API key, then `hoard login`                           |
+| `error: ... API key ...` / `unauthenticated` (exit 4)                             | Key revoked or mistyped                                               | Ask for a new key; don't retry                                                        |
+| `unexpected HTTP 404 from ... (not a hoard API response)`                         | URL is an app host or wrong path                                      | Log in with the console's URL                                                         |
+| `ERROR ... [bare_import]`, `[node_import]`, `[npm_import]`, `[remote_import]`     | Package import                                                        | Copy the code into `api/_lib/` and import it relatively, or use a web API             |
+| `ERROR ... [no_default_export]`                                                   | Function has no `export default`                                      | Add one; helpers must be imported by a function                                       |
+| `ERROR api [api_stripped]`                                                        | Every file is under `api/`                                            | Add `index.html` (or any file) at the root                                            |
+| `no app "x" in this organization` (exit 5)                                        | First deploy                                                          | Add `--create`                                                                        |
+| `That label is taken. Pick another.` (exit 7)                                     | Labels are global                                                     | Choose another `--app` label                                                          |
+| `quota_exceeded` on deploy or `apps create` (exit 6)                              | Org storage or app count limit                                        | `hoard usage`; delete something or ask the admin                                      |
+| Browser: `No site is configured for this hostname.`                               | DNS/proxy sends the name to hoard, but it isn't under the apps domain | Use the URL deploy printed; the admin checks `APPS_DOMAIN`                            |
+| `No app is deployed at this address.` / `This app has no deployment yet.`         | Wrong label, deleted app, or never deployed                           | `hoard apps list`; deploy                                                             |
+| `{"error":{"code":"not_found","message":"No function at this path..."}}`          | No `api/<p>.js` or `api/<p>/index.js`                                 | Match the file; `/api/todos/42` needs `?id=42` instead                                |
+| 500 `boot_error`: `Function failed to start: ...`                                 | Syntax error or failed import, at the first request                   | Read the message (file:line); `hoard validate`                                        |
+| 500 `Uncaught exception: <message>`                                               | Your code threw (also `KV.put needs a string key and value`, KV size) | Fix the code; `JSON.stringify` values                                                 |
+| 500 `Function did not return a Response.`                                         | Returned a plain object/string                                        | `return Response.json(...)` / `new Response(...)`                                     |
+| 503 `limit_exceeded`                                                              | Over CPU ms or memory                                                 | Less work per request; no busy loops                                                  |
+| 504 `wall_timeout`                                                                | Slower than the wall limit                                            | Avoid slow outbound calls; split work                                                 |
+| 429 `quota_exceeded`                                                              | Org's daily function requests used                                    | Wait for 00:00 UTC or ask the admin                                                   |
+| 503 `functions_unavailable`                                                       | Server built without the function runtime (or on macOS)               | Tell the user; static files still work                                                |
+| 405 `Static files accept GET and HEAD only`                                       | POST to a static path                                                 | Send writes to `/api/...`                                                             |
+| `fetch` to localhost/private IP fails (403 or connect error)                      | Egress is public-internet only                                        | Call public endpoints                                                                 |
+| `401 {"error":{"code":"access_required"}}` from `/api/...`                        | Protected app, no (or expired) app session                            | Reload the page signed in; for curl, the sign-in recipe under Access                  |
+| Identity headers are `null`                                                       | App is public                                                         | `hoard access <app> org` (org admin), or handle "not signed in"                       |
+| Deploy `400 invalid_manifest` / `connection_not_found` / `public_data_required`   | `hoard.json` connectors                                               | See docs/connectors.md; ask the user for the right connection                         |
+| `ConnectorError` thrown from `env.CONNECTORS.x.fetch`                             | hoard-side connector failure; `err.code` says which                   | See docs/connectors.md                                                                |
+
+## Without the binary
+
+The same checks exist as a zero-dependency Node script next to this file (Node 20+). It can build the tarball:
+
+```bash
+node <skill-dir>/validate.mjs todo --out todo.tar.gz     # exit 0 ok, 3 errors
+```
+
+Then use the core API with the key (`$HOARD_URL` is the console URL):
+
+```bash
+API="$HOARD_URL/_hoard/api/v1"; AUTH="Authorization: Bearer $HOARD_TOKEN"
+curl -fsS -H "$AUTH" -H 'content-type: application/json' -d '{"label":"todo"}' "$API/apps"   # -> {"app":{"id":"app_...","url":...}}
+curl -fsS -H "$AUTH" --data-binary @todo.tar.gz "$API/apps/<app-id>/deployments"          # deploy (zip works too)
+curl -fsS -H "$AUTH" -X PUT --data-binary @todo/api/todos.js "$API/apps/<app-id>/files/api/todos.js"
+curl -fsS -H "$AUTH" -X POST "$API/apps/<app-id>/rollback"
+```
+
+Errors come back as `{"error":{"code","message"}}`; the troubleshooting table applies.

@@ -1,7 +1,12 @@
 ---
 name: hoard-upload
-description: Upload files to hoard.sharath.page, a private authenticated file host with expiring links (TTL up to 7 days) and native previews for video/reports. Use when the user wants to share a recording, report, log, or other artifact via a temporary authenticated link, and a HOARD_TOKEN is available.
+description: LEGACY - only for the old hoard.sharath.page file host (legacy/go). Upload files there with expiring links (TTL up to 7 days) and native previews for video/reports. Use when the user wants to share a recording, report, log, or other artifact via a temporary authenticated link on that host, and a non-hrd_ HOARD_TOKEN is available. Not for the new hoard platform (use hoard-app).
 ---
+
+> **Legacy.** This skill targets the old file host (`legacy/go/`), which uses `HOARD_URL`/`HOARD_TENANT`/`HOARD_TOKEN`
+> with JWT tokens. The new hoard platform (one binary with apps, functions and access) has **no file-upload
+> feature**: it hosts apps, deployed with `hoard deploy` (see the `hoard-app` skill). To share a static file there,
+> deploy a small app containing it.
 
 # hoard.sharath.page
 

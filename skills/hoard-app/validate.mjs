@@ -1,76 +1,78 @@
 #!/usr/bin/env node
-// Validate a hoard app bundle before deploying it. Zero dependencies, Node >= 20.
+// Validate a hoard app before deploying it. Zero dependencies, Node >= 20.
+// Same rules as `hoard validate` (server/internal/cli/validate.go); both run
+// the shared cases in server/internal/cli/testdata/validate-cases.json.
+// Prefer the hoard binary when you have it: `hoard deploy` validates too.
 //
-//   node validate.mjs <app-dir>                    validate a directory
-//   node validate.mjs <app-dir> --out app.tar.gz   validate; write a tar.gz if no errors
-//   node validate.mjs <bundle.tar.gz>              validate an existing tarball
+//   node validate.mjs <app-dir>                     validate a directory
+//   node validate.mjs <app-dir> --out app.tar.gz    validate; write a tar.gz if no errors
+//   node validate.mjs <bundle.tar.gz>               validate an existing tarball
+//   add --json for one JSON document on stdout
 //
-// Output: one "ERROR path: msg" / "WARN path: msg" line per issue, then a summary.
-// Exit: 0 no errors (warnings allowed), 1 errors found, 2 usage or unreadable input.
+// Output: "ERROR path: message [code]" / "WARN  path: message [code]", then a summary.
+// Exit: 0 no errors (warnings allowed), 3 errors found, 2 usage or unreadable input.
 
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const MAX_FILES = 2000;
-const WARN_FILE_BYTES = 10 * 1024 * 1024;
-const WARN_TOTAL_BYTES = 50 * 1024 * 1024;
-const MAX_TAR_FILE_BYTES = 8 ** 11 - 1; // ustar octal size field is 11 digits
+// Server limits (server/internal/apps/bundle.go).
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
+export const MAX_EXTRACT_BYTES = 256 * 1024 * 1024;
+export const MAX_FILES = 5000;
 
-const issues = [];
-const error = (p, msg) => issues.push({ level: 'ERROR', path: p, msg });
-const warn = (p, msg) => issues.push({ level: 'WARN', path: p, msg });
+const QUIET_HIDDEN = new Set(['.hoard.json', '.git', '.gitignore', '.DS_Store', '__MACOSX', '.env', '.vscode', '.idea']);
 
-const USAGE = `usage:
-  node validate.mjs <app-dir>
-  node validate.mjs <app-dir> --out app.tar.gz
-  node validate.mjs <bundle.tar.gz>`;
+export const fmtBytes = (n) =>
+  n < 1024
+    ? `${n} B`
+    : n < 1024 ** 2
+      ? `${(n / 1024).toFixed(1)} KiB`
+      : n < 1024 ** 3
+        ? `${(n / 1024 ** 2).toFixed(1)} MiB`
+        : `${(n / 1024 ** 3).toFixed(1)} GiB`;
 
-const fmtBytes = (n) =>
-  n < 1024 ? `${n} B` : n < 1024 ** 2 ? `${(n / 1024).toFixed(1)} KiB` : `${(n / 1024 ** 2).toFixed(1)} MiB`;
-
-// First path component the server ignores (dotfile, dot-dir, __MACOSX), as a prefix, or null.
-function skippedPrefix(rel) {
-  const parts = rel.split('/');
-  for (let i = 0; i < parts.length; i++) {
-    if (parts[i] === '__MACOSX' || parts[i].startsWith('.')) return parts.slice(0, i + 1).join('/');
+// apps.PathSegments: reject backslash, NUL, absolute and ".."; drop "" and ".".
+function pathSegments(p) {
+  if (p.includes('\\') || p.includes('\0') || p.startsWith('/')) return null;
+  const segs = [];
+  for (const s of p.split('/')) {
+    if (s === '..') return null;
+    if (s !== '' && s !== '.') segs.push(s);
   }
-  return null;
+  return segs;
 }
 
-function pathProblem(name) {
-  if (name.startsWith('/') || /^[A-Za-z]:[\\/]/.test(name)) return 'absolute path';
-  if (name.split('/').includes('..')) return 'parent reference ".."';
-  return null;
-}
+const isHiddenSeg = (s) => s.startsWith('.') || s === '__MACOSX';
 
-// Directory walk. Never follows symlinks, never descends into skipped dirs.
-function walkDir(root, outAbs) {
+// --- inputs ------------------------------------------------------------------
+
+// Directory walk in lexical order. Never follows symlinks; hidden directories
+// are listed but not descended into (the server drops them).
+export function walkDir(root) {
   const out = [];
   const visit = (dir, rel) => {
-    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
-      const r = rel ? `${rel}/${d.name}` : d.name;
-      const abs = path.join(dir, d.name);
-      const skip = skippedPrefix(r) !== null;
+    const names = fs.readdirSync(dir).sort();
+    for (const name of names) {
+      const r = rel ? `${rel}/${name}` : name;
+      const abs = path.join(dir, name);
       const st = fs.lstatSync(abs);
-      const base = { path: r, mode: st.mode & 0o777, mtime: Math.floor(st.mtimeMs / 1000) };
-      if (st.isSymbolicLink()) out.push({ ...base, kind: 'link', size: 0 });
+      const hidden = isHiddenSeg(name);
+      if (st.isSymbolicLink()) out.push({ path: r, kind: hidden ? 'file' : 'link', size: 0 });
       else if (st.isDirectory()) {
-        out.push({ ...base, kind: 'dir', size: 0 });
-        if (!skip) visit(abs, r);
-      } else if (st.isFile()) {
-        if (abs === outAbs) continue;
-        out.push({ ...base, kind: 'file', size: st.size, read: () => fs.readFileSync(abs) });
-      } else out.push({ ...base, kind: 'special', size: 0 });
+        out.push({ path: r, kind: 'dir', size: 0 });
+        if (!hidden) visit(abs, r);
+      } else if (st.isFile()) out.push({ path: r, kind: 'file', size: st.size, read: () => fs.readFileSync(abs) });
+      else out.push({ path: r, kind: 'special', size: 0 });
     }
   };
   visit(root, '');
   return out;
 }
 
-// Parse PAX records ("<len> key=value\n") from an extended header block.
 function paxRecords(data) {
   const out = [];
   let i = 0;
@@ -87,8 +89,8 @@ function paxRecords(data) {
   return out;
 }
 
-// Minimal ustar/PAX/GNU tar reader. Returns entries with normalized paths.
-function parseTar(buf) {
+// Minimal ustar/PAX/GNU tar reader.
+export function parseTar(buf) {
   const out = [];
   const field = (h, s, n) => {
     const b = h.subarray(s, s + n);
@@ -113,16 +115,13 @@ function parseTar(buf) {
     let sum = 0;
     for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : h[i];
     if (sum !== num(h, 148, 8)) throw new Error(`bad header checksum at byte ${off}`);
-
     const type = String.fromCharCode(h[156] || 48);
-    const meta = 'xLgK'.includes(type); // PAX header, GNU long name, global PAX, GNU long link
-    const hdrSize = num(h, 124, 12);
-    const size = meta || nextSize === null ? hdrSize : nextSize;
+    const meta = 'xLgK'.includes(type);
+    const size = meta || nextSize === null ? num(h, 124, 12) : nextSize;
     const start = off + 512;
     if (start + size > buf.length) throw new Error('truncated archive');
     const data = buf.subarray(start, start + size);
     off = start + Math.ceil(size / 512) * 512;
-
     if (type === 'x') {
       for (const [k, v] of paxRecords(data)) {
         if (k === 'path') nextName = v;
@@ -135,35 +134,24 @@ function parseTar(buf) {
       continue;
     }
     if (type === 'g' || type === 'K') continue;
-
-    const magic = field(h, 257, 6);
     let name = field(h, 0, 100);
-    if (magic.startsWith('ustar')) {
+    if (field(h, 257, 6).startsWith('ustar')) {
       const prefix = field(h, 345, 155);
       if (prefix) name = `${prefix}/${name}`;
     }
     if (nextName !== null) name = nextName;
     nextName = null;
     nextSize = null;
-
-    let p = name;
-    while (p.startsWith('./')) p = p.slice(2);
-    p = p.replace(/\/+$/, '');
-    if (p === '' || p === '.') continue;
-
     const kind =
-      type === '5' ? 'dir'
-        : type === '2' ? 'link'
-          : type === '1' ? 'hardlink'
-            : type === '0' || type === '7' ? 'file'
-              : 'special';
-    out.push({ path: p, kind, size: kind === 'file' ? data.length : 0, mode: num(h, 100, 8) & 0o777, read: () => data });
+      type === '5' ? 'dir' : type === '2' || type === '1' ? 'link' : type === '0' || type === '7' ? 'file' : 'special';
+    out.push({ path: name, kind, size: kind === 'file' ? data.length : 0, read: () => data });
   }
   return out;
 }
 
-// Drop block/line comments, keep string literals (so import specifiers stay visible).
-function stripComments(src) {
+// --- JS scanning (server/internal/cli/jsscan.go) -----------------------------
+
+export function stripComments(src) {
   let out = '';
   let i = 0;
   const n = src.length;
@@ -171,7 +159,7 @@ function stripComments(src) {
     const c = src[i];
     const d = src[i + 1];
     if (c === '/' && d === '/') {
-      while (i < n && src[i] !== '\n') out += ' ', i++;
+      while (i < n && src[i] !== '\n') (out += ' '), i++;
     } else if (c === '/' && d === '*') {
       const end = src.indexOf('*/', i + 2);
       const stop = end < 0 ? n : end + 2;
@@ -183,6 +171,7 @@ function stripComments(src) {
         if (src[j] === '\\') j++;
         j++;
       }
+      if (j >= n) j = n - 1;
       out += src.slice(i, j + 1);
       i = j + 1;
     } else {
@@ -193,139 +182,256 @@ function stripComments(src) {
   return out;
 }
 
-const IMPORT_RE = /\bimport\s*(?:[\w$*{}\s,]+?\s*from\s*)?["']/;
-const REEXPORT_RE = /\bexport\s*\{[^}]*\}\s*from\s*["']|\bexport\s*\*\s*(?:as\s+[\w$]+\s*)?from\s*["']/;
-const DYNAMIC_IMPORT_RE = /\bimport\s*\(/;
-const REQUIRE_RE = /\brequire\s*\(/;
-const DEFAULT_EXPORT_RE = /\bexport\s+default\b|\bexport\s*\{[^}]*\bas\s+default\b/;
+const STATIC_IMPORT_RE = /(?:^|[^.\w$])import\s*(?:[\w$*{}\s,]+?\s*from\s*)?["']([^"'\n]+)["']/g;
+const REEXPORT_RE = /(?:^|[^.\w$])export\s*(?:\*\s*(?:as\s+[\w$]+\s*)?|\{[^}]*\}\s*)from\s*["']([^"'\n]+)["']/g;
+const DYNAMIC_LITERAL_RE = /(?:^|[^.\w$])import\s*\(\s*["'`]([^"'`\n$]+)["'`]\s*\)/g;
+const DYNAMIC_ANY_RE = /(?:^|[^.\w$])import\s*\(/g;
+const REQUIRE_RE = /(?:^|[^.\w$])require\s*\(/;
+const DEFAULT_EXPORT_RE = /(?:^|[^.\w$])export\s+default\b|(?:^|[^.\w$])export\s*\{[^}]*\bas\s+default\b/;
 
-// Each api/**/*.js must be one self-contained ES module.
-function checkFunctionSource(p, text) {
-  const code = stripComments(text);
-  if (!DEFAULT_EXPORT_RE.test(code)) {
-    error(p, 'no default export; use `export default async function (req, env, ctx) {...}` or `export default { async fetch(req, env, ctx) {...} }`');
-  }
-  for (const re of [IMPORT_RE, REEXPORT_RE]) {
-    const m = re.exec(code);
-    if (m) error(p, `imports another module (${m[0].trim()}); each function must be one self-contained file, inline the code`);
-  }
-  if (DYNAMIC_IMPORT_RE.test(code)) error(p, 'dynamic import() loads another module; not available in hoard functions');
-  if (REQUIRE_RE.test(code)) error(p, 'require() is not available; functions are ES modules with no imports');
-}
-
-// Syntax check each function as an ES module with node --check on a temp .mjs copy.
-function syntaxCheck(fns) {
-  const problems = [];
-  if (fns.length === 0) return problems;
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hoard-app-'));
-  try {
-    fns.forEach((f, i) => {
-      const tmp = path.join(dir, `fn${i}.mjs`);
-      fs.writeFileSync(tmp, f.text);
-      const r = spawnSync(process.execPath, ['--check', tmp], { encoding: 'utf8' });
-      if (r.status === 0) return;
-      const stderr = r.stderr || '';
-      const line = /fn\d+\.mjs:(\d+)/.exec(stderr)?.[1];
-      const err = /SyntaxError.*$/m.exec(stderr)?.[0] ?? (stderr.trim().split('\n')[0] || 'syntax check failed');
-      problems.push({ path: f.path, msg: `syntax error${line ? ` at line ${line}` : ''}: ${err}` });
-    });
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
-  }
-  return problems;
-}
-
-const ROOT_URL_PATTERNS = [
-  /\b(?:src|href|action|poster)\s*=\s*(["']?)\/(?!\/)/g,
-  /\bfetch\(\s*(["'`])\/(?!\/)/g,
-  /\burl\(\s*(["']?)\/(?!\/)/g,
-  /(["'`])\/api\//g,
-];
-
-function checkRootUrls(p, text) {
+export function scanJS(src) {
+  const code = stripComments(src);
+  const specifiers = [];
   const seen = new Set();
-  for (const re of ROOT_URL_PATTERNS) {
-    for (const m of text.matchAll(re)) {
-      const line = (text.slice(0, m.index).match(/\n/g) || []).length + 1;
-      const key = `${line}:${m[0]}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      warn(p, `line ${line}: root-absolute URL ${m[0].trim()}... ignores the app sub-path; use a relative URL (e.g. "api/todos", "app.js")`);
-    }
-  }
-}
-
-// Apply the server's rules to raw entries. Returns the live (deployable) entries with final paths.
-function analyze(raw) {
-  const skipped = new Set();
-  let live = [];
-  for (const e of raw) {
-    const bad = pathProblem(e.path);
-    if (bad) {
-      error(e.path, `${bad}; the server rejects the whole bundle`);
-      continue;
-    }
-    const prefix = skippedPrefix(e.path);
-    if (prefix) {
-      skipped.add(prefix);
-      continue;
-    }
-    if (e.kind === 'link') error(e.path, 'symlink not allowed');
-    else if (e.kind === 'hardlink') error(e.path, 'hardlink not allowed');
-    else if (e.kind === 'special') error(e.path, 'device, fifo or socket not allowed');
-    else live.push(e);
-  }
-  for (const p of skipped) warn(p, 'dotfile or __MACOSX entry; the server skips it, so it is not deployed');
-
-  // Strip one shared top-level directory, as the server does.
-  const tops = new Set(live.map((e) => e.path.split('/')[0]));
-  if (tops.size === 1) {
-    const [top] = tops;
-    if (live.every((e) => e.path.includes('/') || (e.kind === 'dir' && e.path === top))) {
-      for (const e of live) e.path = e.path === top ? '' : e.path.slice(top.length + 1);
-    }
-  }
-  live = live.filter((e) => e.path !== '');
-
-  const seen = new Set();
-  for (const e of live) {
-    if (seen.has(e.path)) warn(e.path, 'duplicate entry; which copy wins is undefined, keep one');
-    seen.add(e.path);
-  }
-
-  const files = live.filter((e) => e.kind === 'file');
-  if (files.length > MAX_FILES) error('.', `${files.length} files; the server accepts at most ${MAX_FILES}`);
-  if (!files.some((f) => f.path === 'index.html')) {
-    error('index.html', 'missing at the root; the entry point must be index.html at the top of the bundle');
-  }
-
-  let total = 0;
-  for (const f of files) {
-    total += f.size;
-    if (f.size > WARN_FILE_BYTES) warn(f.path, `${fmtBytes(f.size)}; keep files under 10 MB`);
-  }
-  if (total > WARN_TOTAL_BYTES) warn('.', `total ${fmtBytes(total)}; keep apps under 50 MB`);
-
-  const fns = [];
-  for (const f of files) {
-    if (f.path.startsWith('api/')) {
-      if (!f.path.endsWith('.js')) {
-        warn(f.path, 'not served; only api/**/*.js become functions, so this file is unreachable');
-        continue;
+  const add = (re) => {
+    let n = 0;
+    for (const m of code.matchAll(re)) {
+      n++;
+      if (!seen.has(m[1])) {
+        seen.add(m[1]);
+        specifiers.push(m[1]);
       }
-      const text = f.read().toString('utf8');
-      checkFunctionSource(f.path, text);
-      fns.push({ path: f.path, text });
-    } else if (/\.(html?|js|css)$/i.test(f.path)) {
-      checkRootUrls(f.path, f.read().toString('utf8'));
     }
-  }
-  for (const { path: p, msg } of syntaxCheck(fns)) error(p, msg);
-
-  return { live, files, total };
+    return n;
+  };
+  add(STATIC_IMPORT_RE);
+  add(REEXPORT_RE);
+  const literal = add(DYNAMIC_LITERAL_RE);
+  return {
+    specifiers,
+    dynamicUnknown: [...code.matchAll(DYNAMIC_ANY_RE)].length > literal,
+    usesRequire: REQUIRE_RE.test(code),
+    defaultExport: DEFAULT_EXPORT_RE.test(code),
+  };
 }
 
-// --- tar writer -----------------------------------------------------------
+function classify(spec) {
+  if (spec.startsWith('./') || spec.startsWith('../')) return 'relative';
+  if (spec.startsWith('/')) return 'absolute';
+  if (spec.startsWith('node:')) return 'node';
+  if (spec.startsWith('npm:') || spec.startsWith('jsr:')) return 'npm';
+  if (/^(https?|data|file):/.test(spec)) return 'remote';
+  return 'bare';
+}
+
+// --- validation (server/internal/cli/validate.go) ----------------------------
+
+export function nodeSyntax() {
+  return (p, src) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hoard-check-'));
+    try {
+      const f = path.join(dir, 'fn.mjs');
+      fs.writeFileSync(f, src);
+      const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8' });
+      if (r.status === 0) return null;
+      const msg = (r.stderr || '') + (r.stdout || '');
+      const line = /:(\d+)\s*\n/.exec(msg)?.[1];
+      const err = /^SyntaxError.*$/m.exec(msg)?.[0];
+      return `syntax error${line ? ` at line ${line}` : ''}${err ? `: ${err}` : ''}`;
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  };
+}
+
+export function validate(entries, { syntax = null } = {}) {
+  const r = { errors: [], warnings: [], files: 0, bytes: 0, functions: [], syntaxChecked: false, live: [] };
+  const error = (code, p, message) => r.errors.push({ level: 'error', code, path: p, message });
+  const warn = (code, p, message) => r.warnings.push({ level: 'warning', code, path: p, message });
+
+  const items = [];
+  let declared = 0;
+  let files = 0;
+  const warnedHidden = new Set();
+  for (const e of entries) {
+    const segs = pathSegments(e.path);
+    if (segs === null) {
+      error('unsafe_path', e.path, 'unsafe path (absolute, "..", backslash or NUL); the server rejects the whole bundle. Rename it');
+      continue;
+    }
+    if (segs.length === 0) continue;
+    if (e.kind === 'link') {
+      error('link', e.path, 'symlinks and hardlinks are refused by the server; replace it with a real file or remove it');
+      continue;
+    }
+    if (e.kind === 'special') {
+      error('special_file', e.path, 'devices, fifos and sockets are refused by the server; remove it');
+      continue;
+    }
+    const hi = segs.findIndex(isHiddenSeg);
+    if (hi >= 0) {
+      const top = segs.slice(0, hi + 1).join('/');
+      if (!QUIET_HIDDEN.has(segs[hi]) && !warnedHidden.has(top)) {
+        warnedHidden.add(top);
+        warn('hidden_skipped', top, 'dotfiles and dot-directories are not deployed (the server drops them); rename it if the app needs it');
+      }
+      continue;
+    }
+    if (e.kind === 'file') {
+      files++;
+      declared += e.size;
+    }
+    items.push({ entry: e, segs, final: '' });
+  }
+  if (files > MAX_FILES) error('too_many_files', '.', `${files} files; the server accepts at most ${MAX_FILES} per app`);
+  if (declared > MAX_EXTRACT_BYTES) {
+    error('too_large', '.', `${fmtBytes(declared)} in total; the server accepts at most ${fmtBytes(MAX_EXTRACT_BYTES)} per app`);
+  }
+  if (files === 0) {
+    if (r.errors.length === 0) error('no_files', '.', 'nothing to deploy: no files (dotfiles are skipped)');
+    return finish(r);
+  }
+
+  // apps.stripTopDir: drop one shared top-level directory.
+  const top = items[0].segs[0];
+  const strip = items.every((it) => it.segs[0] === top && !(it.segs.length === 1 && it.entry.kind !== 'dir'));
+  for (const it of items) it.final = (strip ? it.segs.slice(1) : it.segs).join('/');
+  if (strip && top === 'api') {
+    error('api_stripped', 'api', 'every file is under api/, and the server strips a single shared top directory, so api/x.js would deploy as x.js and no function would exist; add a file at the app root (index.html, robots.txt...)');
+  }
+  const conflict = checkShape(items);
+  if (conflict) error('file_dir_conflict', conflict, 'used as both a file and a directory; the server rejects the bundle');
+
+  const byPath = new Map();
+  for (const it of items) {
+    r.live.push(it.entry);
+    if (it.entry.kind === 'file') {
+      byPath.set(it.final, it);
+      r.files++;
+      r.bytes += it.entry.size;
+    }
+  }
+  if (!byPath.has('index.html')) {
+    warn('no_index', 'index.html', 'no index.html at the app root, so / returns 404; fine for an API-only app, otherwise add one');
+  }
+  for (const p of byPath.keys()) {
+    if (p === 'node_modules' || p.startsWith('node_modules/') || p.includes('/node_modules/')) {
+      warn('node_modules', 'node_modules', "node_modules is deployed as public static files and functions can't import packages from it; delete it from the app directory");
+      break;
+    }
+  }
+  checkModules(r, byPath, syntax, error, warn);
+  return finish(r);
+}
+
+function checkShape(items) {
+  const kinds = new Map();
+  for (const it of items) {
+    if (it.final === '') continue;
+    const segs = it.final.split('/');
+    for (let i = 1; i <= segs.length; i++) {
+      const p = segs.slice(0, i).join('/');
+      const isDir = i < segs.length || it.entry.kind === 'dir';
+      if (kinds.has(p) && kinds.get(p) !== isDir) return p;
+      kinds.set(p, isDir);
+    }
+  }
+  return '';
+}
+
+// Returns the in-app target of a loadable relative import, or '' (reported).
+export function checkSpecifier(error, p, spec, exists) {
+  switch (classify(spec)) {
+    case 'node':
+      error('node_import', p, `imports "${spec}": node: modules fail to load in hoard functions; use web APIs (fetch, crypto, TextEncoder, URL...) instead`);
+      return '';
+    case 'npm':
+      error('npm_import', p, `imports "${spec}": npm: and jsr: packages can't be fetched by the runtime; copy the code you need into a file in this app`);
+      return '';
+    case 'remote':
+      error('remote_import', p, `imports "${spec}": remote modules are blocked; download the module into this app and import it by relative path`);
+      return '';
+    case 'bare':
+      error('bare_import', p, `imports "${spec}": bare package names don't resolve (no node_modules, no import map); copy the code into this app and import it as "./file.js"`);
+      return '';
+    case 'absolute':
+      error('absolute_import', p, `imports "${spec}": absolute paths point at the server's filesystem, not your app; use a relative path like "./lib.js"`);
+      return '';
+  }
+  const target = path.posix.join(path.posix.dirname(p), spec);
+  if (target === '..' || target.startsWith('../')) {
+    error('import_outside_app', p, `imports "${spec}", which is outside the app; keep imported files inside the app directory`);
+    return '';
+  }
+  if (!exists(target)) {
+    error('import_not_found', p, `imports "${spec}" but ${target} is not in the app (paths are case-sensitive and need the extension)`);
+    return '';
+  }
+  return target;
+}
+
+const isModule = (p) => p.endsWith('.js') || p.endsWith('.mjs');
+
+function checkModules(r, byPath, syntax, error, warn) {
+  const fns = [...byPath.keys()].filter((p) => p.startsWith('api/') && p.endsWith('.js')).sort();
+  const queue = [...fns];
+  const scanned = new Map();
+  const imported = new Set();
+  r.syntaxChecked = syntax !== null;
+  while (queue.length) {
+    const p = queue.shift();
+    if (scanned.has(p)) continue;
+    let src;
+    try {
+      src = byPath.get(p).entry.read();
+    } catch (e) {
+      error('unreadable', p, `cannot read: ${e.message}`);
+      scanned.set(p, { specifiers: [] });
+      continue;
+    }
+    const info = scanJS(src.toString('utf8'));
+    scanned.set(p, info);
+    if (syntax) {
+      const msg = syntax(p, src);
+      if (msg) error('syntax', p, msg);
+    }
+    if (info.usesRequire) error('require', p, 'require() does not exist in functions (they are ES modules); use import from a relative path, or inline the code');
+    if (info.dynamicUnknown) warn('dynamic_import', p, "import() with a computed specifier can't be checked; only relative paths to files in this app load");
+    for (const spec of info.specifiers) {
+      const target = checkSpecifier(error, p, spec, (t) => byPath.has(t));
+      if (!target) continue;
+      if (!imported.has(target) && !target.startsWith('api/')) {
+        warn('helper_public', target, 'imported by a function but also served publicly as a static file; move it under api/ (e.g. api/_lib/) to keep server code private');
+      }
+      imported.add(target);
+      if (isModule(target)) queue.push(target);
+    }
+  }
+  for (const p of fns) {
+    const info = scanned.get(p);
+    if (!info.defaultExport && !imported.has(p)) {
+      error('no_default_export', p, 'no default export: write `export default async function (req, env, ctx) {...}` or `export default { async fetch(req, env, ctx) {...} }` (files only imported by other functions are fine)');
+      continue;
+    }
+    if (imported.has(p) && !info.defaultExport) continue;
+    r.functions.push(('/' + p.slice(0, -3)).replace(/\/index$/, ''));
+  }
+  for (const p of byPath.keys()) {
+    if (p.startsWith('api/') && !p.endsWith('.js') && !imported.has(p)) {
+      warn('api_unreachable', p, 'never served: files under api/ are not static, and only api/**/*.js runs as a function (no .ts). Move it out of api/ or rename it to .js');
+    }
+  }
+  r.functions.sort();
+}
+
+function finish(r) {
+  const order = (a, b) => (a.path !== b.path ? (a.path < b.path ? -1 : 1) : a.code < b.code ? -1 : a.code > b.code ? 1 : 0);
+  r.errors.sort(order);
+  r.warnings.sort(order);
+  return r;
+}
+
+// --- tar writer ----------------------------------------------------------------
 
 const octal = (n, width) => n.toString(8).padStart(width, '0');
 const pad512 = (buf) => Buffer.alloc((512 - (buf.length % 512)) % 512);
@@ -337,14 +443,14 @@ function paxRecord(key, value) {
   return Buffer.from(`${len} ${key}=${value}\n`);
 }
 
-function ustarHeader({ name, prefix = '', mode, size, mtime, type }) {
+function ustarHeader({ name, prefix = '', mode, size, type }) {
   const h = Buffer.alloc(512, 0);
   h.write(name, 0, 100, 'utf8');
   h.write(octal(mode, 7), 100, 8, 'ascii');
   h.write(octal(0, 7), 108, 8, 'ascii');
   h.write(octal(0, 7), 116, 8, 'ascii');
   h.write(octal(size, 11), 124, 12, 'ascii');
-  h.write(octal(mtime, 11), 136, 12, 'ascii');
+  h.write(octal(0, 11), 136, 12, 'ascii');
   h.write('        ', 148, 8, 'ascii');
   h.write(type, 156, 1, 'ascii');
   h.write('ustar\u000000', 257, 8, 'ascii');
@@ -355,7 +461,6 @@ function ustarHeader({ name, prefix = '', mode, size, mtime, type }) {
   return h;
 }
 
-// Split a long name into ustar name+prefix, or null when it needs a PAX header.
 function splitName(name) {
   if (Buffer.byteLength(name) <= 100) return { name, prefix: '' };
   for (let i = name.length - 1; i > 0; i--) {
@@ -367,52 +472,51 @@ function splitName(name) {
   return null;
 }
 
-function tarEntry(name, type, data, mode, mtime) {
-  const parts = [];
-  let short = splitName(name);
-  if (!short) {
-    const rec = paxRecord('path', name);
-    parts.push(
-      ustarHeader({ name: `PaxHeaders/${path.posix.basename(name)}`, mode: 0o644, size: rec.length, mtime: 0, type: 'x' }),
-      rec,
-      pad512(rec),
-    );
-    short = { name: name, prefix: '' };
-  }
-  parts.push(ustarHeader({ ...short, mode, size: data.length, mtime, type }), data, pad512(data));
-  return parts;
-}
-
-function buildTar(entries) {
+// Packs the entries the server keeps, in their original paths (so the
+// server's top-directory stripping sees what the validator saw).
+export function packTarGz(report) {
   const chunks = [];
-  for (const e of entries) {
+  const live = [...report.live].sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  for (const e of live) {
     const isDir = e.kind === 'dir';
+    const name = isDir ? `${e.path}/` : e.path;
     const data = isDir ? Buffer.alloc(0) : e.read();
-    if (data.length > MAX_TAR_FILE_BYTES) throw new Error(`${e.path} too large for tar`);
-    chunks.push(...tarEntry(isDir ? `${e.path}/` : e.path, isDir ? '5' : '0', data, e.mode ?? (isDir ? 0o755 : 0o644), e.mtime ?? 0));
+    let short = splitName(name);
+    if (!short) {
+      const rec = paxRecord('path', name);
+      chunks.push(ustarHeader({ name: 'PaxHeader', mode: 0o644, size: rec.length, type: 'x' }), rec, pad512(rec));
+      short = { name: name.slice(-100), prefix: '' };
+    }
+    chunks.push(ustarHeader({ ...short, mode: isDir ? 0o755 : 0o644, size: data.length, type: isDir ? '5' : '0' }), data, pad512(data));
   }
   chunks.push(Buffer.alloc(1024));
-  return Buffer.concat(chunks);
+  return zlib.gzipSync(Buffer.concat(chunks), { level: 9 });
 }
 
-// --- main -----------------------------------------------------------------
+// --- main ----------------------------------------------------------------------
 
-function main() {
-  const args = process.argv.slice(2);
+const USAGE = `usage:
+  node validate.mjs <app-dir> [--out app.tar.gz] [--json]
+  node validate.mjs <bundle.tar.gz> [--json]`;
+
+function main(args) {
   let input;
   let outFile;
+  let json = false;
   for (let i = 0; i < args.length; i++) {
-    if (args[i] === '-h' || args[i] === '--help') {
+    const a = args[i];
+    if (a === '-h' || a === '--help') {
       console.log(USAGE);
       return 0;
     }
-    if (args[i] === '--out') outFile = args[++i];
-    else if (input === undefined) input = args[i];
+    if (a === '--json') json = true;
+    else if (a === '--out') {
+      outFile = args[++i];
+      if (!outFile) return usage('--out needs a file name');
+    } else if (input === undefined) input = a;
     else return usage('too many arguments');
   }
   if (!input) return usage('missing input');
-  if (args.includes('--out') && !outFile) return usage('--out needs a file name');
-
   let st;
   try {
     st = fs.statSync(input);
@@ -420,43 +524,48 @@ function main() {
     console.error(`cannot read ${input}: ${e.message}`);
     return 2;
   }
-
-  const outAbs = outFile ? path.resolve(outFile) : null;
-  let raw;
+  let entries;
   if (st.isDirectory()) {
-    raw = walkDir(input, outAbs);
+    const outAbs = outFile ? path.resolve(outFile) : null;
+    entries = walkDir(input).filter((e) => path.resolve(input, e.path) !== outAbs);
   } else {
     if (outFile) return usage('--out only applies to a directory input');
     const buf = fs.readFileSync(input);
-    if ((buf[0] === 0x50 && buf[1] === 0x4b) || input.toLowerCase().endsWith('.zip')) {
-      console.log(`ERROR ${input}: zip input is not supported; use --out to build a tar.gz from the app directory`);
-      return 1;
+    if (buf[0] === 0x50 && buf[1] === 0x4b) {
+      console.error(`${input}: zip input is not supported here; validate the app directory (or use hoard validate)`);
+      return 2;
     }
     try {
-      const tar = buf[0] === 0x1f && buf[1] === 0x8b ? zlib.gunzipSync(buf) : buf;
-      raw = parseTar(tar);
+      entries = parseTar(buf[0] === 0x1f && buf[1] === 0x8b ? zlib.gunzipSync(buf) : buf);
     } catch (e) {
-      console.log(`ERROR ${input}: not a readable gzipped tar: ${e.message}`);
-      return 1;
+      console.error(`${input}: not a readable tar.gz: ${e.message}`);
+      return 2;
     }
   }
-
-  const { live, files, total } = analyze(raw);
-  for (const i of issues) console.log(`${i.level} ${i.path}: ${i.msg}`);
-  const errors = issues.filter((i) => i.level === 'ERROR').length;
-  const warnings = issues.length - errors;
-  console.log(`${errors} error(s), ${warnings} warning(s); ${files.length} files, ${fmtBytes(total)}`);
-
-  if (outFile) {
-    if (errors) {
-      console.log(`not writing ${outFile}: fix errors first`);
-      return 1;
+  const r = validate(entries, { syntax: nodeSyntax() });
+  const ok = r.errors.length === 0;
+  let written = null;
+  if (ok && outFile) {
+    const gz = packTarGz(r);
+    if (gz.length > MAX_UPLOAD_BYTES) {
+      r.errors.push({ level: 'error', code: 'too_large', path: '.', message: `bundle is ${fmtBytes(gz.length)} compressed; uploads are limited to ${fmtBytes(MAX_UPLOAD_BYTES)}` });
+    } else {
+      fs.writeFileSync(outFile, gz);
+      written = { file: outFile, bytes: gz.length };
     }
-    const tar = buildTar(live.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0)));
-    fs.writeFileSync(outFile, zlib.gzipSync(tar, { level: 9 }));
-    console.log(`wrote ${outFile}: ${files.length} files, ${fmtBytes(total)} (gzip ${fmtBytes(fs.statSync(outFile).size)})`);
   }
-  return errors ? 1 : 0;
+  const { live, ...report } = r;
+  if (json) {
+    console.log(JSON.stringify({ ok: r.errors.length === 0, validation: report, out: written }, null, 2));
+  } else {
+    for (const i of r.errors) console.log(`ERROR ${i.path}: ${i.message} [${i.code}]`);
+    for (const i of r.warnings) console.log(`WARN  ${i.path}: ${i.message} [${i.code}]`);
+    console.log(`${r.errors.length} error(s), ${r.warnings.length} warning(s); ${r.files} files, ${fmtBytes(r.bytes)}`);
+    if (r.functions.length) console.log(`functions: ${r.functions.join(' ')}`);
+    if (written) console.log(`wrote ${written.file} (${fmtBytes(written.bytes)})`);
+    else if (outFile) console.log(`not writing ${outFile}: fix errors first`);
+  }
+  return r.errors.length ? 3 : 0;
 }
 
 function usage(reason) {
@@ -464,9 +573,11 @@ function usage(reason) {
   return 2;
 }
 
-try {
-  process.exitCode = main();
-} catch (e) {
-  console.error(`validate failed: ${e.message}`);
-  process.exitCode = 2;
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (e) {
+    console.error(`validate failed: ${e.message}`);
+    process.exitCode = 2;
+  }
 }
