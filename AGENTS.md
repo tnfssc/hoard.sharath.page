@@ -14,8 +14,9 @@ touching, before building anything.** Start with `platform/brief.md` (what the u
 ## Status
 
 Foundation built (2026-12-02): Go core (auth, sessions, orgs, members, invitations, API keys, quotas, admin
-API), console + admin panels, Docker image. Not built: apps/deploys, functions runtime, host routing/domains,
-Access, sync feed, connectors, metering. The old Go file host lives in `legacy/go/` for reference only.
+API), console + admin panels, Docker image. Live sync built (2026-12-02): scoped SSE feed (`livesync`),
+`@hoard/sync` TanStack DB collections, live panel lists. Not built: apps/deploys, functions runtime, host
+routing/domains, Access, connectors, metering. The old Go file host lives in `legacy/go/` for reference only.
 
 When a note and the code disagree, the code wins — fix the note in the same change.
 
@@ -24,16 +25,18 @@ When a note and the code disagree, the code wins — fix the note in the same ch
 - **Core:** Go 1.27, stdlib-first (`net/http` mux, `CrossOriginProtection`), one `CGO_ENABLED=0` binary.
   DB via `database/sql`: `tursogo` (default) or `modernc.org/sqlite` (`DB_DRIVER=sqlite`), same SQL, same file.
   Hand-written queries, embedded migrations, trigger-fed `changes` log. argon2id (`golang.org/x/crypto`).
-- **Panels:** React 19 SPAs, Vite, TanStack Router (file routes) + TanStack Query (TanStack DB sync next),
+- **Panels:** React 19 SPAs, Vite, TanStack Router (file routes), TanStack DB live collections for lists
+  (`@hoard/sync`) + TanStack Query for the rest,
   shadcn/ui stock new-york/neutral, Tailwind v4, motion tokens from zevium. Built, then embedded via `go:embed`.
 - **Workspace:** pnpm + Turborepo, Node 24, TypeScript strict, oxlint, prettier, vitest. Tools pinned in
   `mise.toml`.
 
 ```
-server/            Go module: cmd/hoard, internal/{api,auth,config,db,quota,slug,store,sysapps}
+server/            Go module: cmd/hoard, internal/{api,auth,config,db,livesync,quota,slug,store,sysapps}
 apps/console/      System app at "/": landing, auth, invites, org console
 apps/admin/        System app at "/admin": platform admin
 packages/sdk/      @hoard/sdk: core API client + wire types (+ slug rules shared with Go)
+packages/sync/     @hoard/sync: TanStack DB collections over the live sync feed
 packages/ui/       @hoard/ui: shadcn components, theme, styles, motion tokens, helpers
 docs/core-api.md   Core API reference
 legacy/go/         Previous file-host prototype (not built or shipped)
@@ -58,8 +61,9 @@ skills/, wisdom/   Agent skills and project lore (kept from the prototype)
   returns `txid`). New synced tables get triggers listing columns explicitly; never log secrets.
 - Validate at the boundary (`decode` rejects unknown fields). Errors to users are `apiError` codes with
   human messages; everything else maps to `internal` and is logged, never shown.
-- TypeScript strict; no `any` without a comment. Keep server data access in `src/lib/hoard.ts` query options so
-  TanStack DB collections can replace them.
+- TypeScript strict; no `any` without a comment. Server data access lives in `src/lib/hoard.ts`: lists are
+  live collections (`live`, one set per principal), everything else query options. A new list = a sync shape
+  plus a collection, not a query (`platform/sync-feed.md`, `platform/sync-client.md`).
 - Prefer deleting dead code over commenting it out. No backwards-compat shims unless asked.
 
 ### UI rules (from zevium)

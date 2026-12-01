@@ -21,6 +21,19 @@ description: How the foundation was verified end to end on 2026-12-02 (binary fr
    platform admin → create org → `/admin/stats` → `/admin/` 200; browser sign-in redirect to `/admin/orgs`.
 5. `pnpm dev`: Go :3000 proxies both Vite servers; HMR connects through :3000.
 
+## Live sync (2026-12-02)
+
+Binary on a temp `DATA_DIR`, random port, agent-browser sessions `hsync-*`, no reloads between steps:
+
+1. A (org admin, members page) invites B → B signs up from the link in another browser → A's members list
+   gains B and the pending invite disappears live.
+2. A makes B admin → B's members page shows the admin badge and the "Invite member" button appears.
+3. B creates an API key → A sees it; A revokes it (optimistic) → gone in both.
+4. A sets a quota in `/admin/orgs` → B's overview shows `0 / 3` apps live.
+5. B creates a second org and switches orgs in-SPA → members list shows only that org's members.
+6. Fresh sign-up: no console errors. First run found HTTP/1.1 connection starvation
+   (`decision-sync-one-stream.md`).
+
 ## Repeat
 
 ```bash
