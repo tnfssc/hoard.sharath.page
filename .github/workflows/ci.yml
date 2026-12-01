@@ -15,16 +15,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: server/go.mod
           cache: false
 
       - name: Set up Node
-        uses: actions/setup-node@v7.1.0
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24.15.0
 
@@ -34,15 +34,65 @@ jobs:
       - name: Install
         run: pnpm install --frozen-lockfile
 
+      # `pnpm run ci` (bare `pnpm ci` is pnpm's clean install): format:check,
+      # typecheck (incl. go vet), lint (incl. gofmt), test (incl.
+      # go test ./... on both DB drivers), build.
       - name: Check
-        run: pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build
+        run: pnpm run ci
 
-  docker:
-    name: Docker Build
+  e2e-binary:
+    name: Data-plane e2e (release binary)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: server/go.mod
+          cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.15.0
+
+      - name: Install
+        run: npm install -g pnpm@11.21.0 && pnpm install --frozen-lockfile
+
+      # The runtime blob comes out of the edge-runtime image: skip with a
+      # notice when the runner has no Docker. Functions also need Landlock
+      # network rules (Linux 6.7+); without them the e2e fails on a clear 503.
+      - name: Check prerequisites
+        id: pre
+        run: |
+          ok=true
+          docker info >/dev/null 2>&1 || { echo "::notice::no Docker: skipping data-plane e2e"; ok=false; }
+          command -v zstd >/dev/null || sudo apt-get install -y zstd
+          echo "ok=$ok" >>"$GITHUB_OUTPUT"
+          uname -r
+
+      - name: Build binary
+        if: steps.pre.outputs.ok == 'true'
+        run: scripts/build-binary.sh linux/amd64
+
+      - name: E2E
+        if: steps.pre.outputs.ok == 'true'
+        run: HOARD_BIN=dist/hoard-linux-amd64 scripts/e2e-dataplane.sh
+
+  docker:
+    name: Docker image + e2e
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build image
         run: docker build -t hoard:test .
+
+      - name: E2E against the container
+        run: HOARD_IMAGE=hoard:test scripts/e2e-dataplane.sh
+
+      - name: Image size
+        run: docker image inspect hoard:test --format '{{.Size}}' | numfmt --to=iec

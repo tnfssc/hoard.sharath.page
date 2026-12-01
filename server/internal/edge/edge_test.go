@@ -44,7 +44,7 @@ func TestLandlockLimitsConnect(t *testing.T) {
 	cmd.Env = append(os.Environ(), "HOARD_TEST_DIAL="+allowed.Addr().String()+","+other.Addr().String())
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	p, sbErr, err := launch(cmd, []uint16{uint16(allowed.Addr().(*net.TCPAddr).Port)})
+	p, sbErr, err := launch(cmd, []uint16{uint16(allowed.Addr().(*net.TCPAddr).Port)}, false)
 	if err != nil {
 		t.Fatal(err)
 	}

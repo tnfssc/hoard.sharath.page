@@ -23,7 +23,8 @@ description: Verified 2026-12-02 — how hoard runs functions in embedded edge-r
   worker are written to `DATA_DIR/runtime/js-<hash>/`.
 - Env is minimal: `HTTP(S)_PROXY` (hoard's egress proxy) and `HOARD_EDGE_SECRET`.
 - It is started from a locked OS thread that first applies **Landlock (ABI ≥ 4): TCP connect only to the egress
-  proxy port**. Pdeathsig SIGKILL.
+  proxy port**. Pdeathsig SIGKILL. If Landlock can't be applied the runtime isn't started unless
+  `FN_SANDBOX=optional` (`decision-fn-sandbox-fail-closed.md`).
 - Supervision:
   - health probe every 10 s; killed after 3 misses
   - restarted 1 s after any exit

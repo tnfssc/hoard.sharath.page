@@ -111,7 +111,8 @@ func (f *Feed) stream(w http.ResponseWriter, r *http.Request, subs []*sub, reche
 
 	hdr := w.Header()
 	hdr.Set("Content-Type", "text/event-stream")
-	hdr.Set("Cache-Control", "no-store")
+	// no-transform: proxies (Cloudflare) must not compress or buffer the stream.
+	hdr.Set("Cache-Control", "no-store, no-transform")
 	hdr.Set("X-Accel-Buffering", "no")
 	w.WriteHeader(http.StatusOK)
 	rc := http.NewResponseController(w)

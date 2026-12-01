@@ -55,6 +55,9 @@ type Options struct {
 	Secret string
 	// MaxParallelism caps concurrent user workers (0 = runtime default).
 	MaxParallelism int
+	// RequireSandbox refuses to start the runtime when the Landlock network
+	// policy can't be applied, instead of running it unconfined.
+	RequireSandbox bool
 }
 
 // Limits apply to one invocation.
@@ -103,6 +106,8 @@ type Runtime struct {
 	lastStart time.Time
 	failures  int
 	stop      chan struct{}
+	// sandboxLogged: the "sandbox required" refusal was logged (under mu).
+	sandboxLogged bool
 
 	entryMu sync.Mutex
 }
@@ -247,7 +252,11 @@ func (rt *Runtime) ensure() (*process, error) {
 	p, err := rt.startLocked()
 	rt.lastStart = time.Now()
 	if err != nil {
-		rt.failures++
+		// A missing runtime or sandbox is a setup problem, not a crash: keep
+		// its explanation instead of backing off into a generic error.
+		if !errors.Is(err, ErrUnavailable) {
+			rt.failures++
+		}
 		return nil, err
 	}
 	rt.cur = p
@@ -311,7 +320,16 @@ func (rt *Runtime) startLocked() (*process, error) {
 	}
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
-	p, sbErr, err := launch(cmd, []uint16{uint16(proxyPort)})
+	p, sbErr, err := launch(cmd, []uint16{uint16(proxyPort)}, rt.opts.RequireSandbox)
+	if errors.Is(err, errSandboxRequired) {
+		if !rt.sandboxLogged { // every function call retries; log once
+			rt.sandboxLogged = true
+			slog.Error("edge-runtime not started: the Landlock network sandbox is unavailable; set FN_SANDBOX=optional to run functions without it",
+				"reason", sbErr)
+		}
+		return nil, fmt.Errorf("%w: the network sandbox for functions (Landlock, Linux 6.7+) is unavailable here (%v); the operator can set FN_SANDBOX=optional to run without it",
+			ErrUnavailable, sbErr)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", bin, err)
 	}
@@ -319,7 +337,7 @@ func (rt *Runtime) startLocked() (*process, error) {
 	go logLines(stdout, slog.LevelDebug)
 	go logLines(stderr, slog.LevelInfo)
 	if sbErr != nil {
-		slog.Warn("edge-runtime runs without the Landlock network sandbox; functions could open raw sockets to private addresses",
+		slog.Warn("edge-runtime runs without the Landlock network sandbox (FN_SANDBOX=optional); functions could open raw sockets to private addresses",
 			"reason", sbErr)
 	}
 	go rt.watch(p)

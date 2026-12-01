@@ -25,6 +25,10 @@ type DataPlane struct {
 	FnMemoryMB int64
 	// FnWallTimeout bounds one function invocation end to end.
 	FnWallTimeout time.Duration
+	// FnSandboxRequired refuses to run functions when the Landlock network
+	// sandbox can't be applied (FN_SANDBOX=required, the default). With
+	// FN_SANDBOX=optional they run without it and a warning is logged.
+	FnSandboxRequired bool
 	// TrustedProxies are peers (cloudflared, a reverse proxy) whose
 	// X-Forwarded-Proto and CF-Connecting-IP / X-Forwarded-For are believed.
 	// Empty: forwarded headers are ignored.
@@ -114,6 +118,13 @@ func loadDataPlane(get func(key, def string) string, cfg *Config) []error {
 		wall = 30 * time.Second
 	}
 	d.FnWallTimeout = wall
+	switch sb := strings.ToLower(get("FN_SANDBOX", "required")); sb {
+	case "required", "optional":
+		d.FnSandboxRequired = sb == "required"
+	default:
+		errs = append(errs, fmt.Errorf("FN_SANDBOX must be required or optional, got %q", sb))
+		d.FnSandboxRequired = true
+	}
 	proxies, err := parseProxies(get("TRUSTED_PROXIES", ""))
 	if err != nil {
 		errs = append(errs, err)

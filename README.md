@@ -24,6 +24,10 @@ A self-hostable little cloud, like a mini Cloudflare **Workers + Pages + Access*
 
 ### Binary
 
+Release binaries (`hoard-linux-amd64`, `hoard-linux-arm64` with functions; `hoard-darwin-arm64` without) are on the
+GitHub releases page. To build one with the function runtime embedded: `scripts/build-binary.sh [os/arch ...]`
+(writes `dist/hoard-<os>-<arch>`). Running it as a service, backups, upgrades: [docs/deploy.md](docs/deploy.md).
+
 ```sh
 mise install && pnpm install
 scripts/fetch-edge-runtime.sh            # function runtime blob (needs docker + zstd); skip for static-only
@@ -47,8 +51,11 @@ docker compose up -d --build
 ```
 
 Data lives in the `data` volume (`/data/hoard.db`, app files, runtime cache). The image embeds the function runtime.
+`docker compose --profile tunnel up -d` also starts cloudflared. More in [docs/deploy.md](docs/deploy.md).
 
 ### Behind a Cloudflare Tunnel
+
+Step by step (dashboard or config file, DNS, Access, limits): [docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md).
 
 Hoard needs two kinds of hostnames: the control plane (console, admin, API) and a wildcard for apps.
 
@@ -132,8 +139,9 @@ Server settings are environment variables:
 | `FN_MEMORY_MB`                      | `128`                                        | Memory per function isolate (16–4096)                                      |
 | `FN_WALL_TIMEOUT`                   | `30s`                                        | Wall-clock limit per function request (1s–15m)                             |
 | `EDGE_RUNTIME_BIN`                  | embedded copy                                | Path to an edge-runtime binary to use instead                              |
+| `FN_SANDBOX`                        | `required`                                   | `optional` runs functions without the Landlock sandbox (kernels < 6.7)     |
 
-Admins can override any quota per organization in the admin panel. Access-related settings are in
+Full reference: [docs/deploy.md](docs/deploy.md#configuration). Admins can override any quota per organization in the admin panel. Access-related settings are in
 [docs/access.md](docs/access.md).
 
 The CLI reads `~/.config/hoard/config.json` (written by `hoard login`; `HOARD_CONFIG` moves it), and `HOARD_URL` /

@@ -71,8 +71,9 @@ Each has the default the agent went with, so work could continue.
 25. **Per-invocation subrequest cap** (CF free: 50) not enforced, only counted daily. Add a cap? Default: count.
 26. **Roles.** Members create/deploy/edit/rollback; admins delete apps and set access policies. Restrict
     deploys to admins? Default as built.
-27. **Plain `go build` has no runtime** (static sites only, functions 503). Docker embeds it since 2026-12-02;
-    `pnpm build` and release binaries still don't (#53, `finding-runtime-missing-from-builds.md`).
+27. **Plain `go build` has no runtime** (static sites only, functions 503). Docker and linux release binaries
+    (`scripts/build-binary.sh`) embed it since 2026-12-02; `pnpm build` doesn't (#53,
+    `finding-runtime-missing-from-builds.md`).
 28. **Sync: rows re-read, not shipped from triggers.** The feed treats `changes` as row pointers and re-reads
     each row with the shape's scoped query (`decision-sync-row-pointers.md`). Default: as built. Costs one keyed
     query per batch per stream; fine for the control plane.
@@ -142,8 +143,9 @@ Each has the default the agent went with, so work could continue.
 52. **An app that is only `api/` gets its functions stripped** by the server's top-dir rule. Default: validators
     error (`api_stripped`), server unchanged. Stop stripping when the top dir is `api`?
     `gotcha-api-only-bundle-stripped.md`.
-53. **Release binaries and `pnpm build` lack the function runtime.** Default: Dockerfile fixed (verified);
-    release.yml and `pnpm build` untouched (per-arch blobs; arm64 never run). Embed in releases too?
+53. **Release binaries and `pnpm build` lack the function runtime.** **Resolved 2026-12-02:** linux release
+    binaries embed it via `scripts/build-binary.sh` (e2e-tested on amd64 in release.yml); `pnpm build` stays
+    runtime-free (dev build, no Docker needed). arm64 is built, never run.
 54. **Where agents get the skill.** README's paste-in prompt downloads `SKILL.md` + `validate.mjs` from
     raw.githubusercontent.com (needs the repo public). Default: that. Alternative: the server serves a
     version-matched copy (e.g. `/_hoard/skill/`) and `hoard skill install` writes it locally.
@@ -165,3 +167,15 @@ Each has the default the agent went with, so work could continue.
     (46). Default: GitHub. Serve docs from the binary?
 61. **App binding status for non-admins** can lag for owner connections of another deployer (not visible to
     them, so not on their feed); it refreshes on focus. Default as built.
+62. **Functions fail closed without Landlock.** Default: `FN_SANDBOX=required`; on kernels < 6.7 (Debian 12,
+    Ubuntu 22.04 stock) functions answer 503 until the operator sets `FN_SANDBOX=optional`
+    (`decision-fn-sandbox-fail-closed.md`). Keep fail-closed, or default to optional for single-user installs?
+63. **Compose publishes hoard on 127.0.0.1 only** (`HOARD_BIND`), and the tunnel profile runs cloudflared in hoard's
+    network namespace so `TRUSTED_PROXIES=127.0.0.1,::1` is exact. Default as built. Want 0.0.0.0 for LAN trials?
+64. **Compose `image:` is `ghcr.io/tnfssc/hoard.sharath.page`**, so `docker compose up` pulls the release image
+    (needs a public package or `docker login`) and `--build` builds from source. Default as built. Rename the
+    image (e.g. `ghcr.io/tnfssc/hoard`) before the first release?
+65. **Cloudflare setup unverified.** The tunnel guide (`docs/cloudflare-tunnel.md`) is from Cloudflare docs and
+    a local simulation; no real account was used. Wildcard published-application routes in the dashboard are
+    reported to work by third parties, not by Cloudflare docs. Default: document both dashboard and config-file
+    paths; verify on your account.

@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "concurrently --kill-others-on-fail --names console,admin,server --prefix-colors blue,magenta,green \"pnpm --filter @hoard/console dev\" \"pnpm --filter @hoard/admin dev\" \"pnpm --filter @hoard/server dev\"",
     "build": "turbo run build",
+    "build:binary": "scripts/build-binary.sh",
     "typecheck": "turbo run typecheck",
     "lint": "oxlint --config .oxlintrc.json --deny-warnings --report-unused-disable-directives . && pnpm --filter @hoard/server lint",
     "test": "turbo run test",

@@ -8,6 +8,11 @@
 #
 #   scripts/e2e-dataplane.sh            # build + run
 #   KEEP=1 scripts/e2e-dataplane.sh     # leave the work dir for inspection
+#   HOARD_BIN=dist/hoard-linux-amd64 scripts/e2e-dataplane.sh   # test a built binary
+#   HOARD_IMAGE=hoard:test scripts/e2e-dataplane.sh             # test a Docker image
+#
+# HOARD_IMAGE runs the image with host networking (so the function probes see
+# the same loopback as the script) and DATA_DIR bind-mounted from the work dir.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -15,8 +20,13 @@ WORK="$ROOT/.tmp/e2e-dataplane-$$"
 DATA="$WORK/data"
 mkdir -p "$WORK/app/api" "$DATA"
 HOARD_PID=""
+CONTAINER=""
 cleanup() {
   status=$?
+  if [ -n "$CONTAINER" ]; then
+    if [ "$status" -ne 0 ]; then docker logs "$CONTAINER" >"$WORK/hoard.log" 2>&1 || true; fi
+    docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  fi
   if [ -n "$HOARD_PID" ] && kill -0 "$HOARD_PID" 2>/dev/null; then
     kill "$HOARD_PID" 2>/dev/null || true
     for _ in $(seq 50); do kill -0 "$HOARD_PID" 2>/dev/null || break; sleep 0.1; done
@@ -33,20 +43,47 @@ pass=0
 ok() { pass=$((pass + 1)); echo "ok   $*"; }
 die() { echo "FAIL $*" >&2; exit 1; }
 
-echo "--- build"
-"$ROOT/scripts/fetch-edge-runtime.sh" >/dev/null
-(cd "$ROOT/server" && go build -tags edgeruntime -trimpath -ldflags "-s -w" -o "$WORK/hoard" ./cmd/hoard)
-echo "binary: $(du -h "$WORK/hoard" | cut -f1)"
+if [ -n "${HOARD_IMAGE:-}" ]; then
+  echo "--- image: $HOARD_IMAGE"
+elif [ -n "${HOARD_BIN:-}" ]; then
+  cp "$HOARD_BIN" "$WORK/hoard"
+  echo "--- binary: $HOARD_BIN ($(du -h "$WORK/hoard" | cut -f1), $("$WORK/hoard" version))"
+else
+  echo "--- build"
+  "$ROOT/scripts/fetch-edge-runtime.sh" >/dev/null
+  (cd "$ROOT/server" && go build -tags edgeruntime -trimpath -ldflags "-s -w" -o "$WORK/hoard" ./cmd/hoard)
+  echo "binary: $(du -h "$WORK/hoard" | cut -f1)"
+fi
 
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 APPS_DOMAIN=hoard.localhost
-env -i PATH="$PATH" HOME="$WORK" PORT="$PORT" ADDR="127.0.0.1:$PORT" DATA_DIR="$DATA" \
-  BASE_URL="http://localhost:$PORT" APPS_DOMAIN="$APPS_DOMAIN" FN_WALL_TIMEOUT=10s \
-  "$WORK/hoard" serve >"$WORK/hoard.log" 2>&1 &
-HOARD_PID=$!
+HOARD_ENV=(PORT="$PORT" ADDR="127.0.0.1:$PORT" BASE_URL="http://localhost:$PORT" APPS_DOMAIN="$APPS_DOMAIN" FN_WALL_TIMEOUT=10s)
+if [ -n "${HOARD_IMAGE:-}" ]; then
+  CONTAINER="hoard-e2e-$$"
+  denv=()
+  for kv in "${HOARD_ENV[@]}"; do denv+=(-e "$kv"); done
+  # Rootless Docker maps container root to the invoking user.
+  user="$(id -u):$(id -g)"
+  docker info --format '{{.SecurityOptions}}' | grep -q rootless && user=0:0
+  docker run -d --name "$CONTAINER" --network host --user "$user" \
+    -v "$DATA:/data" "${denv[@]}" "$HOARD_IMAGE" >/dev/null
+else
+  env -i PATH="$PATH" HOME="$WORK" DATA_DIR="$DATA" "${HOARD_ENV[@]}" \
+    "$WORK/hoard" serve >"$WORK/hoard.log" 2>&1 &
+  HOARD_PID=$!
+fi
 for _ in $(seq 100); do curl -sf "http://127.0.0.1:$PORT/healthz" >/dev/null && break; sleep 0.1; done
 curl -sf "http://127.0.0.1:$PORT/healthz" >/dev/null || die "hoard did not start"
-ok "hoard started on :$PORT (pid $HOARD_PID)"
+ok "hoard started on :$PORT (${CONTAINER:-pid $HOARD_PID})"
+
+# Release artifacts must carry the panels (the dev build above may not).
+if [ -n "${HOARD_IMAGE:-}${HOARD_BIN:-}" ]; then
+  for p in / /admin/; do
+    code="$(curl -sS -o "$WORK/panel.html" -w '%{http_code}' "http://localhost:$PORT$p")"
+    [ "$code" = 200 ] && grep -q '<script type="module"' "$WORK/panel.html" || die "panel $p not served ($code)"
+  done
+  ok "console and admin panels embedded and served"
+fi
 
 CTL="http://localhost:$PORT/_hoard/api/v1"
 JAR="$WORK/cookies"
@@ -273,6 +310,14 @@ code="$("${APP[@]}" -o /dev/null -w '%{http_code}' "$U/")"
 ok "delete removes the app, its files and host"
 
 # SIGTERM must end hoard cleanly: drained, exit 0, no crash on the way down.
+if [ -n "$CONTAINER" ]; then
+  docker stop -t 15 "$CONTAINER" >/dev/null
+  code="$(docker inspect -f '{{.State.ExitCode}}' "$CONTAINER")"
+  [ "$code" = 0 ] || die "container exited with status $code on SIGTERM (139 = segfault)"
+  ok "SIGTERM: container shut down cleanly (exit 0)"
+  echo "--- $pass checks passed"
+  exit 0
+fi
 kill -TERM "$HOARD_PID"
 for _ in $(seq 150); do kill -0 "$HOARD_PID" 2>/dev/null || break; sleep 0.1; done
 kill -0 "$HOARD_PID" 2>/dev/null && die "hoard still running 15s after SIGTERM"

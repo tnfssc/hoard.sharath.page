@@ -63,11 +63,12 @@ func restrictThread(ports []uint16) error {
 }
 
 // launch starts cmd from a dedicated, locked OS thread that is first
-// restricted by Landlock to connect only to allowPorts. The thread stays in
+// restricted by Landlock to connect only to allowPorts. When the restriction
+// fails and require is set, cmd is not started and err is errSandboxRequired. The thread stays in
 // cmd.Wait for the child's lifetime: Pdeathsig fires when the *thread* that
 // forked the child exits, and a locked thread is destroyed (never reused)
 // when its goroutine returns, so the restriction never leaks into Go.
-func launch(cmd *exec.Cmd, allowPorts []uint16) (*process, error, error) {
+func launch(cmd *exec.Cmd, allowPorts []uint16, require bool) (*process, error, error) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL, Setpgid: true}
 	p := &process{cmd: cmd, done: make(chan struct{})}
 	type result struct{ start, sandbox error }
@@ -75,6 +76,11 @@ func launch(cmd *exec.Cmd, allowPorts []uint16) (*process, error, error) {
 	go func() {
 		runtime.LockOSThread() // intentionally never unlocked
 		sbErr := restrictThread(allowPorts)
+		if sbErr != nil && require {
+			started <- result{errSandboxRequired, sbErr}
+			close(p.done)
+			return
+		}
 		if err := cmd.Start(); err != nil {
 			started <- result{err, sbErr}
 			close(p.done)
