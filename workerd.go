@@ -36,6 +36,7 @@ const (
 	workerdStopTimeout     = 5 * time.Second
 
 	kvTokenHeader   = "X-Hoard-KV-Token"
+	secretHeader    = "X-Hoard-Secret"
 	kvMaxKeyBytes   = 128
 	kvMaxValueBytes = 1 << 20
 	kvMaxKeys       = 10000
@@ -58,6 +59,7 @@ type WorkerdOptions struct {
 type WorkerdRunner struct {
 	opts   WorkerdOptions
 	kvKey  []byte
+	secret string // proves to the supervisor that a request came from hoard
 	kv     *kvAPI
 	client *http.Client
 
@@ -91,10 +93,15 @@ func NewWorkerdRunner(opts WorkerdOptions) *WorkerdRunner {
 	if _, err := rand.Read(key); err != nil {
 		panic("workerd: generate KV key: " + err.Error())
 	}
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		panic("workerd: generate secret: " + err.Error())
+	}
 	return &WorkerdRunner{
-		opts:  opts,
-		kvKey: key,
-		kv:    newKVAPI(key, opts.AppsRoot),
+		opts:   opts,
+		kvKey:  key,
+		secret: hex.EncodeToString(secret),
+		kv:     newKVAPI(key, opts.AppsRoot),
 		client: &http.Client{Transport: &http.Transport{
 			DisableCompression:  true, // pass bodies through byte-for-byte
 			MaxIdleConnsPerHost: 64,
@@ -145,6 +152,7 @@ func (r *WorkerdRunner) ServeFunction(w http.ResponseWriter, req *http.Request, 
 	out.Header.Set("X-Hoard-App", fn.Tenant+"/"+fn.AppID)
 	out.Header.Set("X-Hoard-URL", fn.PublicURL)
 	out.Header.Set(kvTokenHeader, kvToken(r.kvKey, fn.Tenant, fn.AppID))
+	out.Header.Set(secretHeader, r.secret)
 
 	resp, err := r.client.Do(out)
 	mu.Lock()
@@ -252,6 +260,7 @@ func (r *WorkerdRunner) startLocked() (*workerdProc, error) {
 		"--socket-fd", "http=3", filepath.Join(r.tmpDir, "config.capnp"))
 	cmd.Dir = r.tmpDir
 	cmd.ExtraFiles = []*os.File{lf} // becomes fd 3 in the child
+	killWithParent(cmd)
 	cmd.Stdout = logWriter{}
 	cmd.Stderr = logWriter{}
 	if err := cmd.Start(); err != nil {
@@ -317,7 +326,7 @@ func (r *WorkerdRunner) prepareLocked() error {
 		_ = os.RemoveAll(dir)
 		return err
 	}
-	cfg := workerdConfig(r.opts.AppsRoot, r.kvLn.Addr().String())
+	cfg := workerdConfig(r.opts.AppsRoot, r.kvLn.Addr().String(), r.secret)
 	if err := os.WriteFile(filepath.Join(dir, "config.capnp"), []byte(cfg), 0o600); err != nil {
 		_ = os.RemoveAll(dir)
 		return err
@@ -364,7 +373,7 @@ func (r *WorkerdRunner) killIfUnresponsive(p *workerdProc) {
 
 // workerdConfig renders the capnp config. The http socket is overridden by
 // --socket-fd, so its address is a placeholder.
-func workerdConfig(appsRoot, kvAddr string) string {
+func workerdConfig(appsRoot, kvAddr, secret string) string {
 	return fmt.Sprintf(`using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
@@ -385,9 +394,10 @@ const supervisor :Workerd.Worker = (
     (name = "APPS", service = "apps"),
     (name = "NET", service = "internet"),
     (name = "KV", service = "kv"),
+    (name = "SECRET", text = %s),
   ],
 );
-`, strconv.Quote(appsRoot), strconv.Quote(kvAddr))
+`, strconv.Quote(appsRoot), strconv.Quote(kvAddr), strconv.Quote(secret))
 }
 
 // validScript requires the route file to sit under the app's own directory.

@@ -76,6 +76,9 @@ export default {
       return new Response("ok\n");
     }
 
+    // workerd listens on loopback; only hoard knows the per-process secret.
+    if (req.headers.get("x-hoard-secret") !== env.SECRET) return jsonErr(403, "forbidden");
+
     const script = req.headers.get("x-hoard-script");
     const version = req.headers.get("x-hoard-version") ?? "";
     const app = req.headers.get("x-hoard-app");
