@@ -37,6 +37,7 @@ description: Verified 2026-12-02 — egress proxy design: HTTP_PROXY for all fun
   runtime never needs any destination but the proxy.
   - `/kv/{app}/{op}`: per-app HMAC token (legacy pattern)
   - `POST /events`: per-process secret
+  - `/connectors/{binding}`: per-deployment HMAC token, served by `internal/connectors` (`connectors-runtime-proxy.md`)
 - **Counting:** one subrequest per HTTP request or per CONNECT tunnel, so a kept-alive HTTPS tunnel carrying
   several requests counts once. Bytes are counted in both directions. Blocked attempts count as subrequests
   with 0 bytes.

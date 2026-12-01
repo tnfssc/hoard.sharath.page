@@ -242,7 +242,7 @@ func (g *Gateway) serveStatic(w http.ResponseWriter, r *http.Request, site *apps
 		plain(w, http.StatusMethodNotAllowed, "Static files accept GET and HEAD only; use api/ functions for writes.")
 		return
 	}
-	if apps.Hidden(segs) {
+	if apps.Private(segs) {
 		g.notFound(w, r, site)
 		return
 	}
@@ -406,6 +406,7 @@ func (g *Gateway) serveFunction(w *countingWriter, r *http.Request, site *apps.S
 		Limits: edge.Limits{CPUSoftMs: soft, CPUHardMs: hard, MemoryMB: g.Cfg.FnMemoryMB,
 			WorkerTimeoutMs: lifetime.Milliseconds(), Wall: wall},
 	}
+	call.ConnectorsToken = g.Signer.ConnectorsToken(a.ID, depID)
 	start := time.Now()
 	res := g.Runtime.Serve(w, r, call)
 	wallMs := time.Since(start).Milliseconds()

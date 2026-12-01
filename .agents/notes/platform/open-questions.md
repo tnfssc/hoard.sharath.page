@@ -100,3 +100,20 @@ Each has the default the agent went with, so work could continue.
     per-policy `sessionHours` if needed.
 37. **Access UI and SDK types aren't built** (another agent owns the panels and `packages/sdk`): no console
     screens for policies or "my app sessions" yet; the API is in `docs/core-api.md`.
+38. **Owner connections follow each deployment's deployer.** If member Y edits one file in X's app, the new
+    deployment uses Y's `owner:*` connections (or fails to deploy when Y has none). Alternative: pin the owner
+    at first deploy and let only that member redeploy. Default: deployer per deployment
+    (`connectors-ownership.md`).
+39. **Org connections are usable by every org app that declares them**, so any member who can deploy can read
+    what `org:linear-main` can. Add a per-connection app allowlist, or require an admin to approve new
+    bindings? Default: no restriction.
+40. **Public apps with connectors only need `"publicData": true`.** Research suggested forcing them read-only
+    too. Default: the acknowledgement only.
+41. **`readOnly` is method + path only.** `"POST /graphql"` with `readOnly` still allows GraphQL mutations.
+    Parse GraphQL operation types for Linear/GitHub? Default: no.
+42. **Admins see members' owner-connection metadata** (name, base URL, status, never secrets) and can delete
+    them. Default as built.
+43. **Connector metering** reuses `usage_daily.subrequests`/`egress_bytes`. There is no dedicated counter,
+    per-invocation call cap or per-connection rate limit. Default as built.
+44. **OAuth callbacks require the same signed-in user who started the flow**, so a CLI-started flow must be
+    finished in a browser signed in as that user. Default as built.

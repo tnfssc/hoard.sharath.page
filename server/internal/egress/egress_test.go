@@ -111,6 +111,21 @@ func client(proxyURL, ua string) *http.Client {
 	}}
 }
 
+func TestConnectorsToken(t *testing.T) {
+	s := NewSigner([]byte("k"))
+	tok := s.ConnectorsToken("app_1", "dep_1")
+	if app, dep, ok := s.CheckConnectorsToken(tok); !ok || app != "app_1" || dep != "dep_1" {
+		t.Fatalf("round trip: %q %q %v", app, dep, ok)
+	}
+	sig := tok[strings.LastIndexByte(tok, '.')+1:]
+	for _, bad := range []string{"", "app_1.dep_1", "app_1.dep_2." + sig, "app_2.dep_1." + sig, tok + "x",
+		NewSigner([]byte("other")).ConnectorsToken("app_1", "dep_1"), "app_1.dep_1." + s.KVToken("app_1")} {
+		if _, _, ok := s.CheckConnectorsToken(bad); ok {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+}
+
 func TestProxyForwardsAndCounts(t *testing.T) {
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "hello from origin")

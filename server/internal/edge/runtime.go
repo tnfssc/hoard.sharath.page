@@ -79,6 +79,9 @@ type Call struct {
 	Ref                    string // egress attribution (projectRef)
 	KVToken                string
 	Limits                 Limits
+
+	// ConnectorsToken authorizes env.CONNECTORS calls for this deployment.
+	ConnectorsToken string
 }
 
 type process struct {
@@ -522,6 +525,7 @@ func (rt *Runtime) Serve(w http.ResponseWriter, r *http.Request, c Call) Result 
 	set("X-Hoard-URL", c.PublicURL)
 	set("X-Hoard-Ref", c.Ref)
 	set("X-Hoard-KV-Token", c.KVToken)
+	set("X-Hoard-Connectors-Token", c.ConnectorsToken)
 	set("X-Hoard-Limits", string(limits))
 	// One pool per app/deployment/function/limits: a redeploy or a quota
 	// change gets fresh isolates instead of reusing old code or limits.

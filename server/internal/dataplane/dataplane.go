@@ -17,6 +17,7 @@ import (
 	"hoard.sharath.page/server/internal/api"
 	"hoard.sharath.page/server/internal/apps"
 	"hoard.sharath.page/server/internal/config"
+	"hoard.sharath.page/server/internal/connectors"
 	"hoard.sharath.page/server/internal/edge"
 	"hoard.sharath.page/server/internal/egress"
 	"hoard.sharath.page/server/internal/gateway"
@@ -77,7 +78,14 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 	}
 	rt := edge.New(edge.Options{DataDir: cfg.DataDir, Bin: cfg.EdgeRuntimeBin, ProxyAddr: ln.Addr().String()})
 	gw.Apps, gw.Runtime, gw.Meter = svc, rt, meter
-	proxy := &egress.Proxy{Signer: signer, Internal: gw.Internal(), OnUsage: gw.OnEgress}
+	conns, err := connectors.Setup(cfg, st, svc, core, signer, func(org, app string, bytes int64) {
+		meter.Add(org, app, metering.Counters{Subrequests: 1, EgressBytes: bytes})
+	})
+	if err != nil {
+		ln.Close()
+		return nil, err
+	}
+	proxy := &egress.Proxy{Signer: signer, Internal: conns.WithInternal(gw.Internal()), OnUsage: gw.OnEgress}
 	go func() {
 		if err := proxy.Serve(ln); err != nil && ctx.Err() == nil {
 			slog.Error("egress proxy stopped", "err", err)
