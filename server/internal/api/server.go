@@ -43,7 +43,8 @@ func New(cfg config.Config, st *store.Store) *Server {
 		Now:           func() time.Time { return s.now() },
 		AppURL:        cfg.AppURL,
 	}
-	s.feed = livesync.New(st, append(livesync.CoreShapes(env), livesync.AppShapes(env)...)...)
+	shapes := append(livesync.CoreShapes(env), livesync.AppShapes(env)...)
+	s.feed = livesync.New(st, append(shapes, livesync.ConnectorShapes()...)...)
 	return s
 }
 

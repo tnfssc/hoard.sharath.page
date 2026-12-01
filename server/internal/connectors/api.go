@@ -35,6 +35,7 @@ func (s *Service) Routes() []api.Route {
 		{Pattern: "POST /connectors/connections/{id}/authorize", Handler: s.authorize},
 		{Pattern: "POST /connectors/connections/{id}/test", Handler: s.testConnection},
 		{Pattern: "GET " + CallbackPath, Handler: s.callback},
+		{Pattern: "GET /apps/{id}/connectors", Handler: s.appConnectors},
 	}
 }
 

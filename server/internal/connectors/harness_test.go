@@ -101,6 +101,7 @@ func newHarness(t *testing.T, driver string) *harness {
 			}
 			return site.App.OrgID, site.App.AccessPolicy, nil
 		},
+		App:          appsSvc.Get,
 		OnUsage:      func(_, _ string, n int64) { h.usage = append(h.usage, n) },
 		AllowPrivate: true,
 	})

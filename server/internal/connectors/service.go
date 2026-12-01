@@ -45,6 +45,8 @@ type Options struct {
 	Tokens      TokenVerifier
 	// AppPolicy returns an app's org and stored access policy.
 	AppPolicy func(ctx context.Context, appID string) (orgID string, policy json.RawMessage, err error)
+	// App returns an app of the org (store.ErrNotFound otherwise).
+	App func(ctx context.Context, orgID, appID string) (*apps.App, error)
 	// OnUsage meters one upstream call (bytes in both directions).
 	OnUsage func(orgID, appID string, bytes int64)
 	// AllowPrivate lets connections reach loopback/private addresses. For
