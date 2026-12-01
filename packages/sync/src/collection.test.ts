@@ -55,6 +55,7 @@ function setup(snapshots: { offset: number; scope?: string; rows: Row[] }[] | ((
     },
     onMustRefetch,
     retryDelayMs: () => 1,
+    connectDelayMs: 0,
     txTimeoutMs: 1000,
   });
   const last = () => {
@@ -64,6 +65,14 @@ function setup(snapshots: { offset: number; scope?: string; rows: Row[] }[] | ((
   };
   return { client, streams, last, fetch, onMustRefetch };
 }
+
+/** The s=shape:offset:scope subscriptions of a stream URL. */
+const subs = (es: FakeEventSource) => {
+  const url = new URL(es.url, "http://x");
+  expect(url.pathname).toBe("/api/sync");
+  expect(url.searchParams.get("live")).toBe("1");
+  return url.searchParams.getAll("s");
+};
 
 const rows = (c: { values(): Iterable<Row> }) =>
   [...c.values()].map((r) => `${r.id}=${r.name}`).sort((a, b) => a.localeCompare(b));
@@ -76,7 +85,31 @@ describe("shape collection", () => {
     expect(rows(c)).toEqual(["a=A"]);
     expect(t.fetch.mock.calls[0]?.[0]).toBe("/api/sync/members");
     await vi.waitFor(() => expect(t.streams).toHaveLength(1));
-    expect(t.last().url).toBe("/api/sync/members?live=1&offset=7&scope=abc");
+    expect(subs(t.last())).toEqual(["members:7:abc"]);
+  });
+
+  it("shares one stream between collections; a late one gets its own start", async () => {
+    const t = setup([{ offset: 3, rows: [] }]);
+    const a = t.client.collection<Row>({ shape: "members", getKey: (r) => r.id });
+    const b = t.client.collection<Row>({ shape: "api_keys", getKey: (r) => r.id });
+    await Promise.all([a.preload(), b.preload()]);
+    await vi.waitFor(() => expect(subs(t.last())).toEqual(["members:3:s1", "api_keys:3:s1"]));
+    const open = t.streams.filter((es) => es.readyState !== 2);
+    expect(open).toHaveLength(1);
+    open[0]?.emit("change", { shape: "api_keys", op: "upsert", key: "k", value: { id: "k", name: "K" } });
+    open[0]?.emit("up-to-date", { offset: 4 });
+    expect(rows(b)).toEqual(["k=K"]);
+    expect(rows(a)).toEqual([]);
+
+    // A third collection snapshots at 3; the open stream's up-to-date 6
+    // must not count for it until the stream is reopened with it.
+    const c = t.client.collection<Row>({ shape: "invitations", getKey: (r) => r.id });
+    await c.preload();
+    const before = t.streams.length;
+    open[0]?.emit("up-to-date", { offset: 6 });
+    await expect(c.utils.awaitTxId(6, 20)).rejects.toThrow(/Timed out/);
+    await vi.waitFor(() => expect(t.streams.length).toBe(before + 1));
+    expect(subs(t.last())).toEqual(["members:6:s1", "api_keys:6:s1", "invitations:3:s1"]);
   });
 
   it("applies changes per up-to-date batch, upserts idempotently, ignores unknown deletes", async () => {
@@ -86,16 +119,16 @@ describe("shape collection", () => {
     await vi.waitFor(() => expect(t.streams).toHaveLength(1));
     const es = t.last();
 
-    es.emit("change", { op: "upsert", key: "b", value: { id: "b", name: "B" } });
-    es.emit("change", { op: "upsert", key: "a", value: { id: "a", name: "A2" } });
+    es.emit("change", { shape: "members", op: "upsert", key: "b", value: { id: "b", name: "B" } });
+    es.emit("change", { shape: "members", op: "upsert", key: "a", value: { id: "a", name: "A2" } });
     expect(rows(c)).toEqual(["a=A"]); // nothing until the batch is complete
     es.emit("up-to-date", { offset: 3 });
     expect(rows(c)).toEqual(["a=A2", "b=B"]);
 
     // A replay after reconnect: same upsert again, a delete for a key never seen.
-    es.emit("change", { op: "upsert", key: "b", value: { id: "b", name: "B" } });
-    es.emit("change", { op: "delete", key: "zzz" });
-    es.emit("change", { op: "delete", key: "a" });
+    es.emit("change", { shape: "members", op: "upsert", key: "b", value: { id: "b", name: "B" } });
+    es.emit("change", { shape: "members", op: "delete", key: "zzz" });
+    es.emit("change", { shape: "members", op: "delete", key: "a" });
     es.emit("up-to-date", { offset: 4 });
     expect(rows(c)).toEqual(["b=B"]);
     await expect(c.utils.awaitTxId(4)).resolves.toBeUndefined();
@@ -107,7 +140,7 @@ describe("shape collection", () => {
     await c.preload();
     await vi.waitFor(() => expect(t.streams).toHaveLength(1));
     const es = t.last();
-    es.emit("change", { op: "upsert", key: "x", value: { id: "x", name: "half" } });
+    es.emit("change", { shape: "members", op: "upsert", key: "x", value: { id: "x", name: "half" } });
     es.error(false); // browser reconnects the same EventSource
     es.emit("up-to-date", { offset: 1 });
     expect(rows(c)).toEqual([]);
@@ -122,12 +155,12 @@ describe("shape collection", () => {
     await c.preload();
     await vi.waitFor(() => expect(t.streams).toHaveLength(1));
     const first = t.last();
-    first.emit("must-refetch", { reason: "scope" });
-    expect(first.readyState).toBe(2);
+    first.emit("must-refetch", { shape: "members", reason: "scope" });
     expect(t.onMustRefetch).toHaveBeenCalledWith("members", "scope");
     await vi.waitFor(() => expect(t.streams).toHaveLength(2));
+    expect(first.readyState).toBe(2);
     expect(rows(c)).toEqual(["c=C"]);
-    expect(t.last().url).toContain("offset=9&scope=s2");
+    expect(subs(t.last())).toEqual(["members:9:s2"]);
   });
 
   it("reconnects a closed stream from the last offset", async () => {
@@ -138,7 +171,7 @@ describe("shape collection", () => {
     t.last().emit("up-to-date", { offset: 5 });
     t.last().error(true);
     await vi.waitFor(() => expect(t.streams).toHaveLength(2));
-    expect(t.last().url).toContain("offset=5");
+    expect(subs(t.last())).toEqual(["members:5:s1"]);
   });
 
   it("keeps an optimistic update until the feed reaches its txid", async () => {
@@ -168,7 +201,7 @@ describe("shape collection", () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(settled).toBe(false);
 
-    t.last().emit("change", { op: "upsert", key: "a", value: { id: "a", name: "server" } });
+    t.last().emit("change", { shape: "members", op: "upsert", key: "a", value: { id: "a", name: "server" } });
     t.last().emit("up-to-date", { offset: 12 });
     await tx.when("settled");
     expect(tx.state).toBe("completed");
@@ -201,6 +234,17 @@ describe("shape collection", () => {
     expect(c.status).toBe("error");
     expect(t.streams).toHaveLength(0);
   });
+});
+
+it("shows an org shape as empty, not failed, while the user has no org", async () => {
+  const t = setup(
+    () => new Response(JSON.stringify({ error: { code: "no_active_org", message: "Pick an org" } }), { status: 409 }),
+  );
+  const c = t.client.collection<Row>({ shape: "members", getKey: (r) => r.id });
+  await c.preload();
+  expect(c.status).toBe("ready");
+  expect(c.size).toBe(0);
+  expect(t.fetch).toHaveBeenCalledTimes(1);
 });
 
 describe("PrincipalScope", () => {

@@ -99,6 +99,7 @@ func (s *Server) Handler() http.Handler {
 	route("GET /admin/orgs", s.adminOrgs)
 	route("PUT /admin/orgs/{id}/quota", s.adminSetQuota)
 
+	route("GET /sync", s.syncMux)
 	route("GET /sync/{shape}", s.sync)
 
 	// Seams for work being designed in parallel. Each will mount here:

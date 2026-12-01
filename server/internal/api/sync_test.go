@@ -57,9 +57,14 @@ type sseStream struct {
 // events in the background until the stream ends or the test does.
 func (c *client) live(shape string, offset float64, extra string) *sseStream {
 	c.t.Helper()
+	return c.sse(fmt.Sprintf("/sync/%s?live=1&offset=%d%s", shape, int64(offset), extra))
+}
+
+// sse opens an event stream at path (under the API prefix).
+func (c *client) sse(path string) *sseStream {
+	c.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
-	url := fmt.Sprintf("%s/sync/%s?live=1&offset=%d%s", c.base, shape, int64(offset), extra)
-	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req, _ := http.NewRequestWithContext(ctx, "GET", c.base+path, nil)
 	if c.bearer != "" {
 		req.Header.Set("Authorization", "Bearer "+c.bearer)
 	}
