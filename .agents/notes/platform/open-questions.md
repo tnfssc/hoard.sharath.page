@@ -99,4 +99,15 @@ Each has the default the agent went with, so work could continue.
 36. **App session lifetime is fixed at 24 h** (`access.SessionTTL`), not per policy. Default as built; add a
     per-policy `sessionHours` if needed.
 37. **Access UI and SDK types aren't built** (another agent owns the panels and `packages/sdk`): no console
-    screens for policies or "my app sessions" yet; the API is in `docs/core-api.md`.
+    screens for policies or "my app sessions" yet; the API is in `docs/core-api.md`. Update 2026-12-02: the
+    per-app policy editor is built (`apps-console.md`); org default policy and "my app sessions" are not.
+38. **Live usage is throttled to once a minute per app/day** (`decision-live-usage-throttle.md`): the first
+    change shows within ~5 s, then at most one log row per app per minute (≤ 1440/app/day). Default: 60 s. Faster
+    (more log rows, earlier retention refetches) or an env knob?
+39. **Apps empty state links the agent skill on GitHub** (`SKILL_URL` in `apps/console/src/lib/apps.ts`,
+    `develop` branch) and shows `hoard deploy ./my-app --app my-app --create`. A self-hosted instance may not want
+    to point at GitHub. Default: GitHub link. Serve the skill from the binary instead?
+40. **Usage chart "Requests" = function + static requests**; the quota meter counts function requests only.
+    Default as built (the tooltip and table split them). Chart function requests only?
+41. **Deployments shape hides pruned deployments** (they have no files and can't be activated), so the UI shows
+    at most the active one plus 10 kept. Default as built. Want a full history view (REST)?

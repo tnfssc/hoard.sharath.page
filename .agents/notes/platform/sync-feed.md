@@ -49,4 +49,5 @@ them). Booleans from `json_object` are 0/1. For computed fields write a `Shape` 
 - Each wake costs every open stream ~3 queries (principal recheck) plus one log read per shape. Fine for a
   control plane; coalesce wakes if write rates grow.
 - `org_usage.fn_requests_today` and `api_keys.last_used_at` are not logged (they churn per request), so those
-  fields refresh only with another change to the row or a new snapshot.
+  fields refresh only with another change to the row or a new snapshot. Live per-day usage comes from
+  `usage_daily`, logged through a throttled `published_at` bump (`decision-live-usage-throttle.md`).

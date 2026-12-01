@@ -16,7 +16,8 @@ description: State 2026-12-02 of live sync — changes log + triggers, single-wr
   (storage/apps only) (0002). `members_del` logs the old row since 0002. Secrets never logged.
 - `store.Write` serializes writes → `seq` order = commit order; returns `txid = MAX(seq)`; every mutating
   endpoint returns it (admin user PATCH too, since 0002). `Store.Changed()` wakes streams after each commit.
-- Feed: `GET /sync/{shape}` snapshot, `GET /sync?live=1&s=...` multiplexed SSE. 9 shapes. Retention +
+- Feed: `GET /sync/{shape}` snapshot, `GET /sync?live=1&s=...` multiplexed SSE. 13 shapes (data plane: `apps`, `deployments`, `usage_daily`, `admin_apps` in
+  `livesync/shapes_apps.go`, see `apps-console.md`). Retention +
   `must-refetch`. Go tests: scope isolation, ordering race, heartbeat, compaction, mux, admin shapes.
 - `@hoard/sync`: custom TanStack DB collection per shape, one stream per client, txid-confirmed mutations,
   `PrincipalScope`. Vitest with a fake EventSource.
@@ -24,8 +25,6 @@ description: State 2026-12-02 of live sync — changes log + triggers, single-wr
 
 ## Not built / open
 
-- Data-plane shapes (`apps`, `deployments`): one `OrgSQL(...)` line each on `core.Sync().Register` (see
-  `sync-feed.md`).
 - Admin overview stats are still a REST query (not a list).
 - Per-user visibility inside an org (row-level rules beyond org/role) would need a filter in the shape loader.
 - Offline persistence (`@tanstack/browser-db-sqlite-persistence`) not wired.
