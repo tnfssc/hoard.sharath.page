@@ -96,8 +96,7 @@ Deno.serve(async (req: Request) => {
     });
   } catch (e) {
     // Boot errors are the user's own syntax/import errors; hide server paths.
-    const msg = String((e as Error)?.message ?? e).replaceAll(service + "/", "").replaceAll(service, "");
-    return fail(500, "boot_error", "Function failed to start: " + msg);
+    return fail(500, "boot_error", "Function failed to start: " + scrub(String((e as Error)?.message ?? e), service));
   }
   try {
     return await worker.fetch(inner);
@@ -110,6 +109,16 @@ Deno.serve(async (req: Request) => {
     if (name === "WorkerRequestCancelled" || /cancel/i.test(msg)) {
       return fail(503, "cancelled", "Function was stopped before it answered.");
     }
-    return fail(500, "worker_error", "Function failed: " + msg.replaceAll(service + "/", ""));
+    // The worker's event loop died: a throw while the module evaluated, or
+    // an uncaught error in a timer before the function answered.
+    const m = /^event loop error: (?:Uncaught )?([\s\S]*)$/.exec(msg);
+    if (m) return fail(500, "exception", "Uncaught exception: " + scrub(m[1], service));
+    return fail(500, "worker_error", "Function failed: " + scrub(msg, service));
   }
 });
+
+// scrub hides server paths: the app dir and the runtime's compile cache
+// (".../sb-compile-edge-runtime/<app>/deploys/<dep>/api/x.js" -> "api/x.js").
+function scrub(s: string, service: string): string {
+  return s.replace(/file:\/\/\/\S*?\/deploys\/[^/\s]+\//g, "").replaceAll(service + "/", "").replaceAll(service, "");
+}

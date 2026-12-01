@@ -46,6 +46,11 @@ const LEVELS: Record<string, string> = { Debug: "debug", Info: "info", Warning: 
 const TAG = /\x1ehoard:([0-9a-f]{1,32})\x1e/;
 // deno-lint-ignore no-control-regex
 const ANSI = /\x1b\[[0-9;]*m/g;
+// Stack frames name the runtime's compile cache; keep only the app path.
+const PATHS = /file:\/\/\/\S*?\/deploys\/[^/\s]+\//g;
+// Frames inside hoard's shim and the runtime say nothing about the app.
+const SHIM_FRAMES = /\n\s+at [^\n]*(?:\/entries\/[^/\s]+\/[a-z]+\.js|ext:)[^\n]*/g;
+const clean = (s: string) => s.replace(ANSI, "").replace(SHIM_FRAMES, "").replace(PATHS, "");
 
 function logLine(msg: string): { requestId: string; message: string } {
   let requestId = "";
@@ -54,7 +59,7 @@ function logLine(msg: string): { requestId: string; message: string } {
     requestId = m[1];
     msg = msg.slice(0, m.index) + msg.slice(m.index + m[0].length);
   }
-  msg = msg.replace(ANSI, "").replace(/\n$/, "");
+  msg = clean(msg).replace(/\n$/, "");
   if (msg.length > MAX_MESSAGE) msg = msg.slice(0, MAX_MESSAGE);
   return { requestId, message: msg };
 }
@@ -86,8 +91,9 @@ for await (const data of em) {
     }
     if (type === "Shutdown") seen.delete(exec);
     if (seen.size > 10000) seen.clear();
-    const detail = String(ev.reason ?? ev.exception ?? ev.msg ?? "").slice(0, MAX_MESSAGE);
-    batch.push({ app, org, deploy, cpuMs, type, detail, ts });
+    const detail = String(ev.reason ?? ev.exception ?? ev.msg ?? "").slice(0, MAX_MESSAGE * 2);
+    const cleaned = clean(detail).slice(0, MAX_MESSAGE);
+    batch.push({ app, org, deploy, cpuMs, type, detail: cleaned, ts });
   }
   if (batch.length >= 200) await flush();
 }

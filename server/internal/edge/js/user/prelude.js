@@ -3,8 +3,6 @@
 // access goes through fetch, which the runtime routes via the proxy. Raw
 // sockets are also blocked below the runtime by Landlock; this layer gives
 // clear errors and covers kernels without Landlock networking.
-import { AsyncLocalStorage } from "node:async_hooks";
-
 const D = globalThis.Deno;
 const unavailable = (name) =>
   function () {
@@ -34,10 +32,14 @@ export const originalFetch = globalThis.fetch;
 // Function logs. Console output reaches hoard as edge-runtime Log events,
 // attributed to the app by worker metadata. Lines printed while a request
 // runs carry its id in a tag the event worker strips, so hoard can group
-// them; AsyncLocalStorage follows awaits and timers. Lines past MAX_LINES per
-// request are dropped here (one notice at the end) so a chatty loop doesn't
-// flood the event channel; hoard re-checks the caps on its side.
-export const requestContext = new AsyncLocalStorage();
+// them. With --policy per_request a worker serves one request at a time, so
+// "the current request" is a plain variable (AsyncLocalStorage would need
+// node:async_hooks, whose import makes the runtime fetch @types/node from npm
+// at boot, which the egress proxy refuses). Lines printed after the response
+// (waitUntil, streaming) have no request id. Lines past MAX_LINES per request
+// are dropped here (one notice at the end) so a chatty loop doesn't flood the
+// event channel; hoard re-checks the caps on its side.
+export const current = { rid: "" };
 const MAX_LINES = 100;
 const tag = (rid) => "\x1ehoard:" + rid + "\x1e";
 const counts = new Map();
@@ -48,7 +50,7 @@ for (const name of ["log", "info", "debug", "warn", "error", "trace", "dir"]) {
   if (typeof orig !== "function") continue;
   raw[name] = orig.bind(C);
   C[name] = function (...args) {
-    const rid = requestContext.getStore();
+    const rid = current.rid;
     if (!rid) return raw[name](...args);
     let c = counts.get(rid);
     if (!c) {

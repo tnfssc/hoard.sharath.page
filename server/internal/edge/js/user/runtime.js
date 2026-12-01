@@ -1,7 +1,7 @@
 // hoard function runtime shim: builds env (KV and CONNECTORS bindings) and serves the app's
 // default export, Workers-style: `export default fn` or `{ fetch }`, called as
 // fn(request, env, ctx).
-import { endRequest, logRequestError, originalFetch, requestContext } from "./prelude.js";
+import { current, endRequest, logRequestError, originalFetch } from "./prelude.js";
 
 const APP = Deno.env.get("HOARD_APP") ?? "";
 const TOKEN = Deno.env.get("HOARD_KV_TOKEN") ?? "";
@@ -179,15 +179,14 @@ export function start(mod) {
       return failed("Uncaught exception: " + (e && e.message ? e.message : String(e)));
     }
   };
-  Deno.serve((req) => {
+  Deno.serve(async (req) => {
     const rid = req.headers.get("hoard-request-id") ?? "";
-    if (!rid) return handle(req, "");
-    return requestContext.run(rid, async () => {
-      try {
-        return await handle(req, rid);
-      } finally {
-        endRequest(rid);
-      }
-    });
+    current.rid = rid;
+    try {
+      return await handle(req, rid);
+    } finally {
+      if (current.rid === rid) current.rid = "";
+      if (rid) endRequest(rid);
+    }
   });
 }
