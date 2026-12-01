@@ -128,3 +128,7 @@ Each has the default the agent went with, so work could continue.
     Default as built (the tooltip and table split them). Chart function requests only?
 48. **Deployments shape hides pruned deployments** (they have no files and can't be activated), so the UI shows
     at most the active one plus 10 kept. Default as built. Want a full history view (REST)?
+49. **Default DB driver.** The "turso segfault on shutdown" was purego < v0.11 under tursogo. It is fixed by
+    pinning purego v0.11.3 (`db-shutdown-crash.md`). It still shows turso's risk as a default: a native `.so`
+    extracted at runtime, an old purego, and a pre-1.0 driver. Recommendation: default `DB_DRIVER=sqlite`
+    (modernc) and keep `turso` opt-in until tursogo 1.0. Default as built: still `turso` (not switched).

@@ -272,4 +272,14 @@ code="$("${APP[@]}" -o /dev/null -w '%{http_code}' "$U/")"
 [ ! -e "$DATA/apps/$APP_ID" ] || die "app dir not removed"
 ok "delete removes the app, its files and host"
 
+# SIGTERM must end hoard cleanly: drained, exit 0, no crash on the way down.
+kill -TERM "$HOARD_PID"
+for _ in $(seq 150); do kill -0 "$HOARD_PID" 2>/dev/null || break; sleep 0.1; done
+kill -0 "$HOARD_PID" 2>/dev/null && die "hoard still running 15s after SIGTERM"
+code=0
+wait "$HOARD_PID" 2>/dev/null || code=$?
+HOARD_PID=""
+[ "$code" = 0 ] || die "hoard exited with status $code on SIGTERM (139 = segfault)"
+ok "SIGTERM: hoard shut down cleanly (exit 0)"
+
 echo "--- $pass checks passed"
