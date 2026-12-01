@@ -1,15 +1,13 @@
 import { Moon, Sun } from "lucide-react";
-import { useTheme } from "next-themes";
-import { useHydrated } from "@tanstack/react-router";
+import { useTheme } from "./theme-provider";
 
 import { Button } from "./ui/button";
 import { cn } from "../lib/utils";
 
 export function ThemeToggle({ className }: { className?: string }) {
   const { resolvedTheme, setTheme } = useTheme();
-  const mounted = useHydrated();
 
-  const isDark = mounted && resolvedTheme === "dark";
+  const isDark = resolvedTheme === "dark";
 
   return (
     <Button
