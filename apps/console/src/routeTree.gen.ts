@@ -15,9 +15,10 @@ import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as AppApiKeysRouteImport } from './routes/app/api-keys'
-import { Route as AppAppsRouteImport } from './routes/app/apps'
 import { Route as AppMembersRouteImport } from './routes/app/members'
 import { Route as InviteIdRouteImport } from './routes/invite.$id'
+import { Route as AppAppsIndexRouteImport } from './routes/app/apps.index'
+import { Route as AppAppsAppIdRouteImport } from './routes/app/apps.$appId'
 import { Route as AppOrgsNewRouteImport } from './routes/app/orgs.new'
 
 const IndexRoute = IndexRouteImport.update({
@@ -50,11 +51,6 @@ const AppApiKeysRoute = AppApiKeysRouteImport.update({
   path: '/api-keys',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAppsRoute = AppAppsRouteImport.update({
-  id: '/apps',
-  path: '/apps',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppMembersRoute = AppMembersRouteImport.update({
   id: '/members',
   path: '/members',
@@ -64,6 +60,16 @@ const InviteIdRoute = InviteIdRouteImport.update({
   id: '/invite/$id',
   path: '/invite/$id',
   getParentRoute: () => rootRouteImport,
+} as any)
+const AppAppsIndexRoute = AppAppsIndexRouteImport.update({
+  id: '/apps/',
+  path: '/apps/',
+  getParentRoute: () => AppRoute,
+} as any)
+const AppAppsAppIdRoute = AppAppsAppIdRouteImport.update({
+  id: '/apps/$appId',
+  path: '/apps/$appId',
+  getParentRoute: () => AppRoute,
 } as any)
 const AppOrgsNewRoute = AppOrgsNewRouteImport.update({
   id: '/orgs/new',
@@ -77,22 +83,24 @@ export interface FileRoutesByFullPath {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/app/api-keys': typeof AppApiKeysRoute
-  '/app/apps': typeof AppAppsRoute
   '/app/members': typeof AppMembersRoute
   '/invite/$id': typeof InviteIdRoute
   '/app/': typeof AppIndexRoute
+  '/app/apps/$appId': typeof AppAppsAppIdRoute
   '/app/orgs/new': typeof AppOrgsNewRoute
+  '/app/apps/': typeof AppAppsIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/app/api-keys': typeof AppApiKeysRoute
-  '/app/apps': typeof AppAppsRoute
   '/app/members': typeof AppMembersRoute
   '/invite/$id': typeof InviteIdRoute
   '/app': typeof AppIndexRoute
+  '/app/apps/$appId': typeof AppAppsAppIdRoute
   '/app/orgs/new': typeof AppOrgsNewRoute
+  '/app/apps': typeof AppAppsIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -101,11 +109,12 @@ export interface FileRoutesById {
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
   '/app/api-keys': typeof AppApiKeysRoute
-  '/app/apps': typeof AppAppsRoute
   '/app/members': typeof AppMembersRoute
   '/invite/$id': typeof InviteIdRoute
   '/app/': typeof AppIndexRoute
+  '/app/apps/$appId': typeof AppAppsAppIdRoute
   '/app/orgs/new': typeof AppOrgsNewRoute
+  '/app/apps/': typeof AppAppsIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -115,22 +124,24 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/app/api-keys'
-    | '/app/apps'
     | '/app/members'
     | '/invite/$id'
     | '/app/'
+    | '/app/apps/$appId'
     | '/app/orgs/new'
+    | '/app/apps/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/sign-in'
     | '/sign-up'
     | '/app/api-keys'
-    | '/app/apps'
     | '/app/members'
     | '/invite/$id'
     | '/app'
+    | '/app/apps/$appId'
     | '/app/orgs/new'
+    | '/app/apps'
   id:
     | '__root__'
     | '/'
@@ -138,11 +149,12 @@ export interface FileRouteTypes {
     | '/sign-in'
     | '/sign-up'
     | '/app/api-keys'
-    | '/app/apps'
     | '/app/members'
     | '/invite/$id'
     | '/app/'
+    | '/app/apps/$appId'
     | '/app/orgs/new'
+    | '/app/apps/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -197,13 +209,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppApiKeysRouteImport
       parentRoute: typeof AppRoute
     }
-    '/app/apps': {
-      id: '/app/apps'
-      path: '/apps'
-      fullPath: '/app/apps'
-      preLoaderRoute: typeof AppAppsRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/app/members': {
       id: '/app/members'
       path: '/members'
@@ -218,6 +223,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InviteIdRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/app/apps/': {
+      id: '/app/apps/'
+      path: '/apps'
+      fullPath: '/app/apps/'
+      preLoaderRoute: typeof AppAppsIndexRouteImport
+      parentRoute: typeof AppRoute
+    }
+    '/app/apps/$appId': {
+      id: '/app/apps/$appId'
+      path: '/apps/$appId'
+      fullPath: '/app/apps/$appId'
+      preLoaderRoute: typeof AppAppsAppIdRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/orgs/new': {
       id: '/app/orgs/new'
       path: '/orgs/new'
@@ -230,18 +249,20 @@ declare module '@tanstack/react-router' {
 
 interface AppRouteChildren {
   AppApiKeysRoute: typeof AppApiKeysRoute
-  AppAppsRoute: typeof AppAppsRoute
   AppMembersRoute: typeof AppMembersRoute
   AppIndexRoute: typeof AppIndexRoute
+  AppAppsAppIdRoute: typeof AppAppsAppIdRoute
   AppOrgsNewRoute: typeof AppOrgsNewRoute
+  AppAppsIndexRoute: typeof AppAppsIndexRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
   AppApiKeysRoute: AppApiKeysRoute,
-  AppAppsRoute: AppAppsRoute,
   AppMembersRoute: AppMembersRoute,
   AppIndexRoute: AppIndexRoute,
+  AppAppsAppIdRoute: AppAppsAppIdRoute,
   AppOrgsNewRoute: AppOrgsNewRoute,
+  AppAppsIndexRoute: AppAppsIndexRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)
