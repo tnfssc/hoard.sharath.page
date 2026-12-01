@@ -66,6 +66,33 @@ function fail(status: number, code: string, message: string): Response {
   });
 }
 
+// edge-runtime (per_request) has one CPU counter per worker, reset when a
+// request starts. A fresh worker's boot (module evaluation plus ~10 ms of the
+// runtime's own setup, even for an empty module) runs after create() returns,
+// so it landed in the first visitor request's budget and killed it at random.
+// A no-op warm-up request now takes the boot instead. There is no separate
+// startup CPU limit in v1.80.0: boot is bounded by the per-request hard limit
+// (top-level `while(true){}` dies there) and by STARTUP_WALL_MS.
+// .agents/notes/platform/fix-cold-start-cpu.md
+const STARTUP_WALL_MS = 2_000;
+const warmed = new Map<string, Promise<void>>();
+
+function warmUp(worker: { key: string; fetch: (r: Request, o?: { signal?: AbortSignal }) => Promise<Response> }, req: Request): Promise<void> {
+  let p = warmed.get(worker.key);
+  if (!p) {
+    const probe = new Request("http://hoard.internal/_hoard/warmup", { headers: { "x-hoard-warmup": "1" } });
+    EdgeRuntime.applySupabaseTag(req, probe);
+    p = worker.fetch(probe, { signal: AbortSignal.timeout(STARTUP_WALL_MS) }).then(async (res) => {
+      await res.body?.cancel();
+    });
+    // Dead workers' keys are never reused; re-warming a live one is harmless.
+    if (warmed.size > 10_000) warmed.clear();
+    warmed.set(worker.key, p);
+    p.catch(() => warmed.delete(worker.key));
+  }
+  return p;
+}
+
 Deno.serve(async (req: Request) => {
   const url = new URL(req.url);
   if (url.pathname === "/_hoard/health") return Response.json({ ok: true });
@@ -132,10 +159,14 @@ Deno.serve(async (req: Request) => {
     return fail(500, "boot_error", "Function failed to start: " + msg);
   }
   try {
+    await warmUp(worker, req);
     return await worker.fetch(inner);
   } catch (e) {
     const name = (e as Error)?.name ?? "";
     const msg = String((e as Error)?.message ?? e);
+    if (name === "TimeoutError") {
+      return fail(504, "startup_timeout", `Function did not finish starting within ${STARTUP_WALL_MS / 1000} s.`);
+    }
     if (name === "WorkerResourceExhausted" || /resource limit/i.test(msg)) {
       return fail(503, "limit_exceeded", "Function exceeded its CPU or memory limit and was stopped.");
     }

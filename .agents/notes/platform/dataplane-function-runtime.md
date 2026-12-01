@@ -46,12 +46,16 @@ description: Verified 2026-12-02 — how hoard runs functions in embedded edge-r
 | Limit | Value | Outcome |
 |---|---|---|
 | Hard CPU | org `cpu_ms_per_request` (default 10) | 503 `limit_exceeded` |
-| Soft CPU | ¾ of hard | |
+| Soft CPU | ¾ of hard (unused by `per_request`) | |
+| Startup CPU | same hard limit (no separate one in v1.80.0) | 503 `limit_exceeded` |
+| Startup wall | 2 s (`STARTUP_WALL_MS` in main service) | 504 `startup_timeout` |
 | Memory | `FN_MEMORY_MB` (128) | 503 `limit_exceeded` |
 | Isolate lifetime | 5 min, so CPU totals land | |
 | Per-request wall | `FN_WALL_TIMEOUT` (30 s), enforced by Go | 504 |
 
-Boot errors return 500 with server paths scrubbed. Each entries dir has a `deno.json` import map that confines
+Each new worker gets a no-op warm-up request (`x-hoard-warmup`, answered by runtime.js) before the visitor's.
+Without it, boot CPU (~10 ms even for an empty module) landed in the first request's budget and killed it at
+random (`fix-cold-start-cpu.md`). Boot errors return 500 with server paths scrubbed. Each entries dir has a `deno.json` import map that confines
 the worker's modules to its own deployment (`fix-function-import-sandbox.md`).
 
 ## Numbers (this box)
@@ -62,5 +66,7 @@ the worker's modules to its own deployment (`fix-function-import-sandbox.md`).
 | Cold process | 0.16–0.23 s |
 | Warm call | 2–4 ms |
 | `while(true)`, 3 in parallel | killed in ~40–60 ms; another app answered in ~10 ms meanwhile |
+| Top-level `while(true)` | killed at startup in ~80 ms |
+| Worker boot (metered CPU) | 8–12 ms, mostly the runtime's own |
 
 Binary size (`-s -w`): 65 MB. tursogo's embedded native lib is about 20 MB of that.

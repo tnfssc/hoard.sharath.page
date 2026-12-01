@@ -123,6 +123,11 @@ EOF
 cat >"$WORK/app/api/loop.js" <<'EOF'
 export default () => { while (true) {} };
 EOF
+# Top-level code runs at worker boot, before any handler: it must still be killed.
+cat >"$WORK/app/api/toploop.js" <<'EOF'
+while (true) {}
+export default () => new Response("never");
+EOF
 cat >"$WORK/app/api/ssrf.js" <<'EOF'
 const tryIt = async (label, fn) => {
   try { return [label, "allowed: " + (await fn())]; }
@@ -235,6 +240,11 @@ for i in 1 2 3; do
 done
 [ $(((he - hs) / 1000000)) -lt 1000 ] || die "hello slow during loop"
 ok "3 parallel loops killed with $lcode ($(jq -r .error.code "$WORK/loop1.out")) in ~${ltime}s; hello answered in $(((he - hs) / 1000000)) ms meanwhile"
+read -r tcode ttime < <("${APP[@]}" -o "$WORK/toploop.out" -w '%{http_code} %{time_total}\n' "$U/api/toploop")
+case "$tcode" in 5*) ;; *) die "top-level loop should be 5xx, got $tcode: $(cat "$WORK/toploop.out")" ;; esac
+python3 -c "import sys; sys.exit(0 if float('$ttime') < 3 else 1)" || die "top-level loop took ${ttime}s"
+"${APP[@]}" "$U/api/hello" | jq -e '.msg == "hello v1"' >/dev/null || die "hello after top-level loop"
+ok "top-level while(true) killed at startup with $tcode ($(jq -r .error.code "$WORK/toploop.out")) in ${ttime}s"
 
 ssrf="$("${APP[@]}" "$U/api/ssrf")"
 echo "$ssrf" | jq -e 'type == "object"' >/dev/null || die "ssrf: $ssrf"

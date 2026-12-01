@@ -171,6 +171,9 @@ export function start(mod) {
     passThroughOnException() {},
   });
   Deno.serve(async (req) => {
+    // The main service's warm-up of a fresh worker (visitors can't send
+    // x-hoard-* headers): answering it means the module has finished booting.
+    if (req.headers.has("x-hoard-warmup")) return new Response(null, { status: 204 });
     if (!fn) {
       return new Response("Function has no default export: use `export default function (req, env) {...}` or `export default { fetch }`.\n", { status: 500 });
     }
