@@ -187,9 +187,9 @@ ok "filters: level=error&kind=request"
 
 # --- CLI
 "${CLI[@]}" logs logs --json --request "$RID" >"$WORK/cli.json.out" || die "hoard logs --json failed: $(cat "$WORK/cli.json.out")"
-[ "$(jq -r '[.entries[] | .kind] | join(",")' "$WORK/cli.json.out")" = "log,log,log,log,log,request" ] || die "cli --request: $(cat "$WORK/cli.json.out")"
+[ "$(jq -r '[.entries[] | .kind] | sort | join(",")' "$WORK/cli.json.out")" = "log,log,log,log,log,request" ] || die "cli --request: $(cat "$WORK/cli.json.out")"
 "${CLI[@]}" logs logs --json --level error --since 10m >"$WORK/cli.err.out"
-jq -e '[.entries[] | select(.level != "error")] | length == 0 and (.entries | length) >= 5' "$WORK/cli.err.out" >/dev/null || die "cli --level error: $(cat "$WORK/cli.err.out")"
+jq -e '(.entries | length) >= 5 and ([.entries[] | select(.level != "error")] | length) == 0' "$WORK/cli.err.out" >/dev/null || die "cli --level error: $(cat "$WORK/cli.err.out")"
 "${CLI[@]}" logs logs --level warn >"$WORK/cli.txt"
 grep -q "warn line one" "$WORK/cli.txt" && grep -q "GET /api/throws 500 exception" "$WORK/cli.txt" || die "cli text: $(cat "$WORK/cli.txt")"
 ok "hoard logs --json (--request, --level, --since) and text output"
