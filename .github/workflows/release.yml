@@ -20,15 +20,31 @@ jobs:
       - name: Set up Go
         uses: actions/setup-go@v7.0.0
         with:
-          go-version-file: go.mod
+          go-version-file: server/go.mod
           cache: false
 
-      - name: Build binaries
+      - name: Set up Node
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 24.15.0
+
+      - name: Build panels
         run: |
-          mkdir -p dist
+          npm install -g pnpm@11.21.0
+          pnpm install --frozen-lockfile
+          pnpm --filter @hoard/console --filter @hoard/admin build
+          node scripts/embed-panels.mjs
+
+      # tursogo embeds a native engine per OS/arch and dlopens it; linux
+      # binaries need glibc (or use DB_DRIVER=sqlite on musl).
+      - name: Build binaries
+        working-directory: server
+        run: |
+          mkdir -p ../dist
           for os in linux darwin; do
             for arch in amd64 arm64; do
-              GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o "dist/hoard-$os-$arch" .
+              GOOS=$os GOARCH=$arch CGO_ENABLED=0 go build -trimpath \
+                -ldflags="-s -w -X main.version=${GITHUB_REF_NAME}" -o "../dist/hoard-$os-$arch" ./cmd/hoard
             done
           done
 

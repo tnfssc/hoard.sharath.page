@@ -1,0 +1,21 @@
+# Hoard: one container, one volume. Put a TLS-terminating proxy (Caddy,
+# Traefik, cloudflared) in front and set BASE_URL to the public https URL.
+services:
+  hoard:
+    build: .
+    image: hoard:latest
+    restart: unless-stopped
+    ports:
+      - "${HOARD_PORT:-3000}:3000"
+    environment:
+      # Public URL of the control plane; drives invite links and secure cookies.
+      BASE_URL: ${BASE_URL:-http://localhost:3000}
+      # Comma-separated emails that are always platform admins.
+      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
+      # open | invite (first account is always allowed).
+      SIGNUP_MODE: ${SIGNUP_MODE:-open}
+    volumes:
+      - data:/data
+
+volumes:
+  data:

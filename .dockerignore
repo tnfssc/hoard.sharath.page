@@ -1,0 +1,14 @@
+.git
+**/node_modules
+**/dist
+**/.turbo
+.tmp
+.data
+data
+.env
+.env.*
+legacy
+.agents
+.claude
+server/internal/sysapps/dist/*/*
+!server/internal/sysapps/dist/*/.gitkeep
