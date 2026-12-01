@@ -69,5 +69,25 @@ Each has the default the agent went with, so work could continue.
 25. **Per-invocation subrequest cap** (CF free: 50) not enforced, only counted daily. Add a cap? Default: count.
 26. **Roles.** Members create/deploy/edit/rollback; admins delete apps and set access policies. Restrict
     deploys to admins? Default as built.
-27. **Plain `go build` has no runtime** (static sites only, functions 503); release/Docker builds run
-    `scripts/fetch-edge-runtime.sh` and build with `-tags edgeruntime`. Default as built.
+27. **Plain `go build` has no runtime** (static sites only, functions 503). Docker embeds it since 2026-12-02;
+    `pnpm build` and release binaries still don't (#31, `finding-runtime-missing-from-builds.md`).
+28. **Relative imports escape the app** (security): a function can import another app's modules and any readable
+    `.json` on the host via `../` paths, and boot errors leak host paths. The CLI/validator refuse escaping imports,
+    but the server doesn't. Default: documented, not fixed (edge owner). Fix before inviting untrusted users.
+    `gotcha-cross-app-module-import.md`.
+29. **Functions may import relative files** (the brief said "no imports"). The runtime loads them, so the skill
+    and validators allow in-app relative imports (helpers in `api/_lib/`) and reject packages. Default: allow.
+    `finding-function-imports.md`.
+30. **An app that is only `api/` gets its functions stripped** by the server's top-dir rule. Default: validators
+    error (`api_stripped`), server unchanged. Stop stripping when the top dir is `api`?
+    `gotcha-api-only-bundle-stripped.md`.
+31. **Release binaries and `pnpm build` lack the function runtime.** Default: Dockerfile fixed (verified);
+    release.yml and `pnpm build` untouched (per-arch blobs; arm64 never run). Embed in releases too?
+32. **Where agents get the skill.** README's paste-in prompt downloads `SKILL.md` + `validate.mjs` from
+    raw.githubusercontent.com (needs the repo public). Default: that. Alternative: the server serves a
+    version-matched copy (e.g. `/_hoard/skill/`) and `hoard skill install` writes it locally.
+33. **CLI env names collide with the old file host** (`HOARD_URL`/`HOARD_TOKEN`, still exported in your shell with
+    a JWT). Default: keep the names, detect non-`hrd_` tokens and explain (`gotcha-legacy-hoard-env.md`).
+    Rename (e.g. `HOARD_API_KEY`)?
+34. **`hoard deploy` writes `<dir>/.hoard.json`** (`{"app","url"}`, never deployed) so redeploys need no flags.
+    Default: yes. Fine to write into the user's app directory?
