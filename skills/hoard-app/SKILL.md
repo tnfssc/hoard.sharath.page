@@ -17,21 +17,24 @@ directory (`dist/`), with any functions copied into `dist/api/`.
 1. **The `hoard` binary.** The server binary is also the CLI. Check `hoard version`. If it's missing:
    - Download the release build for your OS (`linux`/`darwin`, `amd64`/`arm64`) and put it on PATH:
      `curl -fsSL -o ~/.local/bin/hoard https://github.com/tnfssc/hoard.sharath.page/releases/latest/download/hoard-linux-amd64 && chmod +x ~/.local/bin/hoard`
-   - Or build it from the repo: `cd server && go build -o ~/.local/bin/hoard ./cmd/hoard` (Go 1.27).
+   - Or build it from the repo: `cd server && go build -o ~/.local/bin/hoard ./cmd/hoard` (Go 1.27). That is enough
+     for the CLI. To *run a server* from source, build the panels first (`pnpm install && pnpm build`, see the
+     README), or the console pages are missing.
    - No binary at all: see [Without the binary](#without-the-binary).
-2. **Log in** with an API key. The user creates it in the hoard console (**API keys** page) and gives you the key
-   (`hrd_...`) and the server URL (the console's address). Don't print the key back.
+2. **Check for stale `HOARD_*` variables first**, then **log in** with an API key. The user creates the key in the
+   hoard console (**API keys** page) and gives you the key (`hrd_...`) and the server URL (the console's address).
+   Don't print the key back.
    ```bash
-   env | grep -o '^HOARD_[A-Z_]*'                                        # stale vars? see below
+   env | grep -o '^HOARD_[A-Z_]*'                                        # any output? read the next paragraph
    printf '%s\n' "$KEY" | hoard login --url https://hoard.example.com   # token on stdin stays out of shell history
-   hoard whoami                                                          # server, user, org
+   hoard whoami                                                          # must show this server and the user's org
    ```
-   The login is stored in `~/.config/hoard/config.json` (0600). `HOARD_URL` and `HOARD_TOKEN` in the environment
-   **override** it (handy in CI). The old hoard file host used those same names, with tokens that don't start with
-   `hrd_`, plus `HOARD_TENANT` (ignored now: the org comes from the key). If the check above lists
-   `HOARD_URL`/`HOARD_TOKEN` that aren't for this server, `unset HOARD_URL HOARD_TOKEN HOARD_TENANT` in the shell you
-   run `hoard` from (or prefix each command with `env -u HOARD_URL -u HOARD_TOKEN`); `hoard` also refuses a
-   non-`hrd_` `HOARD_TOKEN` with a message saying so. An API key belongs to one org and acts with its creator's role.
+   `HOARD_URL` and `HOARD_TOKEN` in the environment **override** the stored login (`~/.config/hoard/config.json`,
+   0600); that is for CI. The old hoard file host used the same names (plus `HOARD_TENANT`, ignored now: the org
+   comes from the key). `hoard` ignores them, with a `note:` line, when `HOARD_TOKEN` isn't an `hrd_` key and a login
+   is stored, so the old values are harmless after `hoard login`. If `HOARD_TOKEN` *is* an `hrd_` key for another
+   server, run commands as `env -u HOARD_URL -u HOARD_TOKEN hoard ...`: `unset` in one shell call doesn't carry over
+   to the next in most agent shells. An API key belongs to one org and acts with its creator's role there.
 
 Every command takes `--json` (one JSON document on stdout, errors included). Exit codes: 0 ok, 1 failure, 2 usage,
 3 invalid bundle, 4 auth, 5 not found, 6 quota or size limit, 7 label taken.
@@ -57,6 +60,12 @@ todo/
 - Static files answer GET and HEAD only (other methods get 405). They are sent with `Cache-Control: no-cache` and an
   ETag, so a deploy shows up on the next load. There is no SPA fallback: unknown paths get `404.html` or a plain 404.
   Use hash routing (`#/settings`) for client-side routes, or add a real `index.html` per route.
+- **Pretty dynamic URLs** (`/abc123` for a short link, `/u/ana` for a profile) have no server-side route. Options:
+  - Put the parameter in a query to a function, which can answer with a real redirect or page:
+    `/api/go?c=abc123` → `302`. Best for curl, bots and link previews.
+  - Or make `404.html` a tiny page whose script reads `location.pathname` and forwards
+    (`location.replace("/api/go?c=" + encodeURIComponent(location.pathname.slice(1)))`). Browsers get pretty
+    links; the first response is still a 404, so non-browser clients don't follow it.
 - Dotfiles and dot-directories (`.env`, `.well-known/`) are never deployed. `node_modules/` would be deployed as public
   files; keep it out.
 - If **every** file is inside one directory (e.g. only `api/`), the server strips that directory. Keep at least one
@@ -157,9 +166,14 @@ hoard access todo allowlist --emails ana@example.com,@example.org  # people / wh
 hoard access todo public
 ```
 
-On a protected app, visitors sign in with their hoard account first (page loads redirect to sign-in; a `fetch()`
-without a valid session gets `401 {"error":{"code":"access_required"}}`, so reload the page on 401). Requests that
-get through carry the visitor's identity; hoard strips any client-sent copies, so functions can trust them as-is:
+On a protected app, visitors sign in with their hoard account first. Without a valid app session:
+
+- GET/HEAD page loads, including a plain `curl` GET, get a `302` to the sign-in flow on the console;
+- `fetch()`-style requests (any non-GET method, or `Sec-Fetch-Mode` other than `navigate`) get
+  `401 {"error":{"code":"access_required"}}`. The page should reload itself on a 401.
+
+Requests that get through carry the visitor's identity; hoard strips any client-sent copies, so functions can trust
+them as-is:
 
 ```js
 export default async function (req) {
@@ -172,8 +186,16 @@ export default async function (req) {
 - The page itself can't read request headers, so expose identity through a function (`/api/me`) and fetch it.
 - `/.hoard/` paths on the app host are hoard's (e.g. link to `/.hoard/logout` for sign-out); cookies named
   `hoard_*` are hoard's too.
-- Testing a protected app with curl fails with a redirect to sign-in: check it in a signed-in browser, or test while
-  it is public and switch access afterwards.
+- **Testing a protected app from the shell** needs a hoard *user* sign-in (an API key can't open apps). Only do this
+  with an account the user gave you for testing; otherwise ask them to check in their browser:
+  ```bash
+  CTL=https://hoard.example.com; APP=https://todo.apps.example.com; JAR=$(mktemp)
+  curl -fsS -c "$JAR" -b "$JAR" -H 'X-Hoard-CSRF: 1' -H 'content-type: application/json' \
+    -d '{"email":"ana@example.com","password":"..."}' "$CTL/_hoard/api/v1/auth/sign-in" -o /dev/null
+  curl -fsSL -c "$JAR" -b "$JAR" "$APP/" | head -c 200   # -L follows authorize -> callback -> page (3 redirects)
+  curl -fsS -b "$JAR" "$APP/api/me"                       # now carries the app session cookie
+  curl -sS -o /dev/null -w '%{http_code}\n' "$APP/"       # anonymous: 302
+  ```
 
 Claims, JWT verification (JWKS) and the sign-in flow:
 [docs/access.md](https://github.com/tnfssc/hoard.sharath.page/blob/develop/docs/access.md).
@@ -372,8 +394,8 @@ curl -fsS -X POST "$URL/api/todos" -H 'content-type: application/json' -d '{"tex
 curl -fsS "$URL/api/todos"
 ```
 
-A protected app answers these with a sign-in redirect (pages) or `401 access_required` (API calls) instead; check
-it in a signed-in browser, or test while it is still public.
+A protected app answers these with `302` (GET) or `401 access_required` (POST) instead: test while it is still
+public, or sign in as described under [Access](#access-and-visitor-identity).
 
 ## Change, roll back, delete
 
@@ -422,7 +444,7 @@ hoard apps delete todo --yes                        # gone: files, deployments a
 | 503 `functions_unavailable`                                                       | Server built without the function runtime (or on macOS)               | Tell the user; static files still work                                                |
 | 405 `Static files accept GET and HEAD only`                                       | POST to a static path                                                 | Send writes to `/api/...`                                                             |
 | `fetch` to localhost/private IP fails (403 or connect error)                      | Egress is public-internet only                                        | Call public endpoints                                                                 |
-| `401 {"error":{"code":"access_required"}}` from `/api/...`                        | Protected app, no (or expired) app session                            | Reload the page in a signed-in browser; curl can't sign in                            |
+| `401 {"error":{"code":"access_required"}}` from `/api/...`                        | Protected app, no (or expired) app session                            | Reload the page signed in; for curl, the sign-in recipe under Access                  |
 | Identity headers are `null`                                                       | App is public                                                         | `hoard access <app> org` (org admin), or handle "not signed in"                       |
 | Deploy `400 invalid_manifest` / `connection_not_found` / `public_data_required`   | `hoard.json` connectors                                               | See docs/connectors.md; ask the user for the right connection                         |
 | `ConnectorError` thrown from `env.CONNECTORS.x.fetch`                             | hoard-side connector failure; `err.code` says which                   | See docs/connectors.md                                                                |

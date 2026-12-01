@@ -3,6 +3,7 @@ package cli
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/url"
 	"os"
@@ -80,21 +81,32 @@ func (c *ctx) loadConfig() (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	if v := strings.TrimSpace(c.Getenv("HOARD_URL")); v != "" {
-		if v != cfg.URL {
-			c.urlFromEnv = v
-		}
-		cfg.URL = v
-	}
-	if v := strings.TrimSpace(c.Getenv("HOARD_TOKEN")); v != "" {
-		// The old hoard file host used HOARD_URL/HOARD_TOKEN too (with JWT
-		// tokens); a stale export would silently shadow `hoard login`.
-		if !strings.HasPrefix(v, "hrd_") {
+	envURL := strings.TrimSpace(c.Getenv("HOARD_URL"))
+	envTok := strings.TrimSpace(c.Getenv("HOARD_TOKEN"))
+	// The old hoard file host used HOARD_URL/HOARD_TOKEN too (with JWT
+	// tokens), and agents' shells re-export them on every command. A non-hrd_
+	// token means both variables belong to that host: ignore them when there
+	// is a stored login, refuse otherwise.
+	if envTok != "" && !strings.HasPrefix(envTok, "hrd_") {
+		if cfg.URL == "" || cfg.Token == "" {
 			return cfg, &cliError{code: ExitAuth, kind: "foreign_token",
 				msg:  "HOARD_TOKEN in the environment is not a hoard API key (those start with hrd_); it is probably for the old hoard file host",
-				hint: "unset HOARD_TOKEN and HOARD_URL to use the login from hoard login, or set them to the new server's URL and an hrd_ key"}
+				hint: "run hoard login (a stored login wins over these variables), or set HOARD_URL/HOARD_TOKEN to the new server's URL and an hrd_ key"}
 		}
-		cfg.Token = v
+		if !c.warnedEnv {
+			c.warnedEnv = true
+			fmt.Fprintln(c.Stderr, "note: ignoring HOARD_URL/HOARD_TOKEN from the environment (not an hrd_ key, likely the old file host); using the stored login")
+		}
+		envURL, envTok = "", ""
+	}
+	if envURL != "" {
+		if envURL != cfg.URL {
+			c.urlFromEnv = envURL
+		}
+		cfg.URL = envURL
+	}
+	if envTok != "" {
+		cfg.Token = envTok
 	}
 	if cfg.URL == "" || cfg.Token == "" {
 		return cfg, &cliError{code: ExitAuth, kind: "not_logged_in", msg: "not logged in to a hoard server",

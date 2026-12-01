@@ -97,10 +97,12 @@ func (c *ctx) login(args []string) error {
 		org = me.ActiveOrg.Name
 	}
 	var shadow []string
-	if v := strings.TrimSpace(c.Getenv("HOARD_URL")); v != "" && v != base {
+	envTok := strings.TrimSpace(c.Getenv("HOARD_TOKEN"))
+	foreign := envTok != "" && !strings.HasPrefix(envTok, "hrd_") // ignored by loadConfig
+	if v := strings.TrimSpace(c.Getenv("HOARD_URL")); v != "" && v != base && !foreign {
 		shadow = append(shadow, "HOARD_URL")
 	}
-	if v := strings.TrimSpace(c.Getenv("HOARD_TOKEN")); v != "" && v != tok {
+	if envTok != "" && envTok != tok && !foreign {
 		shadow = append(shadow, "HOARD_TOKEN")
 	}
 	warning := ""

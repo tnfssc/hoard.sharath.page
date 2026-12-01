@@ -101,7 +101,7 @@ func newHarness(t *testing.T) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(dp.Close)
+	t.Cleanup(func() { cancel(); dp.Close() }) // Close waits for loops that stop on ctx
 	mux := http.NewServeMux()
 	mux.Handle(api.Prefix+"/", core.Handler())
 	srv := httptest.NewServer(dp.Handler(mux))
@@ -293,13 +293,27 @@ func TestCLIAgainstServer(t *testing.T) {
 	}
 	delete(h.env, "HOARD_URL")
 
-	// A stale token from the old file host (a JWT) is named, not sent.
+	// A stale token from the old file host (a JWT) is never sent: with a
+	// stored login both variables are ignored, without one it's an error.
 	h.env["HOARD_TOKEN"] = "eyJhbGciOi.x.y"
-	if code := h.run("", "apps"); code != ExitAuth || !strings.Contains(h.stderr.String(), "old hoard file host") {
-		t.Fatalf("legacy token: %d %s", code, h.stderr.String())
+	h.env["HOARD_URL"] = "https://old-host.invalid"
+	if code := h.run("", "apps"); code != 0 || !strings.Contains(h.stderr.String(), "ignoring HOARD_URL/HOARD_TOKEN") {
+		t.Fatalf("legacy env with stored login: %d %s", code, h.stderr.String())
 	}
-	// Piped stdin beats the environment at login, and the shadowing is flagged.
-	if code := h.run(h.key+"\n", "login", "--url", h.srv.URL); code != 0 || !strings.Contains(h.stderr.String(), "HOARD_TOKEN set in the environment override") {
+	delete(h.env, "HOARD_URL")
+	cfgPath := h.env["HOARD_CONFIG"]
+	h.env["HOARD_CONFIG"] = cfgPath + ".missing"
+	if code := h.run("", "apps"); code != ExitAuth || !strings.Contains(h.stderr.String(), "old hoard file host") {
+		t.Fatalf("legacy token without login: %d %s", code, h.stderr.String())
+	}
+	h.env["HOARD_CONFIG"] = cfgPath
+	// Piped stdin beats the environment at login.
+	if code := h.run(h.key+"\n", "login", "--url", h.srv.URL); code != 0 {
 		t.Fatalf("login with stale env: %d %s", code, h.stderr.String())
+	}
+	// A real hrd_ key in the env does override the login, and login says so.
+	h.env["HOARD_TOKEN"] = "hrd_other"
+	if code := h.run(h.key+"\n", "login", "--url", h.srv.URL); code != 0 || !strings.Contains(h.stderr.String(), "HOARD_TOKEN set in the environment override") {
+		t.Fatalf("login shadowed by env: %d %s", code, h.stderr.String())
 	}
 }

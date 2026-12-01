@@ -96,6 +96,7 @@ type ctx struct {
 	// urlFromEnv is HOARD_URL when it overrides a different stored login,
 	// so connection errors can point at it.
 	urlFromEnv string
+	warnedEnv  bool
 }
 
 // cliError is an error with an exit code and an optional next step.
