@@ -28,6 +28,7 @@ type Server struct {
 	st      *store.Store
 	limiter *limiter
 	now     func() time.Time
+	extra   []Route
 }
 
 func New(cfg config.Config, st *store.Store) *Server {
@@ -91,6 +92,9 @@ func (s *Server) Handler() http.Handler {
 	//   /domains                   custom hostnames + TLS
 	//   /sync/{table}[/live]       snapshot + SSE feed over `changes`
 	//   /connectors                third-party OAuth connections
+	for _, rt := range s.extra {
+		route(rt.Pattern, rt.Handler)
+	}
 	mux.HandleFunc(Prefix+"/", func(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, r, &apiError{http.StatusNotFound, "not_found", "Unknown API route."})
 	})
