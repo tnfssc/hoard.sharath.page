@@ -1,4 +1,4 @@
-// hoard function runtime shim: builds env (KV binding) and serves the app's
+// hoard function runtime shim: builds env (KV and CONNECTORS bindings) and serves the app's
 // default export, Workers-style: `export default fn` or `{ fetch }`, called as
 // fn(request, env, ctx).
 import { originalFetch } from "./prelude.js";
@@ -57,13 +57,98 @@ const KV = Object.freeze({
   },
 });
 
+// env.CONNECTORS.<name>.fetch(path, init): calls the API behind a connection
+// declared in hoard.json. hoard injects the credential on its side; this
+// isolate only holds a per-deployment token for hoard's internal endpoint.
+const CONNECTORS_TOKEN = Deno.env.get("HOARD_CONNECTORS_TOKEN") ?? "";
+const CONNECTORS_BASE = "http://hoard.internal/connectors/";
+
+export class ConnectorError extends Error {
+  constructor(connector, code, status, message) {
+    super(message);
+    this.name = "ConnectorError";
+    this.connector = connector;
+    this.code = code;
+    this.status = status;
+  }
+}
+
+// Header values must be ASCII: percent-encode anything else, keep existing
+// escapes as they are.
+const asciiPath = (p) => p.replace(/[^\x21-\x7e]/g, (c) => encodeURIComponent(c));
+
+function connector(name) {
+  return Object.freeze({
+    async fetch(path, init = {}) {
+      if (typeof path !== "string" || !path.startsWith("/") || path.startsWith("//")) {
+        throw new TypeError(
+          `env.CONNECTORS.${name}.fetch needs a path starting with "/" (relative to the connection's base URL), got ${JSON.stringify(path)}`,
+        );
+      }
+      const headers = new Headers(init.headers ?? {});
+      for (const k of [...headers.keys()]) if (k.startsWith("x-hoard-")) headers.delete(k);
+      headers.set("x-hoard-connectors-token", CONNECTORS_TOKEN);
+      headers.set("x-hoard-connector-path", asciiPath(path));
+      const method = (init.method ?? "GET").toUpperCase();
+      const res = await originalFetch(CONNECTORS_BASE + encodeURIComponent(name), {
+        method,
+        headers,
+        body: method === "GET" || method === "HEAD" ? undefined : init.body,
+        signal: init.signal,
+        redirect: "manual",
+      });
+      const code = res.headers.get("x-hoard-connector-error");
+      if (code) {
+        let msg = `connector ${name} failed (${res.status} ${code})`;
+        try {
+          msg = (await res.json())?.error?.message ?? msg;
+        } catch {
+          // keep the generic message
+        }
+        throw new ConnectorError(name, code, res.status, msg);
+      }
+      return res;
+    },
+    // Typed seam for MCP-backed connections (not implemented yet).
+    async listTools() {
+      throw new ConnectorError(name, "not_supported", 501, "MCP connectors aren't supported yet.");
+    },
+    async callTool() {
+      throw new ConnectorError(name, "not_supported", 501, "MCP connectors aren't supported yet.");
+    },
+  });
+}
+
+const connectorCache = new Map();
+const CONNECTORS = new Proxy(Object.freeze({}), {
+  get(_t, prop) {
+    // Not thenable, not serializable: awaiting or logging env stays sane.
+    if (typeof prop !== "string" || prop === "then" || prop === "toJSON") return undefined;
+    let c = connectorCache.get(prop);
+    if (!c) {
+      c = connector(prop);
+      connectorCache.set(prop, c);
+    }
+    return c;
+  },
+  set() {
+    return false;
+  },
+  defineProperty() {
+    return false;
+  },
+  deleteProperty() {
+    return false;
+  },
+});
+
 export function start(mod) {
   const fn = typeof mod === "function"
     ? mod
     : mod && typeof mod.fetch === "function"
     ? mod.fetch.bind(mod)
     : null;
-  const env = Object.freeze({ KV });
+  const env = Object.freeze({ KV, CONNECTORS });
   const ctx = Object.freeze({
     waitUntil(p) {
       if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) EdgeRuntime.waitUntil(p);

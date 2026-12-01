@@ -18,7 +18,7 @@ const UsageWindowDays = 31
 // daily usage, plus the platform-wide app list.
 //
 // usage_daily rows change on every metering flush, but only a throttled
-// published_at bump is logged (0005_usage_live.sql, metering.PublishEvery),
+// published_at bump is logged (0006_usage_live.sql, metering.PublishEvery),
 // so live usage costs about one log row per active app per minute.
 func AppShapes(env Env) []Shape {
 	return []Shape{

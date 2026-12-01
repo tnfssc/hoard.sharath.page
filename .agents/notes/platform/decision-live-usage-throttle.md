@@ -5,8 +5,8 @@ description: Agent decision 2026-12-02 — usage_daily is live on the sync feed 
 
 # Live usage: throttled publish, not per-flush logging
 
-**Status:** agent decision 2026-12-02 (open-questions #38). Built in `server/internal/metering/metering.go`
-(`Meter.PublishEvery`, `Flush`), `server/internal/db/migrations/0005_usage_live.sql`,
+**Status:** agent decision 2026-12-02 (open-questions #45). Built in `server/internal/metering/metering.go`
+(`Meter.PublishEvery`, `Flush`), `server/internal/db/migrations/0006_usage_live.sql`,
 `server/internal/livesync/shapes_apps.go`.
 
 ## Problem
