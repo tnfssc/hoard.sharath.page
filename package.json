@@ -1,0 +1,26 @@
+{
+  "name": "hoard",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.21.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "concurrently --kill-others-on-fail --names console,admin,server --prefix-colors blue,magenta,green \"pnpm --filter @hoard/console dev\" \"pnpm --filter @hoard/admin dev\" \"pnpm --filter @hoard/server dev\"",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "oxlint --config .oxlintrc.json --deny-warnings --report-unused-disable-directives . && pnpm --filter @hoard/server lint",
+    "test": "turbo run test",
+    "format": "prettier --write . && pnpm --filter @hoard/server format",
+    "format:check": "prettier --check .",
+    "ci": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build"
+  },
+  "devDependencies": {
+    "concurrently": "^10.0.7",
+    "oxlint": "^1.96.0",
+    "prettier": "^3.10.1",
+    "turbo": "^2.11.13",
+    "typescript": "^5.9.3"
+  }
+}

@@ -1,0 +1,95 @@
+import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
+import { Button } from "@hoard/ui/components/ui/button";
+import { Field, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
+import { Input } from "@hoard/ui/components/ui/input";
+import { humanError } from "@hoard/ui/lib/human-error";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { useState } from "react";
+
+import { AuthShell } from "@/components/auth-shell";
+import { hoard, principalChanged } from "@/lib/hoard";
+import { postAuthTarget } from "@/lib/navigation";
+
+export const Route = createFileRoute("/sign-in")({
+  validateSearch: (search: Record<string, unknown>): { redirect?: string } =>
+    typeof search.redirect === "string" ? { redirect: search.redirect } : {},
+  component: SignIn,
+});
+
+function SignIn() {
+  const { redirect } = Route.useSearch();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+
+  const signIn = useMutation({
+    mutationFn: () => hoard.auth.signIn({ email, password }),
+    onSuccess: async () => {
+      await principalChanged(queryClient);
+      const target = postAuthTarget(redirect);
+      if (target.external) window.location.assign(target.href);
+      else await navigate({ href: target.href });
+    },
+  });
+
+  return (
+    <AuthShell
+      title="Sign in"
+      description="Welcome back to Hoard."
+      footer={
+        <>
+          No account?{" "}
+          <Link
+            to="/sign-up"
+            search={{ redirect }}
+            className="font-medium text-foreground underline-offset-4 hover:underline"
+          >
+            Create one
+          </Link>
+        </>
+      }
+    >
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          signIn.mutate();
+        }}
+      >
+        <FieldGroup>
+          {signIn.isError ? (
+            <Alert variant="destructive">
+              <AlertDescription>{humanError(signIn.error)}</AlertDescription>
+            </Alert>
+          ) : null}
+          <Field>
+            <FieldLabel htmlFor="email">Email</FieldLabel>
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </Field>
+          <Field>
+            <FieldLabel htmlFor="password">Password</FieldLabel>
+            <Input
+              id="password"
+              type="password"
+              autoComplete="current-password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </Field>
+          <Button type="submit" disabled={signIn.isPending}>
+            {signIn.isPending ? "Signing in…" : "Sign in"}
+          </Button>
+        </FieldGroup>
+      </form>
+    </AuthShell>
+  );
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@hoard/sdk",
+  "private": true,
+  "type": "module",
+  "description": "HTTP client and wire types for the hoard core API. Used by the panels; tenant apps can use it too.",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --allowOnly=false"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}

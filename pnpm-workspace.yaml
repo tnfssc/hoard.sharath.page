@@ -1,0 +1,26 @@
+packages:
+  - apps/*
+  - packages/*
+  - server
+
+registry: https://registry.npmjs.org/
+verifyStoreIntegrity: true
+strictDepBuilds: true
+
+allowBuilds:
+  esbuild: true
+  "@tailwindcss/oxide": false
+  fsevents: false
+
+# Skip versions published in the last 12 h (supply-chain buffer); falls back
+# to an older matching version instead of failing.
+minimumReleaseAge: 720
+
+packageExtensions:
+  # Published declarations import React types, but the package omits this peer.
+  next-themes@0.4.6:
+    peerDependencies:
+      "@types/react": "*"
+    peerDependenciesMeta:
+      "@types/react":
+        optional: true

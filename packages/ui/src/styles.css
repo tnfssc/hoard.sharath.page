@@ -1,0 +1,410 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Scan this package so apps importing it get its utility classes. */
+@source "./";
+
+@custom-variant dark (&:is(.dark *));
+
+html,
+body {
+  overflow-x: clip;
+}
+
+/* Focus indicators must appear immediately; transition remains for pointer states. */
+*:focus-visible {
+  transition-property: none;
+}
+
+:root {
+  --background: oklch(1 0 0);
+  --foreground: oklch(0.145 0 0);
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.145 0 0);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.145 0 0);
+  --primary: oklch(0.205 0 0);
+  --primary-foreground: oklch(0.985 0 0);
+  --secondary: oklch(0.97 0 0);
+  --secondary-foreground: oklch(0.205 0 0);
+  --muted: oklch(0.97 0 0);
+  --muted-foreground: oklch(0.556 0 0);
+  --accent: oklch(0.97 0 0);
+  --accent-foreground: oklch(0.205 0 0);
+  --destructive: oklch(0.577 0.245 27.325);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.62 0.16 149);
+  --success-foreground: oklch(0.38 0.1 149);
+  --warning: oklch(0.74 0.16 65);
+  --warning-foreground: oklch(0.43 0.11 60);
+  --border: oklch(0.922 0 0);
+  --input: oklch(0.922 0 0);
+  --ring: oklch(0.708 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --syntax-keyword: oklch(0.48 0.2 295);
+  --syntax-type: oklch(0.5 0.16 250);
+  --syntax-function: oklch(0.48 0.13 220);
+  --syntax-string: oklch(0.46 0.13 150);
+  --syntax-number: oklch(0.55 0.16 55);
+  --radius: 0.625rem;
+  --sidebar: oklch(0.985 0 0);
+  --sidebar-foreground: oklch(0.145 0 0);
+  --sidebar-primary: oklch(0.205 0 0);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.97 0 0);
+  --sidebar-accent-foreground: oklch(0.205 0 0);
+  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-ring: oklch(0.708 0 0);
+
+  /* Motion tokens (.agents/notes/design/design-system.md) */
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-instant: 150ms;
+  --dur-fast: 250ms;
+  --dur-base: 350ms;
+  --dur-page: 400ms;
+  --dist: 16px;
+  --dur-slow: 600ms;
+  --stagger: 50ms;
+}
+
+.dark {
+  --background: oklch(0.145 0 0);
+  --foreground: oklch(0.985 0 0);
+  --card: oklch(0.205 0 0);
+  --card-foreground: oklch(0.985 0 0);
+  --popover: oklch(0.205 0 0);
+  --popover-foreground: oklch(0.985 0 0);
+  --primary: oklch(0.922 0 0);
+  --primary-foreground: oklch(0.205 0 0);
+  --secondary: oklch(0.269 0 0);
+  --secondary-foreground: oklch(0.985 0 0);
+  --muted: oklch(0.269 0 0);
+  --muted-foreground: oklch(0.708 0 0);
+  --accent: oklch(0.269 0 0);
+  --accent-foreground: oklch(0.985 0 0);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.985 0 0);
+  --success: oklch(0.7 0.15 150);
+  --success-foreground: oklch(0.82 0.13 150);
+  --warning: oklch(0.8 0.15 70);
+  --warning-foreground: oklch(0.85 0.13 70);
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(0.556 0 0);
+  --chart-1: oklch(0.87 0 0);
+  --chart-2: oklch(0.556 0 0);
+  --chart-3: oklch(0.439 0 0);
+  --chart-4: oklch(0.371 0 0);
+  --chart-5: oklch(0.269 0 0);
+  --syntax-keyword: oklch(0.75 0.16 295);
+  --syntax-type: oklch(0.75 0.13 250);
+  --syntax-function: oklch(0.75 0.12 220);
+  --syntax-string: oklch(0.75 0.14 150);
+  --syntax-number: oklch(0.8 0.14 70);
+  --sidebar: oklch(0.205 0 0);
+  --sidebar-foreground: oklch(0.985 0 0);
+  --sidebar-primary: oklch(0.488 0.243 264.376);
+  --sidebar-primary-foreground: oklch(0.985 0 0);
+  --sidebar-accent: oklch(0.269 0 0);
+  --sidebar-accent-foreground: oklch(0.985 0 0);
+  --sidebar-border: oklch(1 0 0 / 10%);
+  --sidebar-ring: oklch(0.556 0 0);
+}
+
+@theme inline {
+  --default-transition-duration: var(--dur-instant);
+  --default-transition-timing-function: var(--ease);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --font-sans:
+    ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+}
+
+@layer base {
+  * {
+    @apply border-border;
+    box-sizing: border-box;
+  }
+
+  html,
+  body,
+  #app {
+    min-height: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+    margin: 0;
+    font-family: var(--font-sans);
+  }
+}
+
+/* Hard-load content enter (.agents/notes/design/design-system.md) */
+.content-enter {
+  animation: content-enter var(--dur-page) var(--ease) both;
+}
+
+/* Hard-load entrances must not replay inside or after a route snapshot. */
+html[data-navigation="client"] .content-enter,
+html[data-view-transition="active"] .content-enter {
+  animation: none;
+}
+
+html[data-view-transition="active"] .motion-entrance {
+  opacity: 1 !important;
+  transform: none !important;
+}
+
+@keyframes content-enter {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+/* Shared groups travel together; their text swaps without double exposure. */
+::view-transition {
+  pointer-events: none;
+}
+
+::view-transition-group(*) {
+  animation-duration: var(--dur-page);
+  animation-timing-function: var(--ease);
+}
+
+::view-transition-old(*) {
+  animation: none;
+  opacity: 0;
+}
+
+::view-transition-new(*) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* Elements present in only one snapshot still get an entrance or exit. */
+::view-transition-old(*):only-child {
+  opacity: 1;
+  animation: content-exit var(--dur-page) var(--ease) both;
+}
+
+::view-transition-new(*):only-child {
+  animation: content-enter var(--dur-page) var(--ease) both;
+}
+
+/* Shared chrome stays still; page motion belongs to the content snapshot. */
+::view-transition-group(root),
+::view-transition-group(main-content) {
+  animation: none;
+}
+
+::view-transition-old(root) {
+  animation: none;
+  opacity: 0;
+}
+
+::view-transition-new(root) {
+  animation: none;
+  opacity: 1;
+}
+
+::view-transition-old(main-content) {
+  opacity: 0;
+  animation: none;
+}
+
+::view-transition-new(main-content) {
+  animation: page-enter var(--dur-page) var(--ease) both;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateX(var(--page-offset, var(--dist)));
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+html[data-view-transition-direction="back"] {
+  --page-offset: calc(-1 * var(--dist));
+}
+
+@keyframes content-exit {
+  to {
+    opacity: 0;
+  }
+}
+
+/* Only the chosen complete card gets a separate snapshot. Its children remain
+   inside it; unrelated cards, titles, prices and badges never detach. */
+html[data-view-transition="active"] * {
+  view-transition-name: none !important;
+}
+
+html[data-view-transition="active"] #main-content {
+  view-transition-name: main-content !important;
+}
+
+html[data-view-transition="active"] [data-view-transition-shared] {
+  view-transition-name: shared-card !important;
+}
+
+html[data-view-transition-kind="morph"]::view-transition-new(main-content) {
+  animation-name: content-enter;
+}
+
+::view-transition-group(shared-card) {
+  z-index: 1;
+}
+
+::view-transition-old(shared-card) {
+  opacity: 1;
+  animation: content-exit var(--dur-page) var(--ease) both;
+}
+
+::view-transition-new(shared-card) {
+  animation: content-enter var(--dur-page) var(--ease) both;
+}
+
+/* Missing/deleted destinations still navigate with the full page entrance. */
+html[data-view-transition-kind="swap"]::view-transition-old(shared-card) {
+  animation: none;
+  opacity: 0;
+}
+
+/* Retiming lives here so stock shadcn/Radix markup stays intact. */
+[data-slot="dialog-overlay"],
+[data-slot="sheet-overlay"],
+[data-slot="dropdown-menu-content"],
+[data-slot="dropdown-menu-sub-content"],
+[data-slot="popover-content"],
+[data-slot="select-content"],
+[data-slot="tooltip-content"] {
+  animation-duration: var(--dur-fast);
+  animation-timing-function: var(--ease);
+}
+
+[data-slot="dialog-content"],
+[data-slot="sheet-content"] {
+  animation-duration: var(--dur-base);
+  animation-timing-function: var(--ease);
+}
+
+[data-slot="tabs-content"][data-state="active"] {
+  animation: content-enter var(--dur-fast) var(--ease);
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-delay: 0s !important;
+    animation-duration: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-delay: 0s !important;
+    transition-duration: 0s !important;
+  }
+
+  /* Keep opacity usable; kill transforms on interactive chrome */
+  .group-hover\:-translate-y-0\.5:hover,
+  .group-active\:scale-\[0\.98\]:active,
+  .active\:scale-\[0\.97\]:active {
+    transform: none !important;
+  }
+
+  .animate-pulse {
+    animation: none !important;
+  }
+}
+
+/* Keep desktop density. Coarse pointers get WCAG-sized controls and overlay exits. */
+@media (pointer: coarse) {
+  :where(
+    button:not([data-slot="checkbox"]):not([data-slot="switch"]),
+    input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
+    select,
+    textarea,
+    [role="button"]:not([data-slot="checkbox"]):not([data-slot="switch"]),
+    [role="menuitem"],
+    [role="option"],
+    [role="tab"]
+  ) {
+    min-block-size: 2.75rem;
+  }
+
+  :where(
+    button:not([data-slot="checkbox"]):not([data-slot="switch"]),
+    [role="button"]:not([data-slot="checkbox"]):not([data-slot="switch"])
+  ) {
+    min-inline-size: 2.75rem;
+  }
+
+  :where([data-slot="checkbox"], [data-slot="switch"]) {
+    position: relative;
+  }
+
+  :where([data-slot="checkbox"], [data-slot="switch"])::after {
+    position: absolute;
+    inset: -0.75rem;
+    content: "";
+  }
+}
+
+/* Skeleton → content: opacity crossfade helper (paired with FadeIn) */
+.skeleton-crossfade {
+  transition: opacity var(--dur-fast) var(--ease);
+}

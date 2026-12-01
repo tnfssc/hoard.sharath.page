@@ -1,0 +1,17 @@
+{
+  "name": "@hoard/server",
+  "private": true,
+  "description": "Go core: API, auth, orgs, quotas and the embedded panels. Wrapped as a workspace package so turbo orders it after the panels.",
+  "scripts": {
+    "dev": "HOARD_DEV_CONSOLE_URL=http://localhost:5173 HOARD_DEV_ADMIN_URL=http://localhost:5174 DATA_DIR=../.data go run ./cmd/hoard",
+    "build": "node ../scripts/embed-panels.mjs && CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w -X main.version=${HOARD_VERSION:-dev}\" -o ../dist/hoard ./cmd/hoard",
+    "typecheck": "go vet ./...",
+    "lint": "test -z \"$($(go env GOROOT)/bin/gofmt -l .)\" || ($(go env GOROOT)/bin/gofmt -l . && echo \"gofmt: run pnpm format\" && exit 1)",
+    "format": "go fmt ./...",
+    "test": "go test ./..."
+  },
+  "devDependencies": {
+    "@hoard/admin": "workspace:*",
+    "@hoard/console": "workspace:*"
+  }
+}

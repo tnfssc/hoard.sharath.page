@@ -1,0 +1,144 @@
+import type {
+  AdminOrg,
+  AdminStats,
+  AdminUser,
+  ApiKey,
+  Invitation,
+  Me,
+  Member,
+  Membership,
+  PublicConfig,
+  PublicInvitation,
+  QuotaLimits,
+  QuotaOverrides,
+  Role,
+  TxResult,
+  Usage,
+} from "./types";
+
+export const DEFAULT_BASE_URL = "/_hoard/api/v1";
+export const CSRF_HEADER = "X-Hoard-CSRF";
+
+/** Error thrown for every non-2xx core API response. `message` is safe to show. */
+export class HoardApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.name = "HoardApiError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+export interface ClientOptions {
+  /** Core API root. Defaults to the same-origin `/_hoard/api/v1`. */
+  baseUrl?: string;
+  /** `hrd_…` key for CLIs/agents. Browsers use the session cookie instead. */
+  apiKey?: string;
+  fetch?: typeof fetch;
+}
+
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+
+/**
+ * Plain-HTTP client for the hoard core API. Panels use exactly this — no
+ * private endpoints — so they can run as ordinary hoard apps later.
+ */
+export function createHoardClient(options: ClientOptions = {}) {
+  const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, "");
+  const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+
+  async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
+    const headers: Record<string, string> = { Accept: "application/json" };
+    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (options.apiKey) headers.Authorization = `Bearer ${options.apiKey}`;
+    // Cookie-authenticated mutations must prove same-origin intent.
+    else if (method !== "GET") headers[CSRF_HEADER] = "1";
+
+    let res: Response;
+    try {
+      res = await doFetch(`${baseUrl}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+        credentials: "same-origin",
+      });
+    } catch {
+      throw new HoardApiError(0, "network", "Could not reach the server. Check your connection and retry.");
+    }
+    const text = await res.text();
+    let data: unknown = undefined;
+    if (text) {
+      try {
+        data = JSON.parse(text);
+      } catch {
+        data = undefined;
+      }
+    }
+    if (!res.ok) {
+      const err = (data as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
+      throw new HoardApiError(
+        res.status,
+        typeof err?.code === "string" ? err.code : "http_" + res.status,
+        typeof err?.message === "string" ? err.message : "Something went wrong. Try again.",
+      );
+    }
+    return data as T;
+  }
+
+  const enc = encodeURIComponent;
+
+  return {
+    request,
+    config: () => request<PublicConfig>("GET", "/config"),
+    me: () => request<Me>("GET", "/me"),
+    auth: {
+      signUp: (body: { name: string; email: string; password: string; invitationId?: string }) =>
+        request<Me>("POST", "/auth/sign-up", body),
+      signIn: (body: { email: string; password: string }) => request<Me>("POST", "/auth/sign-in", body),
+      signOut: () => request<{ ok: true }>("POST", "/auth/sign-out"),
+    },
+    setActiveOrg: (orgId: string) => request<Me>("PUT", "/me/active-org", { orgId }),
+    orgs: {
+      list: () => request<{ orgs: Membership[] }>("GET", "/orgs"),
+      create: (body: { name: string; slug?: string }) => request<{ org: Membership } & TxResult>("POST", "/orgs", body),
+    },
+    org: {
+      get: () => request<{ org: Membership }>("GET", "/org"),
+      rename: (name: string) => request<TxResult>("PATCH", "/org", { name }),
+      usage: () => request<{ limits: QuotaLimits; usage: Usage }>("GET", "/org/usage"),
+      members: () => request<{ members: Member[] }>("GET", "/org/members"),
+      setRole: (userId: string, role: Role) => request<TxResult>("PATCH", `/org/members/${enc(userId)}`, { role }),
+      removeMember: (userId: string) => request<TxResult>("DELETE", `/org/members/${enc(userId)}`),
+      invitations: () => request<{ invitations: Invitation[] }>("GET", "/org/invitations"),
+      invite: (body: { email: string; role: Role }) =>
+        request<{ invitation: Invitation } & TxResult>("POST", "/org/invitations", body),
+      revokeInvitation: (id: string) => request<TxResult>("DELETE", `/org/invitations/${enc(id)}`),
+      apiKeys: () => request<{ apiKeys: ApiKey[] }>("GET", "/org/api-keys"),
+      createApiKey: (name: string) =>
+        request<{ apiKey: ApiKey; key: string } & TxResult>("POST", "/org/api-keys", { name }),
+      revokeApiKey: (id: string) => request<TxResult>("DELETE", `/org/api-keys/${enc(id)}`),
+    },
+    invitations: {
+      get: (id: string) => request<PublicInvitation>("GET", `/invitations/${enc(id)}`),
+      accept: (id: string) => request<{ orgId: string } & TxResult>("POST", `/invitations/${enc(id)}/accept`),
+    },
+    admin: {
+      stats: () => request<{ stats: AdminStats }>("GET", "/admin/stats"),
+      users: () => request<{ users: AdminUser[] }>("GET", "/admin/users"),
+      updateUser: (id: string, body: { banned?: boolean; banReason?: string; platformAdmin?: boolean }) =>
+        request<{ ok: true }>("PATCH", `/admin/users/${enc(id)}`, body),
+      orgs: () => request<{ orgs: AdminOrg[]; defaults: QuotaLimits }>("GET", "/admin/orgs"),
+      setQuota: (orgId: string, overrides: QuotaOverrides) =>
+        request<{ limits: QuotaLimits; overrides: QuotaOverrides } & TxResult>(
+          "PUT",
+          `/admin/orgs/${enc(orgId)}/quota`,
+          overrides,
+        ),
+    },
+  };
+}
+
+export type HoardClient = ReturnType<typeof createHoardClient>;

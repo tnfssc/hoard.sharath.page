@@ -1,0 +1,132 @@
+// Wire types of the hoard core API (/_hoard/api/v1). They mirror the Go JSON
+// in server/internal/{api,store,quota}; docs/core-api.md is the reference.
+// Times are unix milliseconds. Row shapes match the `changes` log rows so a
+// future sync collection can reuse them.
+
+export type Role = "admin" | "member";
+
+export interface Org {
+  id: string;
+  slug: string;
+  name: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface Membership extends Org {
+  role: Role;
+}
+
+export interface MeUser {
+  id: string;
+  email: string;
+  name: string;
+  platformAdmin: boolean;
+}
+
+export interface Me {
+  user: MeUser | null;
+  via?: "session" | "api_key";
+  activeOrg: Membership | null;
+  orgs: Membership[];
+}
+
+export interface PublicConfig {
+  signupMode: "open" | "invite";
+  needsBootstrap: boolean;
+  baseUrl: string;
+}
+
+export interface Member {
+  id: string;
+  orgId: string;
+  userId: string;
+  role: Role;
+  createdAt: number;
+  email: string;
+  name: string;
+}
+
+export interface Invitation {
+  id: string;
+  orgId: string;
+  email: string;
+  role: Role;
+  status: "pending" | "accepted" | "revoked";
+  inviterId: string;
+  createdAt: number;
+  expiresAt: number;
+  url: string;
+}
+
+export interface PublicInvitation {
+  id: string;
+  email: string;
+  role: Role;
+  status: Invitation["status"];
+  expired: boolean;
+  org: { name: string; slug: string };
+}
+
+export interface ApiKey {
+  id: string;
+  orgId: string;
+  userId: string;
+  name: string;
+  prefix: string;
+  createdAt: number;
+  lastUsedAt: number | null;
+  revokedAt: number | null;
+}
+
+export interface QuotaLimits {
+  storageBytes: number;
+  maxApps: number;
+  fnRequestsPerDay: number;
+  cpuMsPerRequest: number;
+}
+
+/** Per-field admin override; null = platform default. */
+export type QuotaOverrides = { [K in keyof QuotaLimits]: number | null };
+
+export interface Usage {
+  storageBytes: number;
+  apps: number;
+  fnRequestsToday: number;
+}
+
+export interface AdminStats {
+  users: number;
+  bannedUsers: number;
+  platformAdmins: number;
+  orgs: number;
+  activeSessions: number;
+  activeApiKeys: number;
+  pendingInvitations: number;
+  storageBytes: number;
+  apps: number;
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  name: string;
+  platformAdmin: boolean;
+  adminViaEnv: boolean;
+  bannedAt: number | null;
+  banReason: string | null;
+  createdAt: number;
+  orgs: number;
+}
+
+export interface AdminOrg extends Org {
+  members: number;
+  overrides: QuotaOverrides;
+  usage: Usage;
+  limits: QuotaLimits;
+}
+
+/** Change-log position a mutation produced; the sync feed confirms it. */
+export interface TxResult {
+  txid: number;
+}
