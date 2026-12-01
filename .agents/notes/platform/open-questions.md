@@ -189,3 +189,7 @@ Each has the default the agent went with, so work could continue.
     toggling or deleting to admins?
 70. **Visitors get a `Hoard-Request-Id` response header** on function responses while logs are on (to look a
     failing request up). Default: yes. Fine to expose, or keep it function-side only?
+71. **Default CPU per request is 10 ms, and worker startup (8–12 ms CPU) shares that budget.** edge-runtime has
+    no separate startup limit; a warm-up request now absorbs it (`fix-cold-start-cpu.md`), but a slow or busy
+    host (CI, arm64) can still kill the warm-up. Options: raise the default `cpuMsPerRequest` (e.g. 50 ms), or
+    patch edge-runtime's per-request strategy and ship our own build. Default as built: 10 ms + warm-up.
