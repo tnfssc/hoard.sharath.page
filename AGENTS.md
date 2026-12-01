@@ -24,6 +24,9 @@ JWT for functions (`server/internal/access`, `docs/access.md`, notes `platform/a
 Apps UI built (2026-12-02): live apps/deployments/usage shapes, console app list, create, upload with local
 bundle checks, rollback, access policy, usage charts; admin apps list (`platform/apps-console.md`).
 
+Function logs built (2026-12-02): opt-in per app, console lines + per-request records, SSE tail, `hoard logs`,
+console Logs tab (`server/internal/fnlogs`, `docs/logs.md`, notes `platform/function-logs.md`).
+
 When a note and the code disagree, the code wins — fix the note in the same change.
 
 ## Stack
@@ -46,6 +49,7 @@ packages/sync/     @hoard/sync: TanStack DB collections over the live sync feed
 packages/ui/       @hoard/ui: shadcn components, theme, styles, motion tokens, helpers
 docs/core-api.md   Core API reference
 docs/access.md     Access gateway: policies, identity headers for functions
+docs/logs.md       Function logs: opt-in, what is recorded, limits, hoard logs
 legacy/go/         Previous file-host prototype (not built or shipped)
 skills/, wisdom/   Agent skills and project lore (kept from the prototype)
 ```

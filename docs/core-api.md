@@ -78,7 +78,7 @@ public URL (`<label>.<APPS_DOMAIN>`, empty when `APPS_DOMAIN` is unset). The `ho
 | `GET /apps`                       | member    | → `{apps}`                                                                                        |
 | `POST /apps`                      | member    | `{label?, name?}` → `201 {app, txid}`; empty label = random; `409 label_taken`                    |
 | `GET /apps/{id}`                  | member    | → `{app}`                                                                                         |
-| `PATCH /apps/{id}`                | member    | `{name}` → `{txid}`                                                                               |
+| `PATCH /apps/{id}`                | member    | `{name?, logsEnabled?}` → `{txid}`                                                                |
 | `DELETE /apps/{id}`               | org admin | → `{txid}`; removes files, deployments and KV                                                     |
 | `GET /apps/{id}/deployments`      | member    | → `{deployments}` (newest first, `active` marks the live one)                                     |
 | `POST /apps/{id}/deployments`     | member    | raw zip or tar.gz body (≤ 100 MB, ≤ 256 MB unpacked, ≤ 5000 files) → `201`; activates it          |
@@ -89,9 +89,56 @@ public URL (`<label>.<APPS_DOMAIN>`, empty when `APPS_DOMAIN` is unset). The `ho
 | `PUT /apps/{id}/access`           | org admin | access policy JSON, e.g. `{"mode":"org"}` → `{accessPolicy, txid}` (see [access.md](access.md))   |
 | `GET /usage/daily?days=30&appId=` | member    | → `{since, days: [{appId, day, requests, staticRequests, cpuMs, wallMs, egressBytes, …}], total}` |
 | `GET /apps/{id}/usage?days=30`    | member    | same, one app                                                                                     |
+| `GET /apps/{id}/logs`             | member    | → `{entries, hasMore, logsEnabled, retention}`; see [Function logs](#function-logs)               |
+| `DELETE /apps/{id}/logs`          | member    | → `{deleted}`                                                                                     |
 
 Bundle errors: `400 invalid_bundle` (unsafe path, link, file/dir clash, no files), `413 too_large`,
 `400 invalid_path`, `403 quota_exceeded` (storage or app count).
+
+## Function logs
+
+Console output of an app's functions plus one record per invocation, recorded only while the app's
+`logsEnabled` is on (off by default; `PATCH /apps/{id}`). Guide: [logs.md](logs.md).
+
+`GET /apps/{id}/logs` query: `since` (unix ms, RFC 3339, or `10m`/`2h`/`3d` back from now), `after` / `before`
+(entry id cursors), `limit` (1–1000, default 100), `level` (minimum: `debug` < `info` < `warn` < `error`), `kind`
+(`log` | `request`), `requestId`. Returns the newest matching entries in id order (with `after`: the oldest
+past the cursor). Entry:
+
+```json
+{
+  "id": 42,
+  "ts": 1796162203552,
+  "appId": "app_…",
+  "deploymentId": "dep_…",
+  "requestId": "6aa480b652b8f5db",
+  "kind": "request",
+  "level": "error",
+  "method": "GET",
+  "path": "/api/boom",
+  "status": 500,
+  "wallMs": 40,
+  "outcome": "exception",
+  "message": "Uncaught exception: x is not a function"
+}
+```
+
+Console lines have `kind: "log"`, `level`, `message` and (inside a request) `requestId`. `outcome` is one of `ok`,
+`exception`, `limit_exceeded`, `timeout`, `boot_error`, `quota_exceeded`, `canceled`, `error`.
+
+**Live tail:** `GET /apps/{id}/logs?follow=1` (same filters; `limit` 0–1000 is the backlog) is
+`text/event-stream`, separate from the sync feed so log volume never wakes data streams:
+
+| Event                | Data                                                             |
+| -------------------- | ---------------------------------------------------------------- |
+| `entry` (with `id:`) | one entry; reconnects send `Last-Event-ID` and resume after it   |
+| `ready`              | `{logsEnabled, retention}` once, after the backlog               |
+| `dropped`            | `{count}`: this tail fell behind and skipped entries             |
+| `end`                | `{reason: "scope" \| "not_found"}`, then the stream closes       |
+| `: ping` comment     | every 15 s (keeps proxies and Cloudflare Tunnel from timing out) |
+
+The stream re-checks the caller every heartbeat: sign-out, a revoked key, an org switch or the app's deletion
+ends it.
 
 ## Live sync
 

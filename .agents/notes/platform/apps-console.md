@@ -47,6 +47,13 @@ legend; columns ≤ 24 px, 2 px gaps, 4 px rounded tops, focusable with tooltips
 Requests = function + static (tooltip splits them). CPU lands when a worker ends
 (`dataplane-metering.md`), so it lags requests. The overview shows the same charts for all apps.
 
+## Logs tab
+
+`/app/apps/<id>/logs` (route file `apps.$appId_.logs.tsx`, un-nested so both pages share the `AppTabs` bar):
+logs toggle (optimistic on the `apps` row), live tail over `GET /apps/{id}/logs?follow=1` (EventSource, 200-line
+backlog, applied once per frame, newest first by time), pause (keeps the stream, holds new lines), level filter
+(remounts the tail), outcome badges on request rows, delete. Not a sync shape on purpose (`function-logs.md`).
+
 ## Not built
 
 - Account page with the user's app sessions (`GET/DELETE /access/sessions`).

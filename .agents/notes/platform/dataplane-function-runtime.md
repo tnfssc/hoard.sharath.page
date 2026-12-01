@@ -21,7 +21,8 @@ description: Verified 2026-12-02 — how hoard runs functions in embedded edge-r
 
 - `edge-runtime start -i 127.0.0.1 -p <free port> --policy per_request`. The embedded main service and event
   worker are written to `DATA_DIR/runtime/js-<hash>/`.
-- Env is minimal: `HTTP(S)_PROXY` (hoard's egress proxy) and `HOARD_EDGE_SECRET`.
+- Env is minimal: `HTTP(S)_PROXY` (hoard's egress proxy), `HOARD_EDGE_SECRET` and `NO_COLOR=1` (plain console
+  text for function logs).
 - It is started from a locked OS thread that first applies **Landlock (ABI ≥ 4): TCP connect only to the egress
   proxy port**. Pdeathsig SIGKILL.
 - Supervision:
@@ -50,7 +51,9 @@ description: Verified 2026-12-02 — how hoard runs functions in embedded edge-r
 | Isolate lifetime | 5 min, so CPU totals land | |
 | Per-request wall | `FN_WALL_TIMEOUT` (30 s), enforced by Go | 504 |
 
-Boot errors return 500 with server paths scrubbed.
+Boot errors (parse/link) return 500 `boot_error`; a throw while the module evaluates surfaces as an event loop
+error on the first request and returns 500 `exception`. Server paths are scrubbed from both. Console output and
+per-request outcomes feed function logs (`function-logs.md`).
 
 ## Numbers (this box)
 
