@@ -1,5 +1,14 @@
 import type {
   AccessPolicy,
+  AppConnectors,
+  AppSession,
+  Connection,
+  ConnectionAuth,
+  ConnectionTestResult,
+  ConnectorPreset,
+  CreateConnectionBody,
+  OAuthClient,
+  PutOAuthClientBody,
   AdminOrg,
   AdminStats,
   AdminUser,
@@ -148,6 +157,52 @@ export function createHoardClient(options: ClientOptions = {}) {
       setAccess: (id: string, policy: AccessPolicy) =>
         request<{ accessPolicy: AccessPolicy } & TxResult>("PUT", `/apps/${enc(id)}/access`, policy),
       usage: (id: string, days = 30) => request<UsageResponse>("GET", `/apps/${enc(id)}/usage?days=${days}`),
+    },
+    access: {
+      /** Your app sessions: browsers signed in to protected apps. */
+      sessions: () => request<{ sessions: AppSession[] }>("GET", "/access/sessions"),
+      revokeSession: (id: string) => request<{ ok: true }>("DELETE", `/access/sessions/${enc(id)}`),
+      revokeAllSessions: () => request<{ ok: true }>("DELETE", "/access/sessions"),
+      /** The org's default policy for new apps (`public` when unset). */
+      orgPolicy: () => request<{ accessPolicy: AccessPolicy }>("GET", "/org/access-policy"),
+      setOrgPolicy: (policy: AccessPolicy) =>
+        request<{ accessPolicy: AccessPolicy } & TxResult>("PUT", "/org/access-policy", policy),
+    },
+    connectors: {
+      presets: () =>
+        request<{ presets: Record<string, ConnectorPreset>; callbackUrl: string }>("GET", "/connectors/presets"),
+      oauthClients: () =>
+        request<{ oauthClients: OAuthClient[]; callbackUrl: string }>("GET", "/connectors/oauth-clients"),
+      /** Create or update (omitted fields, including the secret, are kept). */
+      putOAuthClient: (name: string, body: PutOAuthClientBody) =>
+        request<{ oauthClient: OAuthClient; callbackUrl: string } & TxResult>(
+          "PUT",
+          `/connectors/oauth-clients/${enc(name)}`,
+          body,
+        ),
+      deleteOAuthClient: (name: string) =>
+        request<{ ok: true } & TxResult>("DELETE", `/connectors/oauth-clients/${enc(name)}`),
+      connections: () => request<{ connections: Connection[] }>("GET", "/connectors/connections"),
+      /** oauth2 connections start `pending` and come with the provider's authorize URL. */
+      createConnection: (body: CreateConnectionBody) =>
+        request<{ connection: Connection; authorizeUrl?: string } & TxResult>("POST", "/connectors/connections", body),
+      updateConnection: (
+        id: string,
+        body: { baseUrl?: string; auth?: ConnectionAuth; secret?: string; scopes?: string[] },
+      ) => request<{ connection: Connection } & TxResult>("PATCH", `/connectors/connections/${enc(id)}`, body),
+      deleteConnection: (id: string) =>
+        request<{ ok: true } & TxResult>("DELETE", `/connectors/connections/${enc(id)}`),
+      /** A fresh authorize URL to (re)connect an oauth2 connection. */
+      authorize: (id: string, returnTo?: string) =>
+        request<{ authorizeUrl: string }>(
+          "POST",
+          `/connectors/connections/${enc(id)}/authorize`,
+          returnTo ? { returnTo } : undefined,
+        ),
+      test: (id: string, body?: { method?: "GET" | "HEAD" | "POST"; path?: string }) =>
+        request<ConnectionTestResult>("POST", `/connectors/connections/${enc(id)}/test`, body),
+      /** The app's active deployment's hoard.json bindings and whether each resolves. */
+      appStatus: (appId: string) => request<AppConnectors>("GET", `/apps/${enc(appId)}/connectors`),
     },
     usage: {
       daily: (days = 30, appId?: string) =>

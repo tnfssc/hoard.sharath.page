@@ -156,14 +156,15 @@ func (s *Service) putClient(w http.ResponseWriter, r *http.Request) error {
 		cl.sealedSecret = s.box.Seal([]byte(b.ClientSecret), cl.ID, "client_secret")
 	}
 	cl.UpdatedAt = now
-	if _, err := s.st.Write(ctx, func(tx store.Tx) error { return upsertClient(ctx, tx, cl) }); err != nil {
+	txid, err := s.st.Write(ctx, func(tx store.Tx) error { return upsertClient(ctx, tx, cl) })
+	if err != nil {
 		return err
 	}
 	status := http.StatusOK
 	if created {
 		status = http.StatusCreated
 	}
-	api.WriteJSON(w, status, map[string]any{"oauthClient": cl, "callbackUrl": s.opts.CallbackURL})
+	api.WriteJSON(w, status, map[string]any{"oauthClient": cl, "callbackUrl": s.opts.CallbackURL, "txid": txid})
 	return nil
 }
 
@@ -181,7 +182,7 @@ func (s *Service) deleteClient(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	ctx := r.Context()
-	_, err = s.st.Write(ctx, func(tx store.Tx) error {
+	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
 		res, err := tx.ExecContext(ctx, `DELETE FROM connector_oauth_clients WHERE org_id = ? AND name = ?`, orgID, r.PathValue("name"))
 		if err != nil {
 			return err
@@ -194,7 +195,7 @@ func (s *Service) deleteClient(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+	api.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "txid": txid})
 	return nil
 }
 
@@ -335,13 +336,14 @@ func (s *Service) createConnection(w http.ResponseWriter, r *http.Request) error
 	default:
 		return api.Error(http.StatusBadRequest, "invalid", `kind must be "secret" or "oauth2".`)
 	}
-	if _, err := s.st.Write(ctx, func(tx store.Tx) error { return insertConn(ctx, tx, c) }); err != nil {
+	txid, err := s.st.Write(ctx, func(tx store.Tx) error { return insertConn(ctx, tx, c) })
+	if err != nil {
 		if errors.Is(err, store.ErrConflict) {
 			return api.Error(http.StatusConflict, "conflict", fmt.Sprintf("A connection %s already exists.", c.Ref))
 		}
 		return err
 	}
-	out := map[string]any{"connection": c}
+	out := map[string]any{"connection": c, "txid": txid}
 	if cl != nil {
 		u, err := s.authorizeURL(ctx, c, cl, p.UserID, b.ReturnTo)
 		if err != nil {
@@ -438,10 +440,11 @@ func (s *Service) updateConnection(w http.ResponseWriter, r *http.Request) error
 	}
 	c.UpdatedAt = s.now().UnixMilli()
 	ctx := r.Context()
-	if _, err := s.st.Write(ctx, func(tx store.Tx) error { return updateConn(ctx, tx, c) }); err != nil {
+	txid, err := s.st.Write(ctx, func(tx store.Tx) error { return updateConn(ctx, tx, c) })
+	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"connection": c})
+	api.WriteJSON(w, http.StatusOK, map[string]any{"connection": c, "txid": txid})
 	return nil
 }
 
@@ -451,16 +454,17 @@ func (s *Service) deleteConnection(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	ctx := r.Context()
-	if _, err := s.st.Write(ctx, func(tx store.Tx) error {
+	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM connector_oauth_states WHERE connection_id = ?`, c.ID); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `DELETE FROM connections WHERE id = ?`, c.ID)
 		return err
-	}); err != nil {
+	})
+	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+	api.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "txid": txid})
 	return nil
 }
 

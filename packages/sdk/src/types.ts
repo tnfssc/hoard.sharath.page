@@ -233,3 +233,158 @@ export interface AppRow extends App {
 export interface TxResult {
   txid: number;
 }
+
+// Access (docs/access.md).
+
+/** One browser signed in to one protected app (`GET /access/sessions`). */
+export interface AppSession {
+  id: string;
+  appId: string;
+  /** Empty when the app was deleted. */
+  appLabel: string;
+  appName: string;
+  createdAt: number;
+  expiresAt: number;
+  ip: string;
+  userAgent: string;
+}
+
+// Connectors (docs/connectors.md). No response ever carries a secret.
+
+export type ConnectionScope = "org" | "owner";
+export type ConnectionKind = "secret" | "oauth2" | "mcp";
+export type ConnectionStatus = "ready" | "pending" | "error";
+
+/** How a secret connection attaches its credential upstream. */
+export type ConnectionAuth =
+  { type: "bearer" } | { type: "header"; header: string; prefix?: string } | { type: "basic"; username?: string };
+
+/** `connections` shape row and REST connection (metadata only). */
+export interface Connection {
+  id: string;
+  orgId: string;
+  scope: ConnectionScope;
+  /** Set for owner connections: the member whose account it is. */
+  ownerId?: string;
+  /** Live rows only: the owner's name and email (admins list members' connections). */
+  ownerName?: string;
+  ownerEmail?: string;
+  name: string;
+  /** `org:<name>` or `owner:<name>`, what hoard.json references. */
+  ref: string;
+  kind: ConnectionKind;
+  baseUrl: string;
+  auth?: ConnectionAuth;
+  oauthClient?: string;
+  scopes?: string[];
+  status: ConnectionStatus;
+  lastError?: string;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+  lastUsedAt: number | null;
+}
+
+export interface OAuthOptions {
+  scopeSeparator?: string;
+  authParams?: Record<string, string>;
+  tokenAuth?: "post" | "basic";
+}
+
+/** `oauth_clients` shape row: an OAuth app an org admin registered (no client secret). */
+export interface OAuthClient {
+  id: string;
+  orgId: string;
+  name: string;
+  preset?: string;
+  authUrl: string;
+  tokenUrl: string;
+  baseUrl: string;
+  scopes: string[];
+  options: OAuthOptions;
+  clientId: string;
+  createdBy: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** Built-in provider endpoints (`GET /connectors/presets`). */
+export interface ConnectorPreset {
+  name: string;
+  authUrl: string;
+  tokenUrl: string;
+  baseUrl: string;
+  scopes: string[];
+  options: OAuthOptions;
+  /** Where to register an OAuth app with the provider. */
+  docs: string;
+}
+
+export type CreateConnectionBody =
+  | {
+      name: string;
+      scope: ConnectionScope;
+      kind: "secret";
+      baseUrl: string;
+      secret: string;
+      auth?: ConnectionAuth;
+    }
+  | {
+      name: string;
+      scope: ConnectionScope;
+      kind: "oauth2";
+      oauthClient: string;
+      baseUrl?: string;
+      scopes?: string[];
+      /** Console path the OAuth callback returns to. */
+      returnTo?: string;
+    };
+
+export interface PutOAuthClientBody {
+  preset?: string;
+  clientId?: string;
+  /** Required when creating; omitted on update keeps the stored one. */
+  clientSecret?: string;
+  authUrl?: string;
+  tokenUrl?: string;
+  baseUrl?: string;
+  scopes?: string[];
+  options?: OAuthOptions;
+}
+
+export interface ApiProblem {
+  code: string;
+  message: string;
+}
+
+/** `POST /connectors/connections/{id}/test`: never the upstream body. */
+export interface ConnectionTestResult {
+  ok: boolean;
+  status?: number;
+  error?: ApiProblem;
+  durationMs: number;
+}
+
+/** One hoard.json binding of an app's active deployment, resolved now. */
+export interface BindingStatus {
+  name: string;
+  connection: string;
+  allow: string[];
+  readOnly: boolean;
+  /** A call through this binding would reach the upstream. */
+  ok: boolean;
+  /** Only when the caller may see the connection. */
+  connectionId?: string;
+  status?: ConnectionStatus;
+  error?: ApiProblem;
+}
+
+/** `GET /apps/{id}/connectors`. */
+export interface AppConnectors {
+  deploymentId: string | null;
+  deployerId?: string;
+  publicData: boolean;
+  /** An app-wide problem that fails every call. */
+  error?: ApiProblem;
+  bindings: BindingStatus[];
+}
