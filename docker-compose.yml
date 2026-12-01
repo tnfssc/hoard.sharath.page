@@ -14,6 +14,10 @@ services:
       # Loopback only by default. In tunnel mode nothing needs to be published;
       # set HOARD_BIND=0.0.0.0 only if clients reach this port directly.
       - "${HOARD_BIND:-127.0.0.1}:${HOARD_PORT:-3000}:3000"
+    # Every other setting in .env (HOARD_SECRET, quotas, ...) reaches hoard too.
+    env_file:
+      - path: .env
+        required: false
     environment:
       # Public URL of the control plane (console, admin, API), e.g.
       # https://hoard.example.com. https turns on Secure cookies and HSTS.

@@ -1,20 +1,20 @@
 ---
 name: finding-runtime-missing-from-builds
-description: Verified 2026-12-02 — pnpm build and the release workflow build hoard without -tags edgeruntime (functions 503); the Dockerfile now embeds the runtime from the edge-runtime image and was verified end to end.
+description: Verified 2026-12-02 — which builds embed the function runtime. Release binaries (linux) and the Docker image do via scripts/build-binary.sh / the Dockerfile; plain `pnpm build` and `go build` don't (functions 503).
 ---
 
 # Which builds have the function runtime
 
-**Status:** verified 2026-12-02.
+**Status:** verified 2026-12-02. Closes open-questions #53.
 
-| Build                                        | Runtime | Notes                                                                    |
-| -------------------------------------------- | ------- | ------------------------------------------------------------------------ |
-| `scripts/e2e-dataplane.sh`                   | yes     | runs `fetch-edge-runtime.sh`, builds `-tags edgeruntime`                 |
-| `pnpm build` (`server/package.json`)         | **no**  | plain `go build`; README shows the extra tagged build step               |
-| `.github/workflows/release.yml` binaries     | **no**  | fine as CLI clients; as servers only static apps work                    |
-| `Dockerfile` (changed 2026-12-02)            | yes     | `FROM ghcr.io/supabase/edge-runtime:v1.80.0`, zstd in the Go stage, `-tags edgeruntime` |
+| Build                                     | Runtime | Notes                                                                      |
+| ----------------------------------------- | ------- | -------------------------------------------------------------------------- |
+| `scripts/build-binary.sh` (`pnpm build:binary`) | linux yes, darwin no | fetches the blob per arch, `-tags edgeruntime`; see `packaging-build-binary.md` |
+| `.github/workflows/release.yml`           | linux yes | runs `build-binary.sh linux/amd64 linux/arm64 darwin/arm64`, e2e on amd64 first |
+| `Dockerfile`                              | yes     | `COPY --from=ghcr.io/supabase/edge-runtime` per `TARGETARCH`, zstd, `-tags edgeruntime` |
+| `scripts/e2e-dataplane.sh`                | yes     | builds its own tagged binary unless `HOARD_BIN` / `HOARD_IMAGE` is set     |
+| `pnpm build` (`server/package.json`)      | **no**  | dev/CI build, kept docker-free on purpose; functions answer 503            |
 
-- Docker check: image built, container started (`functions="available"`), todo skill example deployed with the
-  CLI, `POST`/`GET /api/todos` answered. So Landlock + egress work under Docker's default seccomp profile.
-- `TARGETARCH` picks the blob name; only amd64 was built.
-- Open-questions #53 covers release binaries and `pnpm build`.
+- `pnpm build` stays runtime-free: fetching the blob needs Docker and 130 MB, which CI's check job and casual
+  builds shouldn't pay. Anything shipped goes through `build-binary.sh` or the Dockerfile.
+- linux/arm64 builds (binary and image) but has never been run.
