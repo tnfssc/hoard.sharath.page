@@ -20,6 +20,13 @@ describe("mergeNewestFirst", () => {
     expect(mergeNewestFirst(list, [e(9)], 2).map((x) => x.id)).toEqual([9, 3]);
   });
 
+  it("orders by time, then id", () => {
+    const record = e(10, { kind: "request", ts: 100 });
+    const line = e(11, { ts: 105 });
+    expect(mergeNewestFirst([], [record, line]).map((x) => x.id)).toEqual([11, 10]);
+    expect(mergeNewestFirst([], [e(2, { ts: 5 }), e(3, { ts: 5 })]).map((x) => x.id)).toEqual([3, 2]);
+  });
+
   it("returns the same list when nothing is new", () => {
     const list = [e(1)];
     expect(mergeNewestFirst(list, [])).toBe(list);

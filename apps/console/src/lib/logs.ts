@@ -6,15 +6,18 @@ export const VIEW_CAP = 1000;
 export const BACKLOG = 200;
 
 /**
- * Merges entries into a newest-first list: drops ids already present, keeps
- * id order (ids grow with arrival), and trims to cap.
+ * Merges entries into a newest-first list: drops ids already present, sorts
+ * by time (ties by id) and trims to cap. Time, not arrival: a request's record
+ * is written when it ends but stamped with its start, and its console lines
+ * arrive a moment later, so by time each request reads as its lines above
+ * its record.
  */
 export function mergeNewestFirst(list: LogEntry[], incoming: LogEntry[], cap = VIEW_CAP): LogEntry[] {
   if (incoming.length === 0) return list;
   const seen = new Set(list.map((e) => e.id));
   const fresh = incoming.filter((e) => !seen.has(e.id));
   if (fresh.length === 0) return list;
-  const merged = [...fresh, ...list].sort((a, b) => b.id - a.id);
+  const merged = [...fresh, ...list].sort((a, b) => b.ts - a.ts || b.id - a.id);
   return merged.length > cap ? merged.slice(0, cap) : merged;
 }
 
