@@ -36,7 +36,7 @@ Times are unix milliseconds. Types: `packages/sdk/src/types.ts`.
 
 | Method & path                   | Who                 | Body → response                                                                                             |
 | ------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `GET /config`                   | anyone              | → `{signupMode, needsBootstrap, baseUrl}`                                                                   |
+| `GET /config`                   | anyone              | → `{signupMode, needsBootstrap, baseUrl, appUrlTemplate}`                                                   |
 | `POST /auth/sign-up`            | anyone              | `{name, email, password, invitationId?}` → `201 Me` + cookie                                                |
 | `POST /auth/sign-in`            | anyone              | `{email, password}` → `Me` + cookie                                                                         |
 | `POST /auth/sign-out`           | anyone              | → `{ok}`, clears cookie                                                                                     |

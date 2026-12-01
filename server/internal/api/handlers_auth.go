@@ -37,6 +37,8 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) error {
 		"signupMode":     s.cfg.SignupMode,
 		"needsBootstrap": n == 0,
 		"baseUrl":        s.cfg.BaseURL.String(),
+		// e.g. "http://{label}.hoard.localhost:3000/"; "" when app hosting is off.
+		"appUrlTemplate": s.cfg.AppURL("{label}"),
 	})
 }
 
