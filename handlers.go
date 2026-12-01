@@ -16,9 +16,11 @@ import (
 )
 
 type Server struct {
-	cfg     Config
-	store   *Store
-	tenants *TenantRegistry
+	cfg       Config
+	store     *Store
+	tenants   *TenantRegistry
+	apps      *AppStore
+	functions FunctionRunner
 }
 
 type ctxKey int
@@ -63,6 +65,19 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("POST /api/tenants", s.requireRootAdmin(s.handleCreateTenant))
 	mux.HandleFunc("GET /api/tenants", s.requireRootAdmin(s.handleListTenants))
 	mux.HandleFunc("DELETE /api/tenants/{tenant}", s.requireRootAdmin(s.handleDeleteTenant))
+	// Tenant apps: static bundles plus api/ functions.
+	mux.HandleFunc("PUT /t/{tenant}/apps", s.requireTenantAuth(s.handleCreateApp))
+	mux.HandleFunc("GET /t/{tenant}/apps", s.requireTenantAuth(s.handleListApps))
+	mux.HandleFunc("PUT /t/{tenant}/apps/{id}", s.requireTenantAuth(s.handleReplaceApp))
+	mux.HandleFunc("DELETE /t/{tenant}/apps/{id}", s.requireTenantAuth(s.handleDeleteApp))
+	mux.HandleFunc("PUT /t/{tenant}/apps/{id}/files/{path...}", s.requireTenantAuth(s.handlePutAppFile))
+	mux.HandleFunc("DELETE /t/{tenant}/apps/{id}/files/{path...}", s.requireTenantAuth(s.handleDeleteAppFile))
+	// Public app serving. Registered per method: a method-less pattern would
+	// conflict with "GET /".
+	for _, m := range appMethods {
+		mux.HandleFunc(m+" /t/{tenant}/a/{id}", s.handleAppRedirect)
+		mux.HandleFunc(m+" /t/{tenant}/a/{id}/{path...}", s.handleAppServe)
+	}
 	return mux
 }
 
