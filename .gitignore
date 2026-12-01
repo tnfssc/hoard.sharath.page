@@ -18,3 +18,4 @@ server/internal/sysapps/dist/*/*
 
 # Legacy Go binary
 legacy/go/host
+.claude/worktrees/
