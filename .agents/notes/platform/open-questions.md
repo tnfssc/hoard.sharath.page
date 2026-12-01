@@ -71,3 +71,16 @@ Each has the default the agent went with, so work could continue.
     deploys to admins? Default as built.
 27. **Plain `go build` has no runtime** (static sites only, functions 503); release/Docker builds run
     `scripts/fetch-edge-runtime.sh` and build with `-tags edgeruntime`. Default as built.
+28. **Sync: rows re-read, not shipped from triggers.** The feed treats `changes` as row pointers and re-reads
+    each row with the shape's scoped query (`decision-sync-row-pointers.md`). Default: as built. Costs one keyed
+    query per batch per stream; fine for the control plane.
+29. **Sync: one stream per tab.** A stream per collection stalled requests on HTTP/1.1 (6 connections per host);
+    now one multiplexed stream per tab (`decision-sync-one-stream.md`). Many tabs on a plain-HTTP host can
+    still starve. Default: accept; a SharedWorker hub is the fix if it bites. Worth it?
+30. **Sync retention.** 7 days or 100k changes, then `must-refetch` (`decision-sync-retention.md`). Default:
+    fixed constants. Want env knobs?
+31. **Live usage counters.** `fn_requests_today` and API keys' `last_used_at` aren't logged (they change per
+    request and would wake every stream). Default: they refresh only with another change or a reload. Want a
+    throttled live counter (e.g. log at most once a minute per org)?
+32. **Admin user list now live.** Added triggers on `users` (platform-scoped, `org_id = ''`, no secrets) so
+    `admin_users` is live; `sync-seams` previously said users stay off the log by design. Default: logged.

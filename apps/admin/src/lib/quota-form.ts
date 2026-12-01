@@ -1,4 +1,14 @@
-import type { QuotaOverrides } from "@hoard/sdk";
+import type { QuotaLimits, QuotaOverrides } from "@hoard/sdk";
+
+/** Overrides over defaults, like the server's quota.Effective: the optimistic limits. */
+export function effectiveLimits(o: QuotaOverrides, d: QuotaLimits): QuotaLimits {
+  return {
+    storageBytes: o.storageBytes ?? d.storageBytes,
+    maxApps: o.maxApps ?? d.maxApps,
+    fnRequestsPerDay: o.fnRequestsPerDay ?? d.fnRequestsPerDay,
+    cpuMsPerRequest: o.cpuMsPerRequest ?? d.cpuMsPerRequest,
+  };
+}
 
 /** Form state: one text field per limit; empty = use the platform default. */
 export type QuotaForm = Record<keyof QuotaOverrides, string>;

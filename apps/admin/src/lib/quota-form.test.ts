@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fromForm, toForm } from "./quota-form";
+import { effectiveLimits, fromForm, toForm } from "./quota-form";
 
 describe("quota form", () => {
   it("round-trips overrides, null meaning default", () => {
@@ -13,5 +13,15 @@ describe("quota form", () => {
   it("rejects negatives, fractions and junk per field", () => {
     const res = fromForm({ storageBytes: "1.5", maxApps: "-1", fnRequestsPerDay: "abc", cpuMsPerRequest: " 10 " });
     expect("errors" in res && Object.keys(res.errors).sort()).toEqual(["fnRequestsPerDay", "maxApps"]);
+  });
+
+  it("resolves limits like the server: override if set (0 included), else default", () => {
+    const d = { storageBytes: 1, maxApps: 10, fnRequestsPerDay: 100, cpuMsPerRequest: 10 };
+    expect(effectiveLimits({ storageBytes: null, maxApps: 0, fnRequestsPerDay: 5, cpuMsPerRequest: null }, d)).toEqual({
+      storageBytes: 1,
+      maxApps: 0,
+      fnRequestsPerDay: 5,
+      cpuMsPerRequest: 10,
+    });
   });
 });

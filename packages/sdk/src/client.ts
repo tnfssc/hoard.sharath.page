@@ -129,7 +129,7 @@ export function createHoardClient(options: ClientOptions = {}) {
       stats: () => request<{ stats: AdminStats }>("GET", "/admin/stats"),
       users: () => request<{ users: AdminUser[] }>("GET", "/admin/users"),
       updateUser: (id: string, body: { banned?: boolean; banReason?: string; platformAdmin?: boolean }) =>
-        request<{ ok: true }>("PATCH", `/admin/users/${enc(id)}`, body),
+        request<{ ok: true } & TxResult>("PATCH", `/admin/users/${enc(id)}`, body),
       orgs: () => request<{ orgs: AdminOrg[]; defaults: QuotaLimits }>("GET", "/admin/orgs"),
       setQuota: (orgId: string, overrides: QuotaOverrides) =>
         request<{ limits: QuotaLimits; overrides: QuotaOverrides } & TxResult>(

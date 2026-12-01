@@ -64,7 +64,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	now := s.now().UnixMilli()
-	_, err := s.st.Write(ctx, func(tx store.Tx) error {
+	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
 		u, err := store.UserByID(ctx, tx, id)
 		if err != nil {
 			return err
@@ -91,7 +91,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return okNil(w, map[string]any{"ok": true})
+	return okNil(w, map[string]any{"ok": true, "txid": txid})
 }
 
 func (s *Server) adminOrgs(w http.ResponseWriter, r *http.Request) error {

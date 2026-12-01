@@ -5,6 +5,9 @@ description: How the Go hoard server feeds TanStack DB live from Turso, org-scop
 
 # Live sync from Go + Turso into TanStack DB
 
+> Built 2026-12-02 with changes to this sketch: scope from the session (no org in the path), one
+> multiplexed stream per tab, rows re-read per change. Current behavior: `sync-feed.md`, `sync-client.md`.
+
 Verified on 2026-12-01 (npm registry, Go module proxy, GitHub API, official docs, local smoke tests).
 User decisions: store is **Turso** ("Taro" in the voice note), backend is **Go**, single binary; frontend is
 a React SPA with TanStack DB; auth is written in Go (Better Auth is out).
