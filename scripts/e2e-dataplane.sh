@@ -62,7 +62,10 @@ if [ -n "${HOARD_IMAGE:-}" ]; then
   CONTAINER="hoard-e2e-$$"
   denv=()
   for kv in "${HOARD_ENV[@]}"; do denv+=(-e "$kv"); done
-  docker run -d --name "$CONTAINER" --network host --user "$(id -u):$(id -g)" \
+  # Rootless Docker maps container root to the invoking user.
+  user="$(id -u):$(id -g)"
+  docker info --format '{{.SecurityOptions}}' | grep -q rootless && user=0:0
+  docker run -d --name "$CONTAINER" --network host --user "$user" \
     -v "$DATA:/data" "${denv[@]}" "$HOARD_IMAGE" >/dev/null
 else
   env -i PATH="$PATH" HOME="$WORK" DATA_DIR="$DATA" "${HOARD_ENV[@]}" \

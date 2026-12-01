@@ -12,3 +12,6 @@ legacy
 .claude
 server/internal/sysapps/dist/*/*
 !server/internal/sysapps/dist/*/.gitkeep
+
+# Built per arch inside the image (and by scripts/fetch-edge-runtime.sh locally).
+server/internal/edge/blob/*.zst
