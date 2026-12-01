@@ -1,0 +1,475 @@
+// Package gateway is the data plane's front door: it splits requests by Host
+// between the control plane and tenant apps, serves app static files from the
+// active deployment, dispatches api/* to the function runtime with quotas and
+// metering, and serves the runtime's internal endpoints (KV, events) behind
+// the egress proxy.
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"hoard.sharath.page/server/internal/access"
+	"hoard.sharath.page/server/internal/apps"
+	"hoard.sharath.page/server/internal/config"
+	"hoard.sharath.page/server/internal/edge"
+	"hoard.sharath.page/server/internal/egress"
+	"hoard.sharath.page/server/internal/metering"
+	"hoard.sharath.page/server/internal/quota"
+	"hoard.sharath.page/server/internal/store"
+)
+
+// Gateway wires the data plane together.
+type Gateway struct {
+	Cfg     config.Config
+	Apps    *apps.Service
+	Runtime *edge.Runtime
+	Meter   *metering.Meter
+	Access  access.Checker
+	Signer  *egress.Signer
+
+	limitsMu sync.Mutex
+	limits   map[string]cachedLimits
+}
+
+type cachedLimits struct {
+	l   quota.Limits
+	exp time.Time
+}
+
+// Control-plane session cookie names (api.Server.cookieName). Never forwarded
+// to tenant code, even though browsers shouldn't send them to app hosts.
+var controlCookies = map[string]bool{"hoard_session": true, "__Host-hoard_session": true}
+
+// hostname lowercases r.Host and strips the port and a trailing dot.
+func hostname(hostport string) string {
+	h := hostport
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		h = host
+	}
+	return strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
+}
+
+// Router sends app hosts to the data plane and the control host (or a bare
+// IP, for direct access by address) to control. Unknown names get 404.
+func (g *Gateway) Router(control http.Handler) http.Handler {
+	suffix := "." + g.Cfg.AppsDomain
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		host := hostname(r.Host)
+		if host == g.Cfg.ControlHost {
+			control.ServeHTTP(w, r)
+			return
+		}
+		if g.Cfg.AppsDomain != "" && strings.HasSuffix(host, suffix) {
+			label := strings.TrimSuffix(host, suffix)
+			if label != "" && !strings.Contains(label, ".") {
+				g.serveApp(w, r, label)
+				return
+			}
+		}
+		if _, err := netip.ParseAddr(host); err == nil {
+			control.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path == "/healthz" || r.URL.Path == "/_hoard/healthz" {
+			control.ServeHTTP(w, r)
+			return
+		}
+		plain(w, http.StatusNotFound, "No site is configured for this hostname.")
+	})
+}
+
+// URLFor is the public URL of an app.
+func (g *Gateway) URLFor(label string) string {
+	if g.Cfg.AppsDomain == "" {
+		return ""
+	}
+	host := label + "." + g.Cfg.AppsDomain
+	if p := g.Cfg.BaseURL.Port(); p != "" {
+		host = net.JoinHostPort(host, p)
+	}
+	return g.Cfg.BaseURL.Scheme + "://" + host + "/"
+}
+
+// ReservedLabel blocks labels whose host would be the control plane's.
+func (g *Gateway) ReservedLabel(label string) bool {
+	return g.Cfg.AppsDomain != "" && label+"."+g.Cfg.AppsDomain == g.Cfg.ControlHost
+}
+
+func plain(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.WriteHeader(status)
+	io.WriteString(w, msg+"\n")
+}
+
+func jsonErr(w http.ResponseWriter, status int, code, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	fmt.Fprintf(w, "{\"error\":{\"code\":%q,\"message\":%q}}\n", code, msg)
+}
+
+// sanitize drops internal headers and control-plane cookies from a request
+// bound for tenant code or files.
+func sanitize(r *http.Request) {
+	for k := range r.Header {
+		if strings.HasPrefix(strings.ToLower(k), "x-hoard-") {
+			delete(r.Header, k)
+		}
+	}
+	if cs := r.Cookies(); len(cs) > 0 {
+		var keep []string
+		for _, c := range cs {
+			if !controlCookies[c.Name] {
+				keep = append(keep, c.Name+"="+c.Value)
+			}
+		}
+		r.Header.Del("Cookie")
+		if len(keep) > 0 {
+			r.Header.Set("Cookie", strings.Join(keep, "; "))
+		}
+	}
+}
+
+// countingWriter counts response body bytes for egress metering.
+type countingWriter struct {
+	http.ResponseWriter
+	n int64
+}
+
+func (c *countingWriter) Write(b []byte) (int, error) {
+	n, err := c.ResponseWriter.Write(b)
+	c.n += int64(n)
+	return n, err
+}
+
+func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
+
+func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string) {
+	sanitize(r)
+	site, err := g.Apps.SiteByLabel(r.Context(), label)
+	if errors.Is(err, store.ErrNotFound) {
+		plain(w, http.StatusNotFound, "No app is deployed at this address.")
+		return
+	}
+	if err != nil {
+		slog.Error("resolve app", "label", label, "err", err)
+		plain(w, http.StatusInternalServerError, "Something went wrong.")
+		return
+	}
+	a := site.App
+	if !g.Access.Check(w, r, access.App{ID: a.ID, OrgID: a.OrgID, Label: a.Label, Policy: a.AccessPolicy}) {
+		return
+	}
+	if site.DeployDir == "" {
+		plain(w, http.StatusNotFound, "This app has no deployment yet.")
+		return
+	}
+	segs, err := apps.PathSegments(strings.TrimPrefix(r.URL.Path, "/"))
+	if err != nil {
+		plain(w, http.StatusNotFound, "Not found.")
+		return
+	}
+	cw := &countingWriter{ResponseWriter: w}
+	if len(segs) > 0 && segs[0] == "api" {
+		g.serveFunction(cw, r, site, segs[1:])
+		return
+	}
+	g.serveStatic(cw, r, site, segs)
+	g.Meter.Add(a.OrgID, a.ID, metering.Counters{StaticRequests: 1, EgressBytes: cw.n})
+}
+
+func (g *Gateway) serveStatic(w http.ResponseWriter, r *http.Request, site *apps.Site, segs []string) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		plain(w, http.StatusMethodNotAllowed, "Static files accept GET and HEAD only; use api/ functions for writes.")
+		return
+	}
+	if apps.Hidden(segs) {
+		g.notFound(w, r, site)
+		return
+	}
+	p, info, err := apps.Resolve(site.DeployDir, segs)
+	if err == nil && info.IsDir() {
+		if !strings.HasSuffix(r.URL.Path, "/") {
+			// Relative URLs inside index.html need the trailing slash.
+			target := r.URL.EscapedPath() + "/"
+			if q := r.URL.RawQuery; q != "" {
+				target += "?" + q
+			}
+			http.Redirect(w, r, target, http.StatusPermanentRedirect)
+			return
+		}
+		p, info, err = apps.Resolve(site.DeployDir, append(append([]string{}, segs...), "index.html"))
+	}
+	if err != nil || !info.Mode().IsRegular() {
+		g.notFound(w, r, site)
+		return
+	}
+	serveFile(w, r, p, info, http.StatusOK)
+}
+
+// notFound serves the app's own /404.html when it has one.
+func (g *Gateway) notFound(w http.ResponseWriter, r *http.Request, site *apps.Site) {
+	if p, info, err := apps.Resolve(site.DeployDir, []string{"404.html"}); err == nil && info.Mode().IsRegular() {
+		serveFile(w, r, p, info, http.StatusNotFound)
+		return
+	}
+	plain(w, http.StatusNotFound, "Not found.")
+}
+
+func serveFile(w http.ResponseWriter, r *http.Request, p string, info os.FileInfo, status int) {
+	f, err := os.Open(p)
+	if err != nil {
+		plain(w, http.StatusNotFound, "Not found.")
+		return
+	}
+	defer f.Close()
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
+		plain(w, http.StatusInternalServerError, "Could not read file.")
+		return
+	}
+	h := w.Header()
+	h.Set("Content-Type", apps.ContentType(info.Name(), head[:n]))
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Content-Type-Options", "nosniff")
+	if status != http.StatusOK {
+		h.Set("Cache-Control", "no-store")
+		w.WriteHeader(status)
+		if r.Method != http.MethodHead {
+			io.Copy(w, f)
+		}
+		return
+	}
+	// Deployment files are immutable and hardlinked across deployments, so
+	// size+mtime identifies content; a changed file is a new inode.
+	h.Set("ETag", fmt.Sprintf(`"%x-%x"`, info.Size(), info.ModTime().UnixNano()))
+	http.ServeContent(w, r, info.Name(), info.ModTime(), f)
+}
+
+// functionScript maps api/<rel> to api/<rel>.js or api/<rel>/index.js.
+func functionScript(deployDir string, rel []string) []string {
+	var candidates [][]string
+	if len(rel) == 0 {
+		candidates = [][]string{{"api", "index.js"}}
+	} else {
+		last := rel[len(rel)-1]
+		candidates = [][]string{
+			append(append([]string{"api"}, rel[:len(rel)-1]...), last+".js"),
+			append(append([]string{"api"}, rel...), "index.js"),
+		}
+	}
+	for _, c := range candidates {
+		if apps.Hidden(c) {
+			continue
+		}
+		if _, info, err := apps.Resolve(deployDir, c); err == nil && info.Mode().IsRegular() {
+			return c
+		}
+	}
+	return nil
+}
+
+func (g *Gateway) orgLimits(ctx context.Context, orgID string) (quota.Limits, error) {
+	g.limitsMu.Lock()
+	if g.limits == nil {
+		g.limits = map[string]cachedLimits{}
+	}
+	c, ok := g.limits[orgID]
+	g.limitsMu.Unlock()
+	if ok && time.Now().Before(c.exp) {
+		return c.l, nil
+	}
+	l, _, err := g.Apps.Limits(ctx, g.Apps.DB(), orgID)
+	if err != nil {
+		return quota.Limits{}, err
+	}
+	g.limitsMu.Lock()
+	if len(g.limits) > 10000 {
+		g.limits = map[string]cachedLimits{}
+	}
+	g.limits[orgID] = cachedLimits{l, time.Now().Add(5 * time.Second)}
+	g.limitsMu.Unlock()
+	return l, nil
+}
+
+func untilMidnightUTC(now time.Time) time.Duration {
+	n := now.UTC()
+	return time.Date(n.Year(), n.Month(), n.Day()+1, 0, 0, 0, 0, time.UTC).Sub(n)
+}
+
+func (g *Gateway) serveFunction(w *countingWriter, r *http.Request, site *apps.Site, rel []string) {
+	a := site.App
+	script := functionScript(site.DeployDir, rel)
+	if script == nil {
+		jsonErr(w, http.StatusNotFound, "not_found", "No function at this path: api/<name> runs api/<name>.js or api/<name>/index.js.")
+		return
+	}
+	ctx := r.Context()
+	limits, err := g.orgLimits(ctx, a.OrgID)
+	if err != nil {
+		slog.Error("org limits", "org", a.OrgID, "err", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "Something went wrong.")
+		return
+	}
+	if limits.CPUMsPerRequest <= 0 || limits.FnRequestsPerDay <= 0 {
+		jsonErr(w, http.StatusForbidden, "functions_disabled", "Functions are disabled for this app's organization.")
+		return
+	}
+	ok, err := g.Meter.AllowRequest(ctx, a.OrgID, a.ID, limits.FnRequestsPerDay)
+	if err != nil {
+		slog.Error("request quota", "org", a.OrgID, "err", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "Something went wrong.")
+		return
+	}
+	if !ok {
+		wait := untilMidnightUTC(time.Now())
+		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+		jsonErr(w, http.StatusTooManyRequests, "quota_exceeded",
+			fmt.Sprintf("This app's organization has used its daily quota of %d function requests. It resets at 00:00 UTC.", limits.FnRequestsPerDay))
+		return
+	}
+	hard := limits.CPUMsPerRequest
+	soft := max(1, hard*3/4)
+	wall := g.Cfg.FnWallTimeout
+	lifetime := max(edge.WorkerLifetime, wall+5*time.Second)
+	depID := *a.ActiveDeploymentID
+	layout := g.Apps.Layout()
+	call := edge.Call{
+		OrgID: a.OrgID, AppID: a.ID, DeployID: depID,
+		AppDir:     layout.AppDir(a.ID),
+		DeployDir:  site.DeployDir,
+		EntriesDir: layout.EntriesDir(a.ID, depID),
+		Script:     script,
+		PublicURL:  g.Cfg.BaseURL.Scheme + "://" + r.Host + r.URL.RequestURI(),
+		Ref:        g.Signer.Ref(a.ID),
+		KVToken:    g.Signer.KVToken(a.ID),
+		Limits: edge.Limits{CPUSoftMs: soft, CPUHardMs: hard, MemoryMB: g.Cfg.FnMemoryMB,
+			WorkerTimeoutMs: lifetime.Milliseconds(), Wall: wall},
+	}
+	start := time.Now()
+	res := g.Runtime.Serve(w, r, call)
+	wallMs := time.Since(start).Milliseconds()
+	g.Meter.Add(a.OrgID, a.ID, metering.Counters{WallMs: max(wallMs, 1), EgressBytes: w.n})
+	if res.ErrorCode != "" {
+		slog.Info("function error", "app", a.ID, "script", strings.Join(script, "/"), "code", res.ErrorCode, "status", res.Status, "wall_ms", wallMs)
+	}
+}
+
+// Internal serves InternalHost behind the egress proxy: the event worker's
+// usage reports and the KV API used by the function shim.
+func (g *Gateway) Internal() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("POST /events", g.Runtime.EventsHandler(g.onEvent))
+	mux.HandleFunc("/kv/{app}/{op}", g.serveKV)
+	return mux
+}
+
+func (g *Gateway) onEvent(e edge.Event) {
+	if e.CPUMs > 0 && e.Org != "" && e.App != "" {
+		g.Meter.Add(e.Org, e.App, metering.Counters{CPUMs: e.CPUMs})
+	}
+	switch e.Type {
+	case "BootFailure", "UncaughtException":
+		slog.Info("function event", "type", e.Type, "app", e.App, "detail", e.Detail)
+	}
+}
+
+// OnEgress attributes proxied traffic to the app's org.
+func (g *Gateway) OnEgress(appID string, bytes, n int64) {
+	site, err := g.Apps.SiteByID(context.Background(), appID)
+	if err != nil {
+		return
+	}
+	g.Meter.Add(site.App.OrgID, appID, metering.Counters{EgressBytes: bytes, Subrequests: n})
+}
+
+func (g *Gateway) serveKV(w http.ResponseWriter, r *http.Request) {
+	appID := r.PathValue("app")
+	if !g.Signer.CheckKVToken(appID, r.Header.Get("X-Hoard-KV-Token")) {
+		jsonErr(w, http.StatusForbidden, "forbidden", "Invalid KV token.")
+		return
+	}
+	site, err := g.Apps.SiteByID(r.Context(), appID)
+	if err != nil {
+		jsonErr(w, http.StatusNotFound, "not_found", "App not found.")
+		return
+	}
+	ctx := r.Context()
+	key := r.URL.Query().Get("key")
+	switch op := r.PathValue("op"); {
+	case op == "get" && r.Method == http.MethodGet:
+		v, ok, err := g.Apps.KVGet(ctx, appID, key)
+		if err != nil {
+			kvErr(w, err)
+			return
+		}
+		if !ok {
+			jsonErr(w, http.StatusNotFound, "not_found", "No such key.")
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Write(v)
+	case op == "put" && r.Method == http.MethodPut:
+		body, err := io.ReadAll(io.LimitReader(r.Body, apps.KVMaxValueBytes+1))
+		if err != nil {
+			jsonErr(w, http.StatusBadRequest, "bad_request", "Could not read value.")
+			return
+		}
+		if err := g.Apps.KVPut(ctx, site.App.OrgID, appID, key, body); err != nil {
+			kvErr(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case op == "delete" && r.Method == http.MethodDelete:
+		if err := g.Apps.KVDelete(ctx, site.App.OrgID, appID, key); err != nil {
+			kvErr(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	case op == "list" && r.Method == http.MethodGet:
+		keys, err := g.Apps.KVList(ctx, appID, r.URL.Query().Get("prefix"))
+		if err != nil {
+			kvErr(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		writeJSONArray(w, keys)
+	default:
+		jsonErr(w, http.StatusNotFound, "not_found", "Unknown KV operation.")
+	}
+}
+
+func kvErr(w http.ResponseWriter, err error) {
+	var ue *apps.UserError
+	var qe *quota.ExceededError
+	switch {
+	case errors.As(err, &ue):
+		jsonErr(w, http.StatusBadRequest, ue.Code, ue.Msg)
+	case errors.As(err, &qe):
+		jsonErr(w, http.StatusForbidden, "quota_exceeded", "KV write would exceed the organization's storage quota.")
+	default:
+		slog.Error("kv", "err", err)
+		jsonErr(w, http.StatusInternalServerError, "internal", "KV operation failed.")
+	}
+}
+
+func writeJSONArray(w io.Writer, items []string) {
+	b, _ := json.Marshal(items)
+	w.Write(b)
+}

@@ -20,6 +20,7 @@ import (
 
 	"hoard.sharath.page/server/internal/api"
 	"hoard.sharath.page/server/internal/config"
+	"hoard.sharath.page/server/internal/dataplane"
 	"hoard.sharath.page/server/internal/db"
 	"hoard.sharath.page/server/internal/store"
 	"hoard.sharath.page/server/internal/sysapps"
@@ -90,6 +91,11 @@ func serve() error {
 	defer conn.Close()
 	st := store.New(conn)
 	core := api.New(cfg, st)
+	dp, err := dataplane.Setup(ctx, cfg, st, core)
+	if err != nil {
+		return err
+	}
+	defer dp.Close()
 
 	console, err := sysapps.Load("console", "", os.Getenv("HOARD_DEV_CONSOLE_URL"))
 	if err != nil {
@@ -100,8 +106,8 @@ func serve() error {
 		return err
 	}
 
-	// Control-plane routes. Host-based routing for tenant apps
-	// (<app>.<org>.<base>, custom domains) will sit in front of this mux.
+	// Control-plane routes. The data plane's host router sits in front:
+	// <label>.<APPS_DOMAIN> goes to tenant apps, CONTROL_HOST here.
 	mux := http.NewServeMux()
 	apiHandler := core.Handler()
 	mux.Handle(api.Prefix+"/", apiHandler)
@@ -114,7 +120,7 @@ func serve() error {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           securityHeaders(cfg, mux),
+		Handler:           dp.Handler(securityHeaders(cfg, mux)),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}

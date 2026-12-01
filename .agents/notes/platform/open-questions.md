@@ -58,3 +58,16 @@ Each has the default the agent went with, so work could continue.
     until a `TRUSTED_PROXIES` setting exists.
 19. **Landing copy** mentions per-org subdomains and access allowlists, which aren't built yet. Default: keep it
     as product direction. Tone it down until shipped?
+20. **App labels are global, no org suffix.** Any free label or a random one, unique per instance. Enforce
+    `-<org-slug>` to stop orgs squatting names? Default: no suffix.
+21. **Per-org memory and wall limits.** Only CPU ms is per org; memory (128 MB) and wall time (30 s) are
+    platform-wide env. Add quota columns + admin UI? Default: platform-wide.
+22. **Storage quota counts active deployment + KV**, not the 10 kept rollback deployments. Default as built.
+23. **Bare IP hosts reach the control plane; unknown hostnames 404.** Make IP access opt-in? Default as built.
+24. **No `node:*` / npm imports in functions** (runtime tries to fetch types through the blocked egress).
+    Default: standalone modules, matching the skill. Vetted npm path later?
+25. **Per-invocation subrequest cap** (CF free: 50) not enforced, only counted daily. Add a cap? Default: count.
+26. **Roles.** Members create/deploy/edit/rollback; admins delete apps and set access policies. Restrict
+    deploys to admins? Default as built.
+27. **Plain `go build` has no runtime** (static sites only, functions 503); release/Docker builds run
+    `scripts/fetch-edge-runtime.sh` and build with `-tags edgeruntime`. Default as built.

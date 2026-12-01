@@ -1,0 +1,216 @@
+package gateway
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"hoard.sharath.page/server/internal/access"
+	"hoard.sharath.page/server/internal/apps"
+	"hoard.sharath.page/server/internal/config"
+	"hoard.sharath.page/server/internal/db"
+	"hoard.sharath.page/server/internal/edge"
+	"hoard.sharath.page/server/internal/egress"
+	"hoard.sharath.page/server/internal/metering"
+	"hoard.sharath.page/server/internal/quota"
+	"hoard.sharath.page/server/internal/store"
+)
+
+func bundle(t *testing.T, files map[string]string) []byte {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for name, body := range files {
+		tw.WriteHeader(&tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644, Size: int64(len(body))})
+		tw.Write([]byte(body))
+	}
+	tw.Close()
+	gz.Close()
+	return buf.Bytes()
+}
+
+type env struct {
+	gw    *Gateway
+	h     http.Handler
+	meter *metering.Meter
+	appID string
+}
+
+func setup(t *testing.T) *env {
+	t.Helper()
+	ctx := context.Background()
+	dir := t.TempDir()
+	conn, err := db.Open(ctx, db.DriverSQLite, "file:"+filepath.Join(dir, "t.db"), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	st := store.New(conn)
+	st.Write(ctx, func(tx store.Tx) error {
+		return store.CreateOrg(ctx, tx, &store.Org{ID: "org_1", Slug: "acme", Name: "Acme"}, "u", "m", 1)
+	})
+	cfg, err := config.Load(func(k string) string {
+		return map[string]string{"BASE_URL": "http://hoard.localhost:3000", "DATA_DIR": dir}[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw := &Gateway{Cfg: cfg, Access: access.AllowAll{}, Signer: egress.NewSigner([]byte("k"))}
+	svc, err := apps.NewService(st, filepath.Join(dir, "apps"), quota.BuiltinDefaults, gw.ReservedLabel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gw.Apps, gw.Meter = svc, metering.New(st)
+	gw.Runtime = edge.New(edge.Options{DataDir: dir, ProxyAddr: "127.0.0.1:1"})
+	a, _, err := svc.Create(ctx, "org_1", "u", "todo", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.DeployBundle(ctx, "org_1", "u", a.ID, bytes.NewReader(bundle(t, map[string]string{
+		"index.html":      "<h1>home</h1>",
+		"docs/index.html": "<h1>docs</h1>",
+		"404.html":        "custom 404",
+		"api/hello.js":    "export default () => new Response('hi')",
+		"style.css":       "body{}",
+	}))); err != nil {
+		t.Fatal(err)
+	}
+	control := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "control") })
+	return &env{gw: gw, h: gw.Router(control), meter: gw.Meter, appID: a.ID}
+}
+
+func (e *env) get(t *testing.T, host, path string, hdr ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest("GET", path, nil)
+	r.Host = host
+	for i := 0; i+1 < len(hdr); i += 2 {
+		r.Header.Set(hdr[i], hdr[i+1])
+	}
+	w := httptest.NewRecorder()
+	e.h.ServeHTTP(w, r)
+	return w
+}
+
+func TestRouting(t *testing.T) {
+	e := setup(t)
+	if w := e.get(t, "hoard.localhost:3000", "/"); w.Body.String() != "control" {
+		t.Fatalf("control host: %q", w.Body.String())
+	}
+	if w := e.get(t, "127.0.0.1:3000", "/"); w.Body.String() != "control" {
+		t.Fatalf("IP host: %q", w.Body.String())
+	}
+	if w := e.get(t, "evil.example", "/"); w.Code != 404 {
+		t.Fatalf("unknown host: %d", w.Code)
+	}
+	if w := e.get(t, "evil.example", "/healthz"); w.Body.String() != "control" {
+		t.Fatalf("healthz on unknown host: %q", w.Body.String())
+	}
+	if w := e.get(t, "nope.hoard.localhost:3000", "/"); w.Code != 404 {
+		t.Fatalf("unknown app: %d", w.Code)
+	}
+	if w := e.get(t, "a.todo.hoard.localhost", "/"); w.Code != 404 {
+		t.Fatalf("nested label: %d", w.Code)
+	}
+	if w := e.get(t, "TODO.hoard.localhost.:3000", "/"); !strings.Contains(w.Body.String(), "home") {
+		t.Fatalf("case/trailing dot: %d %q", w.Code, w.Body.String())
+	}
+	if e.gw.URLFor("todo") != "http://todo.hoard.localhost:3000/" {
+		t.Fatal(e.gw.URLFor("todo"))
+	}
+}
+
+func TestStatic(t *testing.T) {
+	e := setup(t)
+	host := "todo.hoard.localhost:3000"
+	w := e.get(t, host, "/")
+	if w.Code != 200 || w.Body.String() != "<h1>home</h1>" || w.Header().Get("Cache-Control") != "no-cache" ||
+		!strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
+		t.Fatalf("index: %d %v %q", w.Code, w.Header(), w.Body.String())
+	}
+	etag := w.Header().Get("ETag")
+	if w := e.get(t, host, "/", "If-None-Match", etag); w.Code != 304 {
+		t.Fatalf("revalidate: %d", w.Code)
+	}
+	if w := e.get(t, host, "/docs"); w.Code != 308 || w.Header().Get("Location") != "/docs/" {
+		t.Fatalf("dir redirect: %d %v", w.Code, w.Header())
+	}
+	if w := e.get(t, host, "/docs/"); w.Body.String() != "<h1>docs</h1>" {
+		t.Fatalf("dir index: %q", w.Body.String())
+	}
+	if w := e.get(t, host, "/missing"); w.Code != 404 || w.Body.String() != "custom 404" {
+		t.Fatalf("404 page: %d %q", w.Code, w.Body.String())
+	}
+	if w := e.get(t, host, "/api/hello.js"); w.Code != 404 || strings.Contains(w.Body.String(), "Response") {
+		t.Fatalf("function source served: %d %q", w.Code, w.Body.String())
+	}
+	if w := e.get(t, host, "/%2e%2e/%2e%2e/etc/passwd"); w.Code != 404 {
+		t.Fatalf("traversal: %d", w.Code)
+	}
+	r := httptest.NewRequest("POST", "/", nil)
+	r.Host = host
+	rec := httptest.NewRecorder()
+	e.h.ServeHTTP(rec, r)
+	if rec.Code != 405 {
+		t.Fatalf("POST static: %d", rec.Code)
+	}
+	e.meter.Flush(context.Background())
+	rows, _ := metering.Daily(context.Background(), e.gw.Apps.DB(), "org_1", e.appID, "2000-01-01")
+	if len(rows) != 1 || rows[0].StaticRequests < 6 || rows[0].EgressBytes == 0 {
+		t.Fatalf("static usage: %+v", rows)
+	}
+}
+
+func TestFunctionsWithoutRuntime(t *testing.T) {
+	e := setup(t)
+	w := e.get(t, "todo.hoard.localhost:3000", "/api/hello")
+	var body struct {
+		Error struct{ Code, Message string }
+	}
+	json.Unmarshal(w.Body.Bytes(), &body)
+	if w.Code != 503 || body.Error.Code != "functions_unavailable" || !strings.Contains(body.Error.Message, "EDGE_RUNTIME_BIN") {
+		t.Fatalf("no runtime: %d %s", w.Code, w.Body.String())
+	}
+	if w := e.get(t, "todo.hoard.localhost:3000", "/api/missing"); w.Code != 404 {
+		t.Fatalf("missing function: %d", w.Code)
+	}
+}
+
+func TestDailyQuota(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	for i := 0; i < 3; i++ {
+		ok, err := e.meter.AllowRequest(ctx, "org_1", e.appID, 3)
+		if err != nil || !ok {
+			t.Fatalf("request %d refused: %v", i, err)
+		}
+	}
+	if ok, _ := e.meter.AllowRequest(ctx, "org_1", e.appID, 3); ok {
+		t.Fatal("4th request allowed")
+	}
+	if untilMidnightUTC(time.Date(2026, 1, 1, 23, 0, 0, 0, time.UTC)) != time.Hour {
+		t.Fatal("midnight")
+	}
+}
+
+func TestSanitize(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("X-Hoard-Secret", "x")
+	r.Header.Set("X-Hoard-KV-Token", "y")
+	r.Header.Set("Cookie", "hoard_session=a; __Host-hoard_session=b; theme=dark")
+	sanitize(r)
+	if r.Header.Get("X-Hoard-Secret") != "" || r.Header.Get("X-Hoard-KV-Token") != "" {
+		t.Fatal("internal headers kept")
+	}
+	if c := r.Header.Get("Cookie"); c != "theme=dark" {
+		t.Fatalf("cookie = %q", c)
+	}
+}

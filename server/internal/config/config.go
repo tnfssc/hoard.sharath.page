@@ -34,6 +34,7 @@ type Config struct {
 	SignupMode    SignupMode
 	SessionTTL    time.Duration
 	QuotaDefaults quota.Limits
+	DataPlane
 }
 
 // Secure reports whether cookies must carry the Secure attribute.
@@ -107,5 +108,6 @@ func Load(getenv func(string) string) (Config, error) {
 		FnRequestsPerDay: num("DEFAULT_QUOTA_FN_REQUESTS_PER_DAY", d.FnRequestsPerDay),
 		CPUMsPerRequest:  num("DEFAULT_QUOTA_CPU_MS_PER_REQUEST", d.CPUMsPerRequest),
 	}
+	errs = append(errs, loadDataPlane(get, &cfg)...)
 	return cfg, errors.Join(errs...)
 }
