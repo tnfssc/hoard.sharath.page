@@ -91,7 +91,7 @@ function ColumnChart({ metric, days, label }: { metric: Metric; days: DayTotals[
       </figcaption>
       <div className="relative">
         {/* Recessive scale: the peak on top, the baseline below. */}
-        <div className="mb-1 text-right text-[11px] text-muted-foreground tabular-nums" aria-hidden>
+        <div className="mb-1 h-4 text-right text-[11px] text-muted-foreground tabular-nums" aria-hidden>
           {max > 0 ? metric.format(max) : ""}
         </div>
         <div

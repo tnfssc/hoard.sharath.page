@@ -85,7 +85,7 @@ export function DeployPanel({ appId }: { appId: string }) {
     },
     onSuccess: (res) => {
       setPicked(null);
-      toast.success(`Deployed ${formatNumber(res.deployment.fileCount)} files`);
+      toast.success(`Deployed ${plural(res.deployment.fileCount, "file")}`);
     },
   });
 
@@ -195,11 +195,11 @@ export function DeployPanel({ appId }: { appId: string }) {
               <div className="min-w-0">
                 <div className="truncate font-medium">{picked.name}</div>
                 <div className="text-xs text-muted-foreground">
-                  {formatNumber(report.files)} files, {formatBytes(report.totalBytes)}
-                  {report.functions.length ? `, ${report.functions.length} functions` : ""}
+                  {plural(report.files, "file")}, {formatBytes(report.totalBytes)}
+                  {report.functions.length ? `, ${plural(report.functions.length, "function")}` : ""}
                   {" · "}
-                  {report.errors ? `${report.errors} errors` : "no errors"}
-                  {report.warnings ? `, ${report.warnings} warnings` : ""}
+                  {report.errors ? plural(report.errors, "error") : "no errors"}
+                  {report.warnings ? `, ${plural(report.warnings, "warning")}` : ""}
                 </div>
               </div>
               <div className="flex gap-2">
@@ -242,6 +242,10 @@ export function DeployPanel({ appId }: { appId: string }) {
       </div>
     </section>
   );
+}
+
+function plural(n: number, word: string): string {
+  return `${formatNumber(n)} ${word}${n === 1 ? "" : "s"}`;
 }
 
 /** The single top folder of a picked or dropped folder, for display. */

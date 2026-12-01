@@ -1,13 +1,5 @@
 import type { AppRow } from "@hoard/sdk";
 import { CopyButton } from "@hoard/ui/components/copy-button";
-import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbList,
-  BreadcrumbPage,
-  BreadcrumbSeparator,
-} from "@hoard/ui/components/ui/breadcrumb";
 import { Button } from "@hoard/ui/components/ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@hoard/ui/components/ui/empty";
 import { Skeleton } from "@hoard/ui/components/ui/skeleton";
@@ -80,19 +72,6 @@ function AppView({ app }: { app: AppRow }) {
 
   return (
     <>
-      <Breadcrumb>
-        <BreadcrumbList>
-          <BreadcrumbItem>
-            <BreadcrumbLink asChild>
-              <Link to="/app/apps">Apps</Link>
-            </BreadcrumbLink>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem>
-            <BreadcrumbPage>{app.label}</BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
       <PageHeader
         title={app.name || app.label}
         description={
@@ -124,7 +103,7 @@ function AppView({ app }: { app: AppRow }) {
       <DeployPanel appId={app.id} />
       <DeploymentsTable app={app} />
       <AppUsage appId={app.id} />
-      <div className="grid gap-6 lg:grid-cols-2">
+      <div className="grid items-start gap-6 lg:grid-cols-2">
         <AccessPolicyCard key={JSON.stringify(app.accessPolicy)} app={app} canEdit={isAdmin} />
         {isAdmin ? <DangerZone app={app} /> : null}
       </div>
