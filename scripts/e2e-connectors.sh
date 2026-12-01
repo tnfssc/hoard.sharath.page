@@ -1,0 +1,196 @@
+#!/usr/bin/env bash
+# End-to-end check of connectors: builds hoard with the embedded edge-runtime,
+# starts a fake upstream API on loopback (it logs whether the expected token
+# arrived, never the token), starts hoard with CONNECTORS_ALLOW_PRIVATE=1 so
+# the connector proxy may reach it, creates an org connection, deploys an app
+# whose function calls env.CONNECTORS.demo.fetch("/me"), and asserts:
+#   - the upstream received the credential
+#   - the function never saw the token (env, response, error paths)
+#   - allow rules, undeclared bindings and missing connections fail clearly
+#   - functions still can't reach the loopback upstream directly
+#   - hoard.json is not served
+# Only kills the processes it started (edge-runtime dies with hoard).
+#
+#   scripts/e2e-connectors.sh            # build + run
+#   KEEP=1 scripts/e2e-connectors.sh     # leave the work dir for inspection
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+WORK="$ROOT/.tmp/e2e-connectors-$$"
+DATA="$WORK/data"
+mkdir -p "$WORK/app/api" "$DATA"
+HOARD_PID=""
+UP_PID=""
+stop() {
+  local pid="$1"
+  [ -n "$pid" ] || return 0
+  if kill -0 "$pid" 2>/dev/null; then
+    kill "$pid" 2>/dev/null || true
+    for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.1; done
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+}
+cleanup() {
+  status=$?
+  stop "$HOARD_PID"
+  stop "$UP_PID"
+  if [ "$status" -ne 0 ]; then
+    echo "--- hoard log (tail)"; tail -n 60 "$WORK/hoard.log" 2>/dev/null || true
+    echo "--- upstream log"; cat "$WORK/upstream.log" 2>/dev/null || true
+  fi
+  if [ -z "${KEEP:-}" ] && [ "$status" -eq 0 ]; then rm -rf "$WORK"; else echo "work dir: $WORK"; fi
+}
+trap cleanup EXIT
+
+pass=0
+ok() { pass=$((pass + 1)); echo "ok   $*"; }
+die() { echo "FAIL $*" >&2; exit 1; }
+freeport() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])'; }
+
+echo "--- build"
+arch="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"
+[ -f "$ROOT/server/internal/edge/blob/edge-runtime-linux-$arch.zst" ] || "$ROOT/scripts/fetch-edge-runtime.sh" >/dev/null
+(cd "$ROOT/server" && go build -tags edgeruntime -trimpath -ldflags "-s -w" -o "$WORK/hoard" ./cmd/hoard)
+
+# --- fake upstream API: never echoes the token, only whether it matched.
+SECRET="sk_e2e_$(head -c 12 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+UP_PORT="$(freeport)"
+cat >"$WORK/upstream.mjs" <<'EOF'
+import http from "node:http";
+import fs from "node:fs";
+const [port, logFile] = process.argv.slice(2);
+const expected = process.env.EXPECTED_AUTH;
+http.createServer((req, res) => {
+  const auth = req.headers.authorization ?? "";
+  const verdict = auth === "" ? "none" : auth === expected ? "match" : "mismatch";
+  fs.appendFileSync(logFile, `${req.method} ${req.url} auth=${verdict} cookie=${req.headers.cookie ? "yes" : "no"}\n`);
+  res.setHeader("content-type", "application/json");
+  res.setHeader("set-cookie", "upstream=1");
+  res.end(JSON.stringify({ user: "demo-user", authPresent: auth !== "", authMatched: verdict === "match" }));
+}).listen(Number(port), "127.0.0.1");
+EOF
+EXPECTED_AUTH="Bearer $SECRET" node "$WORK/upstream.mjs" "$UP_PORT" "$WORK/upstream.log" &
+UP_PID=$!
+for _ in $(seq 50); do curl -sf "http://127.0.0.1:$UP_PORT/ping" >/dev/null && break; sleep 0.1; done
+: >"$WORK/upstream.log"
+ok "fake upstream on 127.0.0.1:$UP_PORT (pid $UP_PID)"
+
+PORT="$(freeport)"
+APPS_DOMAIN=hoard.localhost
+env -i PATH="$PATH" HOME="$WORK" PORT="$PORT" ADDR="127.0.0.1:$PORT" DATA_DIR="$DATA" \
+  BASE_URL="http://localhost:$PORT" APPS_DOMAIN="$APPS_DOMAIN" FN_WALL_TIMEOUT=10s CONNECTORS_ALLOW_PRIVATE=1 DEFAULT_QUOTA_CPU_MS_PER_REQUEST=200 DB_DRIVER="${DB_DRIVER:-turso}" \
+  "$WORK/hoard" serve >"$WORK/hoard.log" 2>&1 &
+HOARD_PID=$!
+for _ in $(seq 100); do curl -sf "http://127.0.0.1:$PORT/healthz" >/dev/null && break; sleep 0.1; done
+curl -sf "http://127.0.0.1:$PORT/healthz" >/dev/null || die "hoard did not start"
+[ "$(stat -c %a "$DATA/hoard.secret")" = 600 ] || die "hoard.secret should be 0600"
+ok "hoard started on :$PORT (pid $HOARD_PID), DATA_DIR/hoard.secret created 0600"
+
+CTL="http://localhost:$PORT/_hoard/api/v1"
+JAR="$WORK/cookies"
+sess() { curl -sS -b "$JAR" -c "$JAR" -H 'X-Hoard-CSRF: 1' -H 'Content-Type: application/json' "$@"; }
+sess -X POST "$CTL/auth/sign-up" -d '{"name":"E2E","email":"e2e@example.com","password":"correct horse battery"}' >/dev/null
+ORG_ID="$(sess -X POST "$CTL/orgs" -d '{"name":"E2E Org","slug":"e2e-org"}' | jq -r .org.id)"
+KEY="$(sess -X POST "$CTL/org/api-keys" -d '{"name":"e2e"}' | jq -r .key)"
+case "$KEY" in hrd_*) ;; *) die "create API key: $KEY" ;; esac
+API=(curl -sS -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json')
+ok "signed up, org $ORG_ID, API key"
+
+# --- connection
+CONN="$("${API[@]}" -X POST "$CTL/connectors/connections" \
+  -d "{\"name\":\"demo\",\"scope\":\"org\",\"kind\":\"secret\",\"baseUrl\":\"http://127.0.0.1:$UP_PORT/v1\",\"secret\":\"$SECRET\"}")"
+[ "$(echo "$CONN" | jq -r .connection.ref)" = "org:demo" ] || die "create connection: $CONN"
+CONN_ID="$(echo "$CONN" | jq -r .connection.id)"
+echo "$CONN" | grep -q "$SECRET" && die "create response echoed the secret"
+"${API[@]}" "$CTL/connectors/connections" | grep -q "$SECRET" && die "list echoed the secret"
+grep -rqa "$SECRET" "$DATA" && die "secret stored in plaintext under DATA_DIR"
+test_res="$("${API[@]}" -X POST "$CTL/connectors/connections/$CONN_ID/test" -d '{"path":"/me"}')"
+[ "$(echo "$test_res" | jq -r .ok)" = true ] || die "test connection: $test_res"
+ok "org connection org:demo created; secret never echoed, encrypted at rest; test → $(echo "$test_res" | jq -r .status)"
+: >"$WORK/upstream.log"
+
+# --- app
+cat >"$WORK/app/index.html" <<'EOF'
+<!doctype html><title>connectors</title>
+EOF
+cat >"$WORK/app/hoard.json" <<'EOF'
+{
+  "publicData": true,
+  "connectors": {
+    "demo": { "connection": "org:demo", "allow": ["GET /me"], "readOnly": true }
+  }
+}
+EOF
+cat >"$WORK/app/api/me.js" <<EOF
+export default async function (req, env) {
+  const res = await env.CONNECTORS.demo.fetch("/me", { headers: { authorization: "Bearer forged", cookie: "a=b" } });
+  const upstream = await res.json();
+  const probes = {};
+  for (const [label, path, init] of [["denied", "/admin"], ["post", "/me", { method: "POST", body: "{}" }], ["escape", "//evil.example/x"]]) {
+    try { await env.CONNECTORS.demo.fetch(path, init); probes[label] = "allowed"; }
+    catch (e) { probes[label] = e.name + ":" + (e.code ?? "") + ":" + e.message; }
+  }
+  try { await env.CONNECTORS.nope.fetch("/me"); } catch (e) { probes.undeclared = e.code + ":" + e.message; }
+  try { const r = await fetch("http://127.0.0.1:$UP_PORT/v1/me"); probes.direct = "status " + r.status; }
+  catch (e) { probes.direct = "blocked: " + e.message; }
+  const envVars = Object.fromEntries(["HOARD_APP", "HOARD_KV_TOKEN", "HOARD_CONNECTORS_TOKEN"].map((k) => [k, Deno.env.get(k)]));
+  return Response.json({
+    status: res.status,
+    setCookie: res.headers.get("set-cookie"),
+    upstream,
+    probes,
+    envVars,
+    keys: Object.keys(env),
+  });
+}
+EOF
+tar -czf "$WORK/app.tar.gz" -C "$WORK" app
+APP_ID="$("${API[@]}" -X POST "$CTL/apps" -d '{"label":"conn"}' | jq -r .app.id)"
+DEP="$(curl -sS -H "Authorization: Bearer $KEY" -X POST "$CTL/apps/$APP_ID/deployments" --data-binary @"$WORK/app.tar.gz")"
+case "$(echo "$DEP" | jq -r .deployment.id)" in dep_*) ;; *) die "deploy: $DEP" ;; esac
+ok "deployed app with hoard.json binding demo → org:demo"
+
+APP=(curl -sS --resolve "conn.$APPS_DOMAIN:$PORT:127.0.0.1")
+U="http://conn.$APPS_DOMAIN:$PORT"
+out="$("${APP[@]}" "$U/api/me")"
+echo "$out" | jq -e . >/dev/null || die "function: $out"
+[ "$(echo "$out" | jq -r .status)" = 200 ] || die "status: $out"
+[ "$(echo "$out" | jq -r .upstream.authMatched)" = true ] || die "upstream did not get the credential: $out"
+grep -q "^GET /v1/me auth=match cookie=no$" "$WORK/upstream.log" || die "upstream log: $(cat "$WORK/upstream.log")"
+grep -q "mismatch" "$WORK/upstream.log" && die "a forged Authorization reached upstream"
+echo "$out" | grep -q "$SECRET" && die "function saw the secret: $out"
+[ "$(echo "$out" | jq -r .setCookie)" = null ] || die "set-cookie leaked: $out"
+ok "env.CONNECTORS.demo.fetch(\"/me\"): upstream saw the credential (forged header dropped), function never saw it"
+
+p() { echo "$out" | jq -r ".probes.$1"; }
+case "$(p denied)" in ConnectorError:not_allowed:*) ;; *) die "allow rule: $(p denied)" ;; esac
+case "$(p post)" in ConnectorError:not_allowed:*) ;; *) die "readOnly: $(p post)" ;; esac
+case "$(p escape)" in TypeError:*) ;; *) die "host escape: $(p escape)" ;; esac
+case "$(p undeclared)" in connector_not_declared:*) ;; *) die "undeclared: $(p undeclared)" ;; esac
+case "$(p direct)" in blocked:*|"status 403") ;; *) die "direct loopback fetch: $(p direct)" ;; esac
+[ "$(grep -c . "$WORK/upstream.log")" = 1 ] || die "denied calls reached upstream: $(cat "$WORK/upstream.log")"
+ok "allow rules, readOnly, path escapes and undeclared bindings throw ConnectorError; direct fetch blocked"
+
+code="$("${APP[@]}" -o /dev/null -w '%{http_code}' "$U/hoard.json")"
+[ "$code" = 404 ] || die "hoard.json served: $code"
+ok "hoard.json is not served ($code)"
+
+# --- deploy-time checks
+sed -i 's/org:demo/owner:missing/' "$WORK/app/hoard.json"
+tar -czf "$WORK/bad.tar.gz" -C "$WORK" app
+bad="$(curl -sS -H "Authorization: Bearer $KEY" -X POST "$CTL/apps/$APP_ID/deployments" --data-binary @"$WORK/bad.tar.gz")"
+[ "$(echo "$bad" | jq -r .error.code)" = connection_not_found ] || die "missing connection deploy: $bad"
+printf '{"connectors":{"demo":{"connection":"org:demo"}}}' >"$WORK/app/hoard.json"
+tar -czf "$WORK/bad.tar.gz" -C "$WORK" app
+bad="$(curl -sS -H "Authorization: Bearer $KEY" -X POST "$CTL/apps/$APP_ID/deployments" --data-binary @"$WORK/bad.tar.gz")"
+[ "$(echo "$bad" | jq -r .error.code)" = public_data_required ] || die "public ack: $bad"
+ok "deploys fail clearly: connection_not_found, public_data_required"
+
+# Each connector call that reaches upstream counts as one subrequest (denied
+# calls fail before; the direct 127.0.0.1 fetch is refused inside the runtime).
+usage="$("${API[@]}" "$CTL/apps/$APP_ID/usage?days=1")"
+sub="$(echo "$usage" | jq -r .total.subrequests)"
+[ "$sub" = 1 ] || die "subrequests not metered: $usage"
+ok "connector calls metered: $sub subrequests, $(echo "$usage" | jq -r .total.egressBytes) bytes"
+
+echo "--- $pass checks passed"
