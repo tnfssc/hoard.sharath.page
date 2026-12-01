@@ -1,0 +1,102 @@
+# AGENTS.md — Hoard
+
+## What Hoard is
+
+A self-hostable "mini Cloudflare Workers + Pages + Access" in **one binary**. Users belong to orgs. A platform
+admin panel manages users, orgs and per-org quotas; a client console lets org members manage their sites, apps,
+files and API keys. Apps (static files + small functions), the functions runtime, domains/TLS, the live sync
+engine and connectors are being designed in parallel; this tree is the foundation they plug into.
+
+**Agent memory: [`.agents/notes/`](.agents/notes/README.md) — read its README, then the feature folder you are
+touching, before building anything.** Start with `platform/brief.md` (what the user asked for),
+`platform/decision-go-core-dogfood-panels.md` (the shape) and `platform/open-questions.md`.
+
+## Status
+
+Foundation built (2026-12-02): Go core (auth, sessions, orgs, members, invitations, API keys, quotas, admin
+API), console + admin panels, Docker image. Not built: apps/deploys, functions runtime, host routing/domains,
+Access, sync feed, connectors, metering. The old Go file host lives in `legacy/go/` for reference only.
+
+When a note and the code disagree, the code wins — fix the note in the same change.
+
+## Stack
+
+- **Core:** Go 1.27, stdlib-first (`net/http` mux, `CrossOriginProtection`), one `CGO_ENABLED=0` binary.
+  DB via `database/sql`: `tursogo` (default) or `modernc.org/sqlite` (`DB_DRIVER=sqlite`), same SQL, same file.
+  Hand-written queries, embedded migrations, trigger-fed `changes` log. argon2id (`golang.org/x/crypto`).
+- **Panels:** React 19 SPAs, Vite, TanStack Router (file routes) + TanStack Query (TanStack DB sync next),
+  shadcn/ui stock new-york/neutral, Tailwind v4, motion tokens from zevium. Built, then embedded via `go:embed`.
+- **Workspace:** pnpm + Turborepo, Node 24, TypeScript strict, oxlint, prettier, vitest. Tools pinned in
+  `mise.toml`.
+
+```
+server/            Go module: cmd/hoard, internal/{api,auth,config,db,quota,slug,store,sysapps}
+apps/console/      System app at "/": landing, auth, invites, org console
+apps/admin/        System app at "/admin": platform admin
+packages/sdk/      @hoard/sdk: core API client + wire types (+ slug rules shared with Go)
+packages/ui/       @hoard/ui: shadcn components, theme, styles, motion tokens, helpers
+docs/core-api.md   Core API reference
+legacy/go/         Previous file-host prototype (not built or shipped)
+skills/, wisdom/   Agent skills and project lore (kept from the prototype)
+```
+
+## Rules
+
+### Product rules
+
+- One binary is the product. Docker only wraps it. Nothing may require a sidecar service to run.
+- Tenant comes from the session's active org (or the API key's org), never from a URL or body.
+- Panels are system apps: they talk to the core API over HTTP like any tenant app. No private endpoints, no
+  shared Go/TS code paths. Server-side glue a panel needs goes into the core API for now (candidate to move to
+  the panel's `api/` once the runtime exists).
+- Self-host first: no required email provider, no required external services. Show links instead of mailing.
+
+### Code rules
+
+- Go: stdlib first; a new dependency needs a reason in the commit. Small files per concern. `gofmt`.
+- SQL stays portable SQLite (both drivers run every test). All writes go through `store.Write` (single writer,
+  returns `txid`). New synced tables get triggers listing columns explicitly; never log secrets.
+- Validate at the boundary (`decode` rejects unknown fields). Errors to users are `apiError` codes with
+  human messages; everything else maps to `internal` and is logged, never shown.
+- TypeScript strict; no `any` without a comment. Keep server data access in `src/lib/hoard.ts` query options so
+  TanStack DB collections can replace them.
+- Prefer deleting dead code over commenting it out. No backwards-compat shims unless asked.
+
+### UI rules (from zevium)
+
+- Stock shadcn components, unmodified, in `packages/ui`. Semantic tokens only (`bg-primary`,
+  `text-muted-foreground`); raw Tailwind colors are a review reject.
+- Animation values from `packages/ui/src/lib/motion.ts` / CSS vars (`--ease`, `--dur-*`); respect
+  `prefers-reduced-motion`.
+- Loading = layout-stable skeletons; use `isPending`. Mutations: `.mutate()` in handlers.
+- No form library: controlled state + `humanError()`.
+- CSP is `script-src 'self'`: no inline scripts in `index.html`.
+
+## Development
+
+```bash
+mise install          # go, node, pnpm
+pnpm install
+pnpm dev              # Go on :3000 proxying both Vite dev servers (HMR); data in ./.data
+pnpm build            # panels → embedded → dist/hoard
+pnpm typecheck && pnpm lint && pnpm test && pnpm build   # must all pass
+pnpm format
+```
+
+- Open http://localhost:3000. The first account becomes platform admin.
+- Go only: `cd server && go test ./...`. Driver matrix runs in `internal/db` and `internal/api` tests.
+- Scratch files go in `.tmp/` (gitignored).
+- E2E: run the binary from an empty dir and drive it with `agent-browser` (see `platform/verification.md`).
+
+## Keeping agent memory current
+
+- Notes live in `.agents/notes/<feature>/<slug>.md`, one fact per file, `name`/`description` frontmatter.
+  Conventions: [.agents/notes/README.md](.agents/notes/README.md).
+- Changed behavior → update the owning note in the same change. User decision → a decision note.
+- Questions for the user → append to `.agents/notes/platform/open-questions.md` with the default you took.
+- Never put secrets, tokens or personal data in notes.
+
+## Commits
+
+- Conventional Commits with a scope (`feat(server): …`, `feat(console): …`, `build(docker): …`).
+- Merge commits, no history rewrites. Don't push unless asked.
