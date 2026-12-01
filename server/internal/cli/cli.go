@@ -31,7 +31,7 @@ const (
 // Commands lists the subcommands this package handles, for cmd/hoard's dispatch.
 var Commands = map[string]bool{
 	"login": true, "logout": true, "whoami": true, "apps": true, "deploy": true, "validate": true,
-	"put": true, "rm": true, "rollback": true, "deployments": true, "usage": true, "access": true, "help": true,
+	"put": true, "rm": true, "rollback": true, "deployments": true, "usage": true, "access": true, "logs": true, "help": true,
 }
 
 const usageText = `hoard: deploy apps to a hoard server (and run one: hoard serve)
@@ -55,6 +55,9 @@ Apps:
   hoard access <app> [public|org|allowlist] [--emails a@x.com,@x.org] [--org-members]
                                                    show or set who may open the app (org admin)
   hoard usage [--days N]                           org limits, usage and per-app counters
+  hoard logs <app> [--follow] [--since 10m] [--level error] [--request <id>] [--limit N]
+                                                   function logs (console + one line per request)
+  hoard logs <app> --enable|--disable              turn recording on or off (off by default)
 
 <app> is an app label (todo) or id (app_...). deploy remembers the app in
 <dir>/.hoard.json (a dotfile, never deployed).
@@ -199,6 +202,8 @@ func (c *ctx) run(args []string) error {
 		return c.usage(args)
 	case "access":
 		return c.access(args)
+	case "logs":
+		return c.logs(args)
 	}
 	return usageErr("unknown command %q", cmd)
 }

@@ -12,6 +12,7 @@ import { useMemo, useState } from "react";
 import { AccessBadge } from "@/components/apps/access-badge";
 import { AccessPolicyCard } from "@/components/apps/access-policy-card";
 import { AppConnectors } from "@/components/apps/app-connectors";
+import { AppTabs } from "@/components/apps/app-tabs";
 import { DangerZone } from "@/components/apps/danger-zone";
 import { DeployPanel } from "@/components/apps/deploy-panel";
 import { DeploymentsTable } from "@/components/apps/deployments-table";
@@ -101,6 +102,7 @@ function AppView({ app }: { app: AppRow }) {
           ) : null
         }
       />
+      <AppTabs appId={app.id} current="overview" />
       <DeployPanel appId={app.id} />
       <DeploymentsTable app={app} />
       <AppConnectors app={app} />

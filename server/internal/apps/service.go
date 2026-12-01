@@ -244,7 +244,21 @@ func (s *Service) SetAccessPolicy(ctx context.Context, orgID, appID string, poli
 	return txid, err
 }
 
-// Delete removes the app, its deployments, KV and files. Usage history stays.
+// SetLogsEnabled turns function logs on or off. Turning them off keeps the
+// stored lines until retention (or DELETE /apps/{id}/logs) removes them.
+func (s *Service) SetLogsEnabled(ctx context.Context, orgID, appID string, on bool) (int64, error) {
+	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+		if _, err := appInOrg(ctx, tx, orgID, appID); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `UPDATE apps SET logs_enabled = ?, updated_at = ? WHERE id = ?`, on, s.now().UnixMilli(), appID)
+		return err
+	})
+	s.cache.invalidate()
+	return txid, err
+}
+
+// Delete removes the app, its deployments, KV, logs and files. Usage history stays.
 func (s *Service) Delete(ctx context.Context, orgID, appID string) (int64, error) {
 	unlock := s.lock(appID)
 	defer unlock()
@@ -253,7 +267,7 @@ func (s *Service) Delete(ctx context.Context, orgID, appID string) (int64, error
 		if _, err := appInOrg(ctx, tx, orgID, appID); err != nil {
 			return err
 		}
-		for _, q := range []string{`DELETE FROM deployments WHERE app_id = ?`, `DELETE FROM kv WHERE app_id = ?`, `DELETE FROM apps WHERE id = ?`} {
+		for _, q := range []string{`DELETE FROM deployments WHERE app_id = ?`, `DELETE FROM kv WHERE app_id = ?`, `DELETE FROM fn_logs WHERE app_id = ?`, `DELETE FROM apps WHERE id = ?`} {
 			if _, err := tx.ExecContext(ctx, q, appID); err != nil {
 				return err
 			}
