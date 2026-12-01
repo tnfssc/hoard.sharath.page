@@ -21,6 +21,7 @@ import type {
   UsageCounters,
   UsageDay,
 } from "./types";
+import { logsQueryString, type LogQuery, type LogsResponse } from "./logs";
 
 export const DEFAULT_BASE_URL = "/_hoard/api/v1";
 export const CSRF_HEADER = "X-Hoard-CSRF";
@@ -148,6 +149,13 @@ export function createHoardClient(options: ClientOptions = {}) {
       setAccess: (id: string, policy: AccessPolicy) =>
         request<{ accessPolicy: AccessPolicy } & TxResult>("PUT", `/apps/${enc(id)}/access`, policy),
       usage: (id: string, days = 30) => request<UsageResponse>("GET", `/apps/${enc(id)}/usage?days=${days}`),
+      setLogsEnabled: (id: string, logsEnabled: boolean) =>
+        request<TxResult>("PATCH", `/apps/${enc(id)}`, { logsEnabled }),
+      logs: (id: string, query?: LogQuery) =>
+        request<LogsResponse>("GET", `/apps/${enc(id)}/logs${logsQueryString(query)}`),
+      clearLogs: (id: string) => request<{ deleted: number }>("DELETE", `/apps/${enc(id)}/logs`),
+      /** URL for an EventSource live tail (cookie auth; see docs/core-api.md#function-logs). */
+      logsStreamUrl: (id: string, query?: LogQuery) => `${baseUrl}/apps/${enc(id)}/logs${logsQueryString(query, true)}`,
     },
     usage: {
       daily: (days = 30, appId?: string) =>

@@ -172,6 +172,8 @@ export interface App {
   accessPolicy: AccessPolicy;
   activeDeploymentId: string | null;
   kvBytes: number;
+  /** Function logs are recorded (off by default; see docs/logs.md). */
+  logsEnabled: boolean;
   createdBy: string;
   createdAt: number;
   updatedAt: number;

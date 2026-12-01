@@ -75,7 +75,7 @@ export const live = new PrincipalScope((signal) => {
     apps: sync.collection<AppRow>({
       shape: "apps",
       getKey: (a) => a.id,
-      // Rollback (activeDeploymentId), access policy and rename are each
+      // Rollback (activeDeploymentId), access policy, rename and the logs toggle are each
       // known client-side, so they apply now and settle on the feed.
       onUpdate: ({ transaction }) =>
         Promise.all(
@@ -88,6 +88,7 @@ export const live = new PrincipalScope((signal) => {
               calls.push(hoard.apps.setAccess(o.id, m.accessPolicy));
             }
             if (m.name !== o.name) calls.push(hoard.apps.rename(o.id, m.name));
+            if (m.logsEnabled !== o.logsEnabled) calls.push(hoard.apps.setLogsEnabled(o.id, m.logsEnabled));
             return calls;
           }),
         ),
