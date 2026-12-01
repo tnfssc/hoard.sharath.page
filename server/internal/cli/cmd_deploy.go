@@ -304,19 +304,19 @@ func checkOneModule(dest string, src []byte, existing []apps.FileEntry, syntax S
 		have[f.Path] = true
 	}
 	r := &Report{Errors: []Issue{}, Warnings: []Issue{}, Functions: []string{}, SyntaxChecked: syntax != nil}
-	info := scanJS(string(src))
+	info := apps.ScanJS(string(src))
 	if syntax != nil {
 		if err := syntax(dest, src); err != nil {
 			r.errorf("syntax", dest, "%v", err)
 		}
 	}
-	if info.usesRequire {
+	if info.UsesRequire {
 		r.errorf("require", dest, "require() does not exist in functions (they are ES modules); use import from a relative path, or inline the code")
 	}
-	for _, spec := range info.specifiers {
+	for _, spec := range info.Specifiers {
 		checkSpecifier(r, dest, spec, func(t string) bool { return have[t] })
 	}
-	if !info.defaultExport {
+	if !info.DefaultExport {
 		r.warnf("no_default_export", dest, "no default export: fine for a helper module, but requests to this path will fail")
 	}
 	return r

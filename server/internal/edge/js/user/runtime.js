@@ -142,6 +142,21 @@ const CONNECTORS = new Proxy(Object.freeze({}), {
   },
 });
 
+// This file sits in <app>/entries/<deploy>/; the app's files are in
+// <app>/deploys/<deploy>/. Error text names them relative to the deployment
+// and hides every other path (imports outside it are refused by the import
+// map; see internal/edge).
+const HERE = new URL(".", import.meta.url);
+const DEPLOY_URL = new URL("../../deploys/" + HERE.pathname.split("/").filter(Boolean).pop() + "/", HERE).href;
+
+function scrub(msg) {
+  return String(msg)
+    .replaceAll(DEPLOY_URL, "")
+    .replace(/hoard-denied:[^\s"'`)]*/g, "(outside this deployment)")
+    .replace(/file:\/\/\/[^\s"'`)]*/g, "(server path)")
+    .replace(/\/var\/tmp\/sb-compile-edge-runtime\/[^\s"'`)]*/g, "(server path)");
+}
+
 export function start(mod) {
   const fn = typeof mod === "function"
     ? mod
@@ -166,7 +181,7 @@ export function start(mod) {
       }
       return res;
     } catch (e) {
-      return new Response("Uncaught exception: " + (e && e.message ? e.message : String(e)) + "\n", { status: 500 });
+      return new Response("Uncaught exception: " + scrub(e && e.message ? e.message : String(e)) + "\n", { status: 500 });
     }
   });
 }

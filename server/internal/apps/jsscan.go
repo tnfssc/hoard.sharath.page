@@ -1,6 +1,8 @@
-package cli
+package apps
 
 import (
+	"net/url"
+	"path"
 	"regexp"
 	"strings"
 )
@@ -8,7 +10,8 @@ import (
 // stripComments blanks out // and /* */ comments but keeps string and
 // template literals, so import specifiers stay visible and commented-out code
 // doesn't count. Newlines are kept so offsets map to the same lines. The same
-// algorithm lives in skills/hoard-app/validate.mjs.
+// algorithm lives in skills/hoard-app/validate.mjs. Used by the server's
+// deploy-time import check (imports.go) and the CLI validator.
 func stripComments(src string) string {
 	var b strings.Builder
 	b.Grow(len(src))
@@ -72,17 +75,20 @@ var (
 	defaultExportRE  = regexp.MustCompile(`(?:^|[^.\w$])export\s+default\b|(?:^|[^.\w$])export\s*\{[^}]*\bas\s+default\b`)
 )
 
-// jsInfo is what the validator needs to know about one module's source.
-type jsInfo struct {
-	specifiers     []string // static, re-export and literal dynamic imports
-	dynamicUnknown bool     // import(expr) with a non-literal specifier
-	usesRequire    bool
-	defaultExport  bool
+// JSInfo is what the validators need to know about one module's source.
+type JSInfo struct {
+	Specifiers     []string // static, re-export and literal dynamic imports
+	DynamicUnknown bool     // import(expr) with a non-literal specifier
+	UsesRequire    bool
+	DefaultExport  bool
 }
 
-func scanJS(src string) jsInfo {
+// ScanJS finds a module's import specifiers with regexes (no parser): good
+// enough to report mistakes early. The runtime's import map is what actually
+// confines modules to their deployment (internal/edge).
+func ScanJS(src string) JSInfo {
 	code := stripComments(src)
-	var info jsInfo
+	var info JSInfo
 	seen := map[string]bool{}
 	add := func(re *regexp.Regexp) int {
 		n := 0
@@ -90,7 +96,7 @@ func scanJS(src string) jsInfo {
 			n++
 			if !seen[m[1]] {
 				seen[m[1]] = true
-				info.specifiers = append(info.specifiers, m[1])
+				info.Specifiers = append(info.Specifiers, m[1])
 			}
 		}
 		return n
@@ -98,36 +104,55 @@ func scanJS(src string) jsInfo {
 	add(staticImportRE)
 	add(reexportRE)
 	literal := add(dynamicLiteralRE)
-	info.dynamicUnknown = len(dynamicAnyRE.FindAllStringIndex(code, -1)) > literal
-	info.usesRequire = requireRE.MatchString(code)
-	info.defaultExport = defaultExportRE.MatchString(code)
+	info.DynamicUnknown = len(dynamicAnyRE.FindAllStringIndex(code, -1)) > literal
+	info.UsesRequire = requireRE.MatchString(code)
+	info.DefaultExport = defaultExportRE.MatchString(code)
 	return info
 }
 
-// specKind classifies an import specifier by whether the runtime can load it.
-type specKind int
+// SpecKind classifies an import specifier by whether the runtime can load it.
+type SpecKind int
 
 const (
-	specRelative specKind = iota // ./x.js, ../lib/x.js: loaded from the deployment
-	specAbsolute                 // /x.js: a host filesystem path, never what you want
-	specNode                     // node:fs
-	specNpm                      // npm:, jsr:
-	specRemote                   // http(s):, data:
-	specBare                     // lodash
+	SpecRelative SpecKind = iota // ./x.js, ../lib/x.js: loaded from the deployment
+	SpecAbsolute                 // /x.js: a host filesystem path, never what you want
+	SpecNode                     // node:fs
+	SpecNpm                      // npm:, jsr:
+	SpecRemote                   // http(s):, data:, file:
+	SpecBare                     // lodash
 )
 
-func classify(spec string) specKind {
+// ClassifySpecifier sorts an import specifier into a SpecKind.
+func ClassifySpecifier(spec string) SpecKind {
 	switch {
 	case strings.HasPrefix(spec, "./") || strings.HasPrefix(spec, "../"):
-		return specRelative
+		return SpecRelative
 	case strings.HasPrefix(spec, "/"):
-		return specAbsolute
+		return SpecAbsolute
 	case strings.HasPrefix(spec, "node:"):
-		return specNode
+		return SpecNode
 	case strings.HasPrefix(spec, "npm:") || strings.HasPrefix(spec, "jsr:"):
-		return specNpm
+		return SpecNpm
 	case strings.HasPrefix(spec, "http:") || strings.HasPrefix(spec, "https:") || strings.HasPrefix(spec, "data:") || strings.HasPrefix(spec, "file:"):
-		return specRemote
+		return SpecRemote
 	}
-	return specBare
+	return SpecBare
+}
+
+// ResolveImport joins a relative specifier to the deployment-relative path of
+// the module importing it the way URL resolution does: percent-escapes are
+// decoded (so "%2e%2e" climbs like ".."), query and fragment dropped. ok is
+// false when the result leaves the deployment.
+func ResolveImport(from, spec string) (target string, ok bool) {
+	if i := strings.IndexAny(spec, "?#"); i >= 0 {
+		spec = spec[:i]
+	}
+	if u, err := url.PathUnescape(spec); err == nil {
+		spec = u
+	}
+	target = path.Join(path.Dir(from), spec)
+	if target == ".." || strings.HasPrefix(target, "../") || strings.HasPrefix(target, "/") {
+		return "", false
+	}
+	return target, true
 }

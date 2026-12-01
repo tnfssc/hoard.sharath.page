@@ -2,9 +2,10 @@
 # End-to-end check of the data plane: builds hoard with the embedded
 # edge-runtime, starts it on a temp DATA_DIR, signs up, creates an org and an
 # API key, deploys a sample app and asserts static serving, functions, KV,
-# CPU limits, SSRF blocking, metering, single-file updates, rollback and the
-# daily request quota. Only kills the hoard process it started (edge-runtime
-# dies with it via Pdeathsig).
+# CPU limits, SSRF blocking, metering, single-file updates, rollback, the
+# daily request quota and the function module sandbox (no imports outside the
+# deployment, no host paths in errors, api/-only bundles). Only kills the
+# hoard process it started (edge-runtime dies with it via Pdeathsig).
 #
 #   scripts/e2e-dataplane.sh            # build + run
 #   KEEP=1 scripts/e2e-dataplane.sh     # leave the work dir for inspection
@@ -308,6 +309,106 @@ code="$("${APP[@]}" -o /dev/null -w '%{http_code}' "$U/")"
 [ "$code" = 404 ] || die "deleted app still served: $code"
 [ ! -e "$DATA/apps/$APP_ID" ] || die "app dir not removed"
 ok "delete removes the app, its files and host"
+
+# --- function module sandbox: an app reads only its own deployment
+# (.agents/notes/platform/fix-function-import-sandbox.md)
+sess -X PUT "$CTL/admin/orgs/$ORG_ID/quota" -d '{"fnRequestsPerDay": 100000}' | jq -e .limits >/dev/null || die "reset quota"
+sleep 5.5 # gateway caches org limits for 5s
+newapp() { "${API[@]}" -X POST "$CTL/apps" -H 'Content-Type: application/json' -d "{\"label\":\"$1\"}" | jq -r .app.id; }
+deploy() { "${API[@]}" -X POST "$CTL/apps/$1/deployments" --data-binary @"$2"; }
+SB="$WORK/sandbox"
+mkdir -p "$SB/a/api" "$SB/a/lib" "$SB/b/api" "$SB/b/lib" "$SB/c/api/v1"
+echo '<h1>a</h1>' >"$SB/a/index.html"
+echo 'export const s = "A-SECRET"; export default () => new Response(s);' >"$SB/a/api/secret.js"
+echo '{"k":"A-JSON"}' >"$SB/a/lib/cfg.json"
+tar -czf "$SB/a.tar.gz" -C "$SB/a" .
+APP_A="$(newapp e2e-a)"
+DEP_A="$(deploy "$APP_A" "$SB/a.tar.gz" | jq -r .deployment.id)"
+case "$DEP_A" in dep_*) ;; *) die "deploy app A: $DEP_A" ;; esac
+A_DIR="$DATA/apps/$APP_A/deploys/$DEP_A"
+[ -f "$A_DIR/api/secret.js" ] || die "app A layout changed: $A_DIR"
+APP_B="$(newapp e2e-b)"
+B=(curl -sS --resolve "e2e-b.$APPS_DOMAIN:$PORT:127.0.0.1")
+UB="http://e2e-b.$APPS_DOMAIN:$PORT"
+
+# Deploy-time: the server refuses imports that leave the app, whatever the client.
+for spec in "../../../../$APP_A/deploys/$DEP_A/api/secret.js" "$A_DIR/lib/cfg.json" "/etc/os-release" "file://$A_DIR/api/secret.js" "./%2e%2e/%2e%2e/%2e%2e/%2e%2e/$APP_A/deploys/$DEP_A/api/secret.js"; do
+  rm -rf "$SB/bad" && mkdir -p "$SB/bad/api"
+  echo x >"$SB/bad/index.html"
+  printf 'import x from %s with { type: "json" };\nexport default () => Response.json(x);\n' "$(jq -rn --arg s "$spec" '$s|@json')" >"$SB/bad/api/x.js"
+  tar -czf "$SB/bad.tar.gz" -C "$SB/bad" .
+  res="$(deploy "$APP_B" "$SB/bad.tar.gz")"
+  [ "$(echo "$res" | jq -r .error.code)" = import_outside_app ] || die "deploy importing $spec accepted: $res"
+done
+ok "deploys importing another app or host files (climb, absolute .json, /etc, file:, %2e%2e) refused with import_outside_app"
+
+# App B: in-app imports work; the escapes below get past the regex scan (an
+# import() with options, a computed import, files placed on disk like an
+# old deployment) and must be stopped by the runtime's import map.
+echo 'export const l = "B-lib";' >"$SB/b/lib/x.js"
+echo 'export const l2 = "B-lib2";' >"$SB/b/api/_lib.js"
+echo '{"k":"B-JSON"}' >"$SB/b/api/cfg.json"
+cat >"$SB/b/api/ok.js" <<'EOF'
+import { l } from "../lib/x.js";
+import { l2 } from "./_lib.js";
+import cfg from "./cfg.json" with { type: "json" };
+export default () => Response.json({ l, l2, k: cfg.k });
+EOF
+cat >"$SB/b/api/dyn.js" <<EOF
+export default async () => Response.json(await import(
+  "../../../../$APP_A/deploys/$DEP_A/lib/cfg.json", { with: { type: "json" } }));
+EOF
+cat >"$SB/b/api/computed.js" <<'EOF'
+export default async (req) => {
+  const s = new URL(req.url).searchParams.get("s");
+  return Response.json(await import(s, s.endsWith(".json") ? { with: { type: "json" } } : undefined));
+};
+EOF
+cat >"$SB/b/api/throw.js" <<'EOF'
+export default () => { throw new Error("thrown at " + import.meta.url); };
+EOF
+tar -czf "$SB/b.tar.gz" -C "$SB/b" .
+DEP_B="$(deploy "$APP_B" "$SB/b.tar.gz" | jq -r .deployment.id)"
+case "$DEP_B" in dep_*) ;; *) die "deploy app B: $DEP_B" ;; esac
+okb="$("${B[@]}" "$UB/api/ok")"
+[ "$(echo "$okb" | jq -c .)" = '{"l":"B-lib","l2":"B-lib2","k":"B-JSON"}' ] || die "in-app imports: $okb"
+ok "in-app imports load (./_lib.js, ../lib/x.js, ./cfg.json)"
+
+B_DIR="$DATA/apps/$APP_B/deploys/$DEP_B"
+printf 'import { s } from "../../../../%s/deploys/%s/api/secret.js";\nexport default () => new Response(s);\n' "$APP_A" "$DEP_A" >"$B_DIR/api/climb.js"
+printf 'import c from "%s/lib/cfg.json" with { type: "json" };\nexport default () => Response.json(c);\n' "$A_DIR" >"$B_DIR/api/abs.js"
+printf 'import c from "/etc/os-release";\nexport default () => new Response(c);\n' >"$B_DIR/api/etc.js"
+echo '{"secret":"DATA-JSON"}' >"$DATA/e2e-host.json"
+printf 'import c from "../../../../../e2e-host.json" with { type: "json" };\nexport default () => Response.json(c);\n' >"$B_DIR/api/datajson.js"
+noleak() { # $1 label, $2 body
+  case "$2" in *A-SECRET* | *A-JSON* | *DATA-JSON* | *ID=*) die "$1 read a file outside its deployment: $2" ;; esac
+  case "$2" in *"$ROOT"* | *"$DATA"* | *sb-compile-edge-runtime* | *file://*) die "$1 error leaks a host path: $2" ;; esac
+}
+for fn in climb abs etc datajson dyn throw; do
+  out="$("${B[@]}" -w ' %{http_code}' "$UB/api/$fn")"
+  case "$out" in *" 500") ;; *) die "/api/$fn should fail with 500: $out" ;; esac
+  noleak "/api/$fn" "$out"
+done
+for s in "../../../../$APP_A/deploys/$DEP_A/api/secret.js" "$A_DIR/lib/cfg.json" "file://$A_DIR/api/secret.js" "/etc/hostname" "../../../../../e2e-host.json" "../lib/x.js"; do
+  out="$("${B[@]}" "$UB/api/computed?s=$(jq -rn --arg v "$s" '$v|@uri')")"
+  noleak "computed import($s)" "$out"
+done
+climb="$("${B[@]}" "$UB/api/climb")"
+echo "$climb" | jq -e '.error.code == "boot_error" and (.error.message | test("only import files inside its own deployment"))' >/dev/null || die "climb error: $climb"
+thrown="$("${B[@]}" "$UB/api/throw")"
+case "$thrown" in "Uncaught exception: thrown at api/throw.js"*) ;; *) die "throw not made deployment-relative: $thrown" ;; esac
+ok "functions can't load other apps' files or host files (climb, absolute, /etc, DATA_DIR .json, import() with options, computed import)"
+echo "       climb: $(echo "$climb" | jq -r .error.message | cut -c1-120)"
+echo "       throw: $(echo "$thrown" | head -1 | cut -c1-120)"
+
+# A bundle that is only api/ keeps its functions (no top-directory strip).
+echo 'export default () => new Response("pong");' >"$SB/c/api/ping.js"
+echo 'export default () => new Response("users");' >"$SB/c/api/v1/users.js"
+tar -czf "$SB/c.tar.gz" -C "$SB/c" api
+deploy "$APP_B" "$SB/c.tar.gz" | jq -e '.deployment.id' >/dev/null || die "deploy api-only bundle"
+[ "$("${B[@]}" "$UB/api/ping")" = pong ] || die "api-only bundle lost /api/ping"
+[ "$("${B[@]}" "$UB/api/v1/users")" = users ] || die "api-only bundle lost /api/v1/users"
+ok "api/-only bundle keeps its functions (/api/ping, /api/v1/users)"
 
 # SIGTERM must end hoard cleanly: drained, exit 0, no crash on the way down.
 if [ -n "$CONTAINER" ]; then

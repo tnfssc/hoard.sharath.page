@@ -26,9 +26,14 @@
       "expect": { "errors": [], "warnings": [["no_index", "index.html"]], "functions": ["/api/ping"] }
     },
     {
-      "name": "an app that is only an api directory loses it to top-directory stripping",
-      "files": { "api/ping.js": "export default () => new Response('pong');" },
-      "expect": { "errors": [["api_stripped", "api"]], "warnings": [["no_index", "index.html"]], "functions": [] }
+      "name": "an app that is only an api directory keeps it (api is never stripped as a wrapper)",
+      "files": { "api/ping.js": "export default () => new Response('pong');", "api/v1/users.js": "export default () => new Response('u');" },
+      "expect": { "errors": [], "warnings": [["no_index", "index.html"]], "functions": ["/api/ping", "/api/v1/users"] }
+    },
+    {
+      "name": "a wrapper around an api-only app is stripped once",
+      "files": { "myapp/api/ping.js": "export default () => new Response('pong');" },
+      "expect": { "errors": [], "warnings": [["no_index", "index.html"]], "functions": ["/api/ping"] }
     },
     {
       "name": "function without default export",
@@ -76,6 +81,31 @@
         ],
         "warnings": [],
         "functions": ["/api/a"]
+      }
+    },
+    {
+      "name": "imports reaching other apps or the host filesystem",
+      "files": {
+        "index.html": "x",
+        "lib/shared.js": "export const s = 1;",
+        "api/ok.js": "import { s } from '../lib/shared.js';\nimport { h } from './_h.js';\nexport default () => new Response(String(s + h));",
+        "api/_h.js": "export const h = 2;",
+        "api/climb.js": "import { s } from '../../../../app_other/deploys/dep_1/api/secret.js';\nexport default () => new Response(s);",
+        "api/encoded.js": "import { s } from './%2e%2e/%2e%2e/secret.js';\nexport default () => new Response(s);",
+        "api/json.js": "import c from '/srv/hoard/data/apps/app_other/deploys/dep_1/cfg.json' with { type: 'json' };\nexport default () => Response.json(c);",
+        "api/file.js": "import 'file:///etc/passwd';\nexport default () => new Response('x');",
+        "api/dyn.js": "export default async () => Response.json(await import('../../x.json'));"
+      },
+      "expect": {
+        "errors": [
+          ["import_outside_app", "api/climb.js"],
+          ["import_outside_app", "api/dyn.js"],
+          ["import_outside_app", "api/encoded.js"],
+          ["remote_import", "api/file.js"],
+          ["absolute_import", "api/json.js"]
+        ],
+        "warnings": [["helper_public", "lib/shared.js"]],
+        "functions": ["/api/climb", "/api/dyn", "/api/encoded", "/api/file", "/api/json", "/api/ok"]
       }
     },
     {

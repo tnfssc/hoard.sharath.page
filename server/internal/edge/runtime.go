@@ -109,7 +109,8 @@ type Runtime struct {
 	// sandboxLogged: the "sandbox required" refusal was logged (under mu).
 	sandboxLogged bool
 
-	entryMu sync.Mutex
+	entryMu  sync.Mutex
+	prepared sync.Map // entries dirs written by this process
 }
 
 func New(opts Options) *Runtime {
@@ -317,6 +318,8 @@ func (rt *Runtime) startLocked() (*process, error) {
 		"http_proxy=" + proxyURL, "https_proxy=" + proxyURL,
 		"NO_PROXY=", "no_proxy=",
 		"HOARD_EDGE_SECRET=" + rt.opts.Secret,
+		// The main service scrubs these from error messages.
+		"HOARD_DATA_DIRS=" + dataDirs(rt.opts.DataDir),
 	}
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
@@ -430,56 +433,190 @@ func logLines(r io.Reader, level slog.Level) {
 	}
 }
 
-// entryFile writes (once) the entry module for a function: it imports the
-// prelude first, then the app's module, then starts the shim. Entries live
-// outside the deployment tree, so apps can't upload or overwrite them.
-func (rt *Runtime) entryFile(c Call) (string, error) {
-	sum := sha256.Sum256([]byte(strings.Join(c.Script, "/")))
-	path := filepath.Join(c.EntriesDir, "fn-"+hex.EncodeToString(sum[:8])+".js")
-	if _, err := os.Stat(path); err == nil {
-		return path, nil
+// vfsRoot is where edge-runtime v1.80 mounts a worker's eszip while it runs:
+// a module at <apps root>/<app>/x is evaluated as
+// file:///var/tmp/sb-compile-edge-runtime/<app>/x (verified 2026-12-02, see
+// .agents/notes/platform/fix-function-import-sandbox.md). Nothing on the host
+// is read under it.
+const vfsRoot = "/var/tmp/sb-compile-edge-runtime"
+
+// deniedScheme is where the import map sends every file: URL outside the
+// worker's own deployment and entries. The runtime refuses the unknown
+// scheme, so the file is never read; the main service rewrites the error.
+const deniedScheme = "hoard-denied:"
+
+// sandbox is a call's directories with symlinks resolved, so the import map's
+// prefixes match the URLs the runtime builds.
+type sandbox struct {
+	appDir, deployDir, entriesDir string
+}
+
+func resolveDirs(c Call) (sandbox, error) {
+	app, err := realPath(c.AppDir)
+	if err != nil {
+		return sandbox{}, err
 	}
-	rt.entryMu.Lock()
-	defer rt.entryMu.Unlock()
-	if err := os.MkdirAll(c.EntriesDir, 0o750); err != nil {
-		return "", err
-	}
-	if err := writeStopMarkers(c.EntriesDir); err != nil {
-		return "", err
-	}
-	if err := writeStopMarkers(c.AppDir); err != nil {
-		return "", err
-	}
-	for _, name := range []string{"prelude.js", "runtime.js"} {
-		dst := filepath.Join(c.EntriesDir, name)
-		if _, err := os.Stat(dst); err == nil {
-			continue
+	under := func(p string) (string, error) {
+		rel, err := filepath.Rel(c.AppDir, p)
+		if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return "", fmt.Errorf("%s is not under the app dir", p)
 		}
-		b, err := jsFS.ReadFile("js/user/" + name)
-		if err != nil {
-			return "", err
-		}
-		if err := writeAtomic(dst, b); err != nil {
-			return "", err
-		}
+		return filepath.Join(app, rel), nil
 	}
-	rel, err := filepath.Rel(c.EntriesDir, c.DeployDir)
+	dep, err := under(c.DeployDir)
+	if err != nil {
+		return sandbox{}, err
+	}
+	ent, err := under(c.EntriesDir)
+	if err != nil {
+		return sandbox{}, err
+	}
+	return sandbox{appDir: app, deployDir: dep, entriesDir: ent}, nil
+}
+
+// realPath resolves symlinks in p, keeping any missing tail as is.
+func realPath(p string) (string, error) {
+	p, err := filepath.Abs(p)
 	if err != nil {
 		return "", err
 	}
+	r, err := filepath.EvalSymlinks(p)
+	if err == nil {
+		return r, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) || filepath.Dir(p) == p {
+		return "", err
+	}
+	parent, err := realPath(filepath.Dir(p))
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(parent, filepath.Base(p)), nil
+}
+
+func fileURL(dir string) string {
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(dir) + "/"}).String()
+}
+
+// importMap confines a worker's modules to its own deployment. edge-runtime
+// builds the worker's module graph in the runtime process, which can read
+// every app's files, and ignores the worker's allow_read while doing it; the
+// only per-worker hook into resolution is the deno.json found next to the
+// entry module. Longest prefix wins, so file:/// catches every path except
+// the deployment and the entries dir (hoard's shims), in both their host form
+// (graph building) and their VFS form (evaluation). Relative climbs, absolute
+// paths and file: URLs are all URLs by the time the map applies, with ".."
+// and "%2e%2e" already normalized away.
+func importMap(s sandbox) []byte {
+	vfsApp := filepath.Join(vfsRoot, filepath.Base(s.appDir))
+	imports := map[string]string{"file:///": deniedScheme + "/"}
+	for _, dir := range []string{
+		s.deployDir, s.entriesDir,
+		filepath.Join(vfsApp, mustRel(s.appDir, s.deployDir)),
+		filepath.Join(vfsApp, mustRel(s.appDir, s.entriesDir)),
+	} {
+		imports[fileURL(dir)] = fileURL(dir)
+	}
+	b, _ := json.MarshalIndent(map[string]any{"imports": imports}, "", "  ")
+	return append(b, '\n')
+}
+
+func mustRel(base, p string) string {
+	rel, err := filepath.Rel(base, p)
+	if err != nil {
+		panic(err)
+	}
+	return rel
+}
+
+// prepareEntries writes the shims, stop markers and import map of an entries
+// dir. They are rewritten once per process, so an upgraded hoard never runs an
+// older shim or map left in DATA_DIR.
+func (rt *Runtime) prepareEntries(s sandbox) error {
+	if _, ok := rt.prepared.Load(s.entriesDir); ok {
+		return nil
+	}
+	rt.entryMu.Lock()
+	defer rt.entryMu.Unlock()
+	if _, ok := rt.prepared.Load(s.entriesDir); ok {
+		return nil
+	}
+	if err := os.MkdirAll(s.entriesDir, 0o750); err != nil {
+		return err
+	}
+	if err := writeStopMarkers(s.appDir); err != nil {
+		return err
+	}
+	files := map[string][]byte{
+		"deno.json":    importMap(s),
+		"package.json": []byte("{}\n"),
+	}
+	for _, name := range []string{"prelude.js", "runtime.js"} {
+		b, err := jsFS.ReadFile("js/user/" + name)
+		if err != nil {
+			return err
+		}
+		files[name] = b
+	}
+	for name, b := range files {
+		dst := filepath.Join(s.entriesDir, name)
+		if old, err := os.ReadFile(dst); err == nil && string(old) == string(b) {
+			continue
+		}
+		if err := writeAtomic(dst, b); err != nil {
+			return err
+		}
+	}
+	rt.prepared.Store(s.entriesDir, true)
+	return nil
+}
+
+// entryFile writes (once) the entry module for a function: it imports the
+// prelude first, then the app's module, then starts the shim. Entries live
+// outside the deployment tree, so apps can't upload or overwrite them.
+func (rt *Runtime) entryFile(c Call) (string, sandbox, error) {
+	s, err := resolveDirs(c)
+	if err != nil {
+		return "", s, err
+	}
+	if err := rt.prepareEntries(s); err != nil {
+		return "", s, err
+	}
+	sum := sha256.Sum256([]byte(strings.Join(c.Script, "/")))
+	path := filepath.Join(s.entriesDir, "fn-"+hex.EncodeToString(sum[:8])+".js")
+	if _, err := os.Stat(path); err == nil {
+		return path, s, nil
+	}
+	rel, err := filepath.Rel(s.entriesDir, s.deployDir)
+	if err != nil {
+		return "", s, err
+	}
 	segs := strings.Split(filepath.ToSlash(rel), "/")
 	segs = append(segs, c.Script...)
-	for i, s := range segs {
-		if s != ".." {
-			segs[i] = url.PathEscape(s)
+	for i, seg := range segs {
+		if seg != ".." {
+			segs[i] = url.PathEscape(seg)
 		}
 	}
 	spec, _ := json.Marshal(strings.Join(segs, "/"))
 	src := fmt.Sprintf("import \"./prelude.js\";\nimport mod from %s;\nimport { start } from \"./runtime.js\";\nstart(mod);\n", spec)
 	if err := writeAtomic(path, []byte(src)); err != nil {
-		return "", err
+		return "", s, err
 	}
-	return path, nil
+	return path, s, nil
+}
+
+// dataDirs is DATA_DIR as given and with symlinks resolved, as a JSON array.
+func dataDirs(dir string) string {
+	dirs := []string{dir}
+	if abs, err := filepath.Abs(dir); err == nil {
+		dirs = []string{abs}
+		if r, err := filepath.EvalSymlinks(abs); err == nil && r != abs {
+			dirs = append(dirs, r)
+		}
+	}
+	b, _ := json.Marshal(dirs)
+	return string(b)
 }
 
 func writeAtomic(path string, b []byte) error {
@@ -516,7 +653,7 @@ func (rt *Runtime) Serve(w http.ResponseWriter, r *http.Request, c Call) Result 
 		slog.Error("edge-runtime start", "err", err)
 		return writeErr(w, http.StatusServiceUnavailable, "runtime_unavailable", "The function runtime is unavailable. Try again shortly.")
 	}
-	entry, err := rt.entryFile(c)
+	entry, sb, err := rt.entryFile(c)
 	if err != nil {
 		slog.Error("function entry", "app", c.AppID, "err", err)
 		return writeErr(w, http.StatusInternalServerError, "internal", "Could not prepare the function.")
@@ -541,7 +678,8 @@ func (rt *Runtime) Serve(w http.ResponseWriter, r *http.Request, c Call) Result 
 	set := out.Header.Set
 	set("X-Hoard-Secret", rt.opts.Secret)
 	set("X-Hoard-Entry", entry)
-	set("X-Hoard-Service", c.AppDir)
+	set("X-Hoard-Service", sb.appDir)
+	set("X-Hoard-Deploy-Dir", sb.deployDir)
 	set("X-Hoard-App", c.AppID)
 	set("X-Hoard-Org", c.OrgID)
 	set("X-Hoard-Deploy", c.DeployID)

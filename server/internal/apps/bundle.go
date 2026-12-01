@@ -311,9 +311,14 @@ func extractBundle(f *os.File, size int64, isZip bool, dst string, maxBytes int6
 }
 
 // stripTopDir drops a single shared top-level directory (e.g. "app/index.html"
-// -> "index.html") when every entry lives under it.
+// -> "index.html") when every entry lives under it, unless that directory
+// means something at the app root: a bundle holding only api/ is an API-only
+// app, not a wrapper folder.
 func stripTopDir(items []bundleItem) []bundleItem {
 	top := items[0].segs[0]
+	if ReservedTopDir(top) {
+		return items
+	}
 	for _, it := range items {
 		if it.segs[0] != top || (len(it.segs) == 1 && !it.dir) {
 			return items
@@ -324,6 +329,11 @@ func stripTopDir(items []bundleItem) []bundleItem {
 	}
 	return items
 }
+
+// ReservedTopDir reports whether a single shared top-level directory must be
+// kept rather than stripped as a wrapper. The CLI validator and
+// skills/hoard-app/validate.mjs apply the same rule.
+func ReservedTopDir(name string) bool { return name == FunctionsDir }
 
 // checkBundleShape rejects archives that use one path as both file and
 // directory, which would otherwise fail mid-extraction.

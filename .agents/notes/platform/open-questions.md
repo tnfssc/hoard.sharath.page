@@ -135,14 +135,13 @@ Each has the default the agent went with, so work could continue.
     (modernc) and keep `turso` opt-in until tursogo 1.0. Default as built: still `turso` (not switched).
 50. **Relative imports escape the app** (security): a function can import another app's modules and any readable
     `.json` on the host via `../` paths, and boot errors leak host paths. The CLI/validator refuse escaping imports,
-    but the server doesn't. Default: documented, not fixed (edge owner). Fix before inviting untrusted users.
-    `gotcha-cross-app-module-import.md`.
+    but the server doesn't. **Fixed 2026-12-02**: per-entry import map plus a deploy-time check, and errors
+    are scrubbed (`fix-function-import-sandbox.md`).
 51. **Functions may import relative files** (the brief said "no imports"). The runtime loads them, so the skill
     and validators allow in-app relative imports (helpers in `api/_lib/`) and reject packages. Default: allow.
     `finding-function-imports.md`.
-52. **An app that is only `api/` gets its functions stripped** by the server's top-dir rule. Default: validators
-    error (`api_stripped`), server unchanged. Stop stripping when the top dir is `api`?
-    `gotcha-api-only-bundle-stripped.md`.
+52. **An app that is only `api/` gets its functions stripped** by the server's top-dir rule. **Fixed
+    2026-12-02**: `api` is never stripped; the server and both validators agree (`fix-function-import-sandbox.md`).
 53. **Release binaries and `pnpm build` lack the function runtime.** **Resolved 2026-12-02:** linux release
     binaries embed it via `scripts/build-binary.sh` (e2e-tested on amd64 in release.yml); `pnpm build` stays
     runtime-free (dev build, no Docker needed). arm64 is built, never run.
