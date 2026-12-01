@@ -16,7 +16,7 @@ the function's isolate. Source: `server/internal/connectors`.
   - `org` (`org:<name>`): created and managed by org admins. Every app in the org that declares it can use it.
   - `owner` (`owner:<name>`): a member's own account. Only deployments **made by that member** can use it.
     If another member redeploys the app (even a one-file edit), the new deployment resolves `owner:<name>` in
-    *their* account, never the first member's. If the deployer leaves the org, their deployments lose access.
+    _their_ account, never the first member's. If the deployer leaves the org, their deployments lose access.
 - **Binding:** an entry in the app's `hoard.json` that maps a name used in code to a connection, plus rules.
 
 Secrets are encrypted at rest with AES-256-GCM. The key is derived (HKDF-SHA256) from `HOARD_SECRET`. When that
@@ -39,24 +39,24 @@ never serves it as a static file.
 }
 ```
 
-| Key | Meaning |
-|---|---|
-| `connectors.<name>` | Binding name: a JS identifier, up to 32 bindings. |
-| `.connection` | `org:<name>` or `owner:<name>` (`viewer:` is reserved, see "Not yet"). |
-| `.allow` | Optional rules `"METHOD /path"`. Method is `GET` `HEAD` `POST` `PUT` `PATCH` `DELETE` `OPTIONS` or `*`. A path matches itself and everything below it, on segment boundaries: `/repos` matches `/repos/a` but not `/repository`. A trailing `*` makes it a raw prefix: `/search*`. `GET` also allows `HEAD`. Without rules, every path is allowed. |
-| `.readOnly` | Only `GET`/`HEAD`, except calls that match a rule naming their method explicitly. For example, `"POST /graphql"` keeps a read-only GraphQL binding usable; GraphQL mutations aren't detected. |
-| `publicData` | Required (`true`) when the app has no access policy (`{"mode":"public"}`, the default) and declares connectors: anyone on the internet can read what the functions return. It is checked at deploy time **and** on every call, so switching a protected app to public later stops its connector calls until it is redeployed with the acknowledgement. Any policy mode other than `public` counts as protected. |
+| Key                 | Meaning                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connectors.<name>` | Binding name: a JS identifier, up to 32 bindings.                                                                                                                                                                                                                                                                                                                                                               |
+| `.connection`       | `org:<name>` or `owner:<name>` (`viewer:` is reserved, see "Not yet").                                                                                                                                                                                                                                                                                                                                          |
+| `.allow`            | Optional rules `"METHOD /path"`. Method is `GET` `HEAD` `POST` `PUT` `PATCH` `DELETE` `OPTIONS` or `*`. A path matches itself and everything below it, on segment boundaries: `/repos` matches `/repos/a` but not `/repository`. A trailing `*` makes it a raw prefix: `/search*`. `GET` also allows `HEAD`. Without rules, every path is allowed.                                                              |
+| `.readOnly`         | Only `GET`/`HEAD`, except calls that match a rule naming their method explicitly. For example, `"POST /graphql"` keeps a read-only GraphQL binding usable; GraphQL mutations aren't detected.                                                                                                                                                                                                                   |
+| `publicData`        | Required (`true`) when the app has no access policy (`{"mode":"public"}`, the default) and declares connectors: anyone on the internet can read what the functions return. It is checked at deploy time **and** on every call, so switching a protected app to public later stops its connector calls until it is redeployed with the acknowledgement. Any policy mode other than `public` counts as protected. |
 
 Other top-level keys belong to other features and are ignored. Unknown keys inside a binding are rejected, to
 catch typos.
 
 **Deploy errors** (HTTP 400, `{"error":{"code","message"}}`):
 
-| Code | Cause |
-|---|---|
-| `invalid_manifest` | Bad JSON, bad names, bad refs or bad rules. |
+| Code                   | Cause                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------- |
+| `invalid_manifest`     | Bad JSON, bad names, bad refs or bad rules.                                                  |
 | `connection_not_found` | Lists the refs that don't exist. Owner refs are looked up in the deploying member's account. |
-| `public_data_required` | The app is public, declares connectors and has no `"publicData": true`. |
+| `public_data_required` | The app is public, declares connectors and has no `"publicData": true`.                      |
 
 hoard records the bindings with each deployment, so a rollback reuses what that deployment declared.
 
@@ -82,34 +82,34 @@ connection's own auth header.
 **Upstream errors** (4xx/5xx from the API) come back as normal responses. **hoard-side failures** throw a
 `ConnectorError` with these fields:
 
-| Field | Value |
-|---|---|
-| `name` | `"ConnectorError"` |
-| `connector` | The binding name. |
-| `code` | One of the codes below. |
-| `status` | The HTTP status. |
-| `message` | What happened and what to do about it. |
+| Field       | Value                                  |
+| ----------- | -------------------------------------- |
+| `name`      | `"ConnectorError"`                     |
+| `connector` | The binding name.                      |
+| `code`      | One of the codes below.                |
+| `status`    | The HTTP status.                       |
+| `message`   | What happened and what to do about it. |
 
-| Code | Status | Meaning |
-|---|---|---|
-| `connector_not_declared` | 404 | The binding isn't in this deployment's `hoard.json`. The message lists the declared names. |
-| `not_allowed` | 403 | The method or path isn't permitted by `allow`/`readOnly`. |
-| `invalid_path` | 400 | Not a single leading `/`; contains `.`/`..` segments, `//` or encoded slashes. |
-| `public_data_not_acknowledged` | 403 | The app is public and the deployment lacks `publicData`. |
-| `connection_missing` | 409 | The connection was deleted. |
-| `connection_unavailable` | 409 | The owner connection's deployer left the org. |
-| `connection_not_ready` | 409 | The OAuth connection was never authorized. |
-| `connection_error` | 409 | A refresh failed or the OAuth client was deleted. The owner must reconnect. |
-| `connection_expired` | 409 | The token expired and there is no refresh token. |
-| `connection_unreadable` | 409 | The server secret changed. |
-| `redirect_blocked` | 502 | The upstream redirected off-host, outside the base path, or somewhere the rules forbid. |
-| `too_many_redirects` | 502 | More than 5 redirects. |
-| `upstream_blocked` | 502 | The base URL resolves to a private or reserved address. |
-| `upstream_unreachable` | 502 | hoard couldn't reach the upstream API. |
-| `upstream_timeout` | 504 | No answer within 60 s. |
-| `response_too_large` | 502 | The response is over 10 MB (a declared length is refused; a streamed body is cut and the read fails). |
-| `request_too_large` | 413 | The request body is over 10 MB. |
-| `not_supported` | 501 | MCP: `listTools()`/`callTool()` exist as a typed seam and always throw this for now. |
+| Code                           | Status | Meaning                                                                                               |
+| ------------------------------ | ------ | ----------------------------------------------------------------------------------------------------- |
+| `connector_not_declared`       | 404    | The binding isn't in this deployment's `hoard.json`. The message lists the declared names.            |
+| `not_allowed`                  | 403    | The method or path isn't permitted by `allow`/`readOnly`.                                             |
+| `invalid_path`                 | 400    | Not a single leading `/`; contains `.`/`..` segments, `//` or encoded slashes.                        |
+| `public_data_not_acknowledged` | 403    | The app is public and the deployment lacks `publicData`.                                              |
+| `connection_missing`           | 409    | The connection was deleted.                                                                           |
+| `connection_unavailable`       | 409    | The owner connection's deployer left the org.                                                         |
+| `connection_not_ready`         | 409    | The OAuth connection was never authorized.                                                            |
+| `connection_error`             | 409    | A refresh failed or the OAuth client was deleted. The owner must reconnect.                           |
+| `connection_expired`           | 409    | The token expired and there is no refresh token.                                                      |
+| `connection_unreadable`        | 409    | The server secret changed.                                                                            |
+| `redirect_blocked`             | 502    | The upstream redirected off-host, outside the base path, or somewhere the rules forbid.               |
+| `too_many_redirects`           | 502    | More than 5 redirects.                                                                                |
+| `upstream_blocked`             | 502    | The base URL resolves to a private or reserved address.                                               |
+| `upstream_unreachable`         | 502    | hoard couldn't reach the upstream API.                                                                |
+| `upstream_timeout`             | 504    | No answer within 60 s.                                                                                |
+| `response_too_large`           | 502    | The response is over 10 MB (a declared length is refused; a streamed body is cut and the read fails). |
+| `request_too_large`            | 413    | The request body is over 10 MB.                                                                       |
+| `not_supported`                | 501    | MCP: `listTools()`/`callTool()` exist as a typed seam and always throw this for now.                  |
 
 **Metering:** each call that reaches the upstream counts as one subrequest in `usage_daily`. Bytes in both
 directions count as egress.
@@ -141,20 +141,20 @@ Functions still can't reach private addresses themselves: the egress proxy, `den
 Under `/_hoard/api/v1`. Auth is as in `core-api.md` (session + `X-Hoard-CSRF`, or `Authorization: Bearer hrd_…`).
 Responses never include secrets, tokens or client secrets.
 
-| Method & path | Who | Body → response |
-|---|---|---|
-| `GET /connectors/presets` | member | → `{presets, callbackUrl}` (github, slack, linear, google endpoints) |
-| `GET /connectors/oauth-clients` | member | → `{oauthClients, callbackUrl}` (no secrets) |
-| `PUT /connectors/oauth-clients/{name}` | org admin | `{clientId, clientSecret, preset?, authUrl?, tokenUrl?, baseUrl?, scopes?, options?}` → `201`/`200 {oauthClient, callbackUrl}`. A name matching a preset uses that preset. On update, omitted fields (including the secret) are kept. `options`: `{scopeSeparator?, authParams?, tokenAuth?: "post"\|"basic"}` |
-| `DELETE /connectors/oauth-clients/{name}` | org admin | → `{ok}` |
-| `GET /connectors/connections` | member | → `{connections}`: org connections plus your own. Admins see every member's too. |
-| `POST /connectors/connections` | member (`owner`), org admin (`org`) | see below → `201 {connection, authorizeUrl?}` |
-| `GET /connectors/connections/{id}` | can see | → `{connection}` |
-| `PATCH /connectors/connections/{id}` | manager | `{baseUrl?, auth?, secret?, scopes?}` → `{connection}`. A new `secret` resets the status to ready. |
-| `DELETE /connectors/connections/{id}` | manager, or org admin | → `{ok}` |
-| `POST /connectors/connections/{id}/authorize` | manager | `{returnTo?}` → `{authorizeUrl}` (reconnect or re-consent) |
-| `POST /connectors/connections/{id}/test` | manager | `{method?: GET\|HEAD\|POST, path?: "/"}` → `{ok, status?, error?, durationMs}`. Never returns the body. |
-| `GET /connectors/oauth/callback` | the member who started | Provider redirect target. Redirects to `returnTo?connection=…&status=connected\|error&error=…`, or answers with a plain-text page. |
+| Method & path                                 | Who                                 | Body → response                                                                                                                                                                                                                                                                                                |
+| --------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /connectors/presets`                     | member                              | → `{presets, callbackUrl}` (github, slack, linear, google endpoints)                                                                                                                                                                                                                                           |
+| `GET /connectors/oauth-clients`               | member                              | → `{oauthClients, callbackUrl}` (no secrets)                                                                                                                                                                                                                                                                   |
+| `PUT /connectors/oauth-clients/{name}`        | org admin                           | `{clientId, clientSecret, preset?, authUrl?, tokenUrl?, baseUrl?, scopes?, options?}` → `201`/`200 {oauthClient, callbackUrl}`. A name matching a preset uses that preset. On update, omitted fields (including the secret) are kept. `options`: `{scopeSeparator?, authParams?, tokenAuth?: "post"\|"basic"}` |
+| `DELETE /connectors/oauth-clients/{name}`     | org admin                           | → `{ok}`                                                                                                                                                                                                                                                                                                       |
+| `GET /connectors/connections`                 | member                              | → `{connections}`: org connections plus your own. Admins see every member's too.                                                                                                                                                                                                                               |
+| `POST /connectors/connections`                | member (`owner`), org admin (`org`) | see below → `201 {connection, authorizeUrl?}`                                                                                                                                                                                                                                                                  |
+| `GET /connectors/connections/{id}`            | can see                             | → `{connection}`                                                                                                                                                                                                                                                                                               |
+| `PATCH /connectors/connections/{id}`          | manager                             | `{baseUrl?, auth?, secret?, scopes?}` → `{connection}`. A new `secret` resets the status to ready.                                                                                                                                                                                                             |
+| `DELETE /connectors/connections/{id}`         | manager, or org admin               | → `{ok}`                                                                                                                                                                                                                                                                                                       |
+| `POST /connectors/connections/{id}/authorize` | manager                             | `{returnTo?}` → `{authorizeUrl}` (reconnect or re-consent)                                                                                                                                                                                                                                                     |
+| `POST /connectors/connections/{id}/test`      | manager                             | `{method?: GET\|HEAD\|POST, path?: "/"}` → `{ok, status?, error?, durationMs}`. Never returns the body.                                                                                                                                                                                                        |
+| `GET /connectors/oauth/callback`              | the member who started              | Provider redirect target. Redirects to `returnTo?connection=…&status=connected\|error&error=…`, or answers with a plain-text page.                                                                                                                                                                             |
 
 "Manager" means an org admin for `org` connections, or the owner for `owner` connections. Admins can delete
 members' connections but can't read or change their credentials. Members can't see each other's.
@@ -189,19 +189,19 @@ curl -X PUT "$HOARD/_hoard/api/v1/connectors/oauth-clients/github" -H "Authoriza
 
 Preset notes:
 
-| Provider | Notes |
-|---|---|
-| GitHub | OAuth apps issue non-expiring tokens; GitHub Apps' user tokens refresh. |
-| Slack | `scope` gives a bot token; comma-separated scopes. |
-| Linear | Comma-separated scopes. |
-| Google | Sends `access_type=offline&prompt=consent` so a refresh token is issued. Base URL is `https://www.googleapis.com`. |
+| Provider | Notes                                                                                                              |
+| -------- | ------------------------------------------------------------------------------------------------------------------ |
+| GitHub   | OAuth apps issue non-expiring tokens; GitHub Apps' user tokens refresh.                                            |
+| Slack    | `scope` gives a bot token; comma-separated scopes.                                                                 |
+| Linear   | Comma-separated scopes.                                                                                            |
+| Google   | Sends `access_type=offline&prompt=consent` so a refresh token is issued. Base URL is `https://www.googleapis.com`. |
 
 ## Configuration
 
-| Env | Default | |
-|---|---|---|
-| `HOARD_SECRET` | `DATA_DIR/hoard.secret` | At least 16 characters. Derives the encryption key. Back it up with the database. |
-| `CONNECTORS_ALLOW_PRIVATE` | off | **Dev and tests only.** `1` lets connections use `http://` base URLs and reach loopback and private addresses (the e2e uses this for its fake upstream). In production it would let any org admin aim a credentialed proxy at hoard's own network. |
+| Env                        | Default                 |                                                                                                                                                                                                                                                    |
+| -------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HOARD_SECRET`             | `DATA_DIR/hoard.secret` | At least 16 characters. Derives the encryption key. Back it up with the database.                                                                                                                                                                  |
+| `CONNECTORS_ALLOW_PRIVATE` | off                     | **Dev and tests only.** `1` lets connections use `http://` base URLs and reach loopback and private addresses (the e2e uses this for its fake upstream). In production it would let any org admin aim a credentialed proxy at hoard's own network. |
 
 ## Tests
 
