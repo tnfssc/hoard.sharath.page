@@ -4,6 +4,7 @@
 //	hoard              serve (default)
 //	hoard healthcheck  exit 0 if the local server answers /healthz (for Docker)
 //	hoard version
+//	hoard login|deploy|apps|...  client commands (hoard help; internal/cli)
 package main
 
 import (
@@ -43,7 +44,10 @@ func main() {
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	default:
-		err = fmt.Errorf("unknown command %q (want serve, healthcheck or version)", cmd)
+		if isClientCommand(cmd) {
+			os.Exit(runClient(os.Args[1:]))
+		}
+		err = fmt.Errorf("unknown command %q (want serve, healthcheck, version, or a client command: hoard help)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "hoard:", err)
