@@ -117,12 +117,17 @@ func New(opts Options) *Runtime {
 	}
 	return &Runtime{
 		opts: opts,
-		client: &http.Client{Transport: &http.Transport{
-			Proxy:               nil,
-			DisableCompression:  true, // pass bodies through byte-for-byte
-			MaxIdleConnsPerHost: 64,
-			IdleConnTimeout:     30 * time.Second,
-		}},
+		client: &http.Client{
+			Transport: &http.Transport{
+				Proxy:               nil,
+				DisableCompression:  true, // pass bodies through byte-for-byte
+				MaxIdleConnsPerHost: 64,
+				IdleConnTimeout:     30 * time.Second,
+			},
+			// A function's 3xx belongs to the visitor. Following it here would
+			// fetch the target from hoard's own network, past the egress block.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		stop: make(chan struct{}),
 	}
 }
