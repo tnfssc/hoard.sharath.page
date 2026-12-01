@@ -268,6 +268,12 @@ func TestCLIAgainstServer(t *testing.T) {
 		t.Fatalf("apps: %v", apps)
 	}
 	h.must(0, "usage", "--json")
+	pol := h.must(0, "access", "todo", "allowlist", "--emails", "ana@example.com,@example.org", "--json")
+	if !strings.Contains(h.stdout.String(), "ana@example.com") || pol["ok"] != true {
+		t.Fatalf("access: %s", h.stdout.String())
+	}
+	h.must(ExitUsage, "access", "todo", "allowlist")
+	h.must(0, "access", "todo", "public")
 	h.must(ExitUsage, "apps", "delete", "todo")
 	h.must(0, "apps", "delete", "todo", "--yes")
 	if code, _ := h.appGet("todo", "/"); code != 404 {

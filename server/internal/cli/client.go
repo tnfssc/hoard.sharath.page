@@ -145,7 +145,7 @@ func mapAPIError(e *apiErr) error {
 	case "no_previous":
 		ce.code = ExitNotFound
 		ce.hint = "there is no older deployment; hoard deployments <app> lists them"
-	case "invalid":
+	case "invalid", "invalid_policy":
 		ce.code = ExitUsage
 	case "rate_limited":
 		ce.hint = "wait a minute and retry"
