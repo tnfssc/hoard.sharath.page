@@ -111,3 +111,21 @@ Events (`data:` is JSON):
 
 `EventSource` reconnects send `Last-Event-ID`; the server resumes from it. The change log keeps 7 days, at most
 100k changes (`livesync.DefaultRetention`); older offsets get `must-refetch`.
+
+Access gateway ([docs/access.md](access.md)); policies are `{mode: public|org|allowlist, emails?, orgMembers?}`,
+invalid ones get `400 invalid_policy`:
+
+| Method & path                  | Who       | Body → response                                                                       |
+| ------------------------------ | --------- | ------------------------------------------------------------------------------------- |
+| `PUT /apps/{id}/access`        | org admin | `Policy` → `{accessPolicy, txid}` (normalized)                                        |
+| `GET /org/access-policy`       | member    | → `{accessPolicy}`: default for new apps (`public` when unset)                        |
+| `PUT /org/access-policy`       | org admin | `Policy` → `{accessPolicy, txid}`                                                     |
+| `GET /access/sessions`         | user      | → `{sessions: [{id, appId, appLabel, appName, createdAt, expiresAt, ip, userAgent}]}` |
+| `DELETE /access/sessions/{id}` | user      | → `{ok}`; revokes one of your app sessions                                            |
+| `DELETE /access/sessions`      | user      | → `{ok}`; revokes all your app sessions                                               |
+
+`POST /auth/sign-out` and banning a user also revoke all of that user's app sessions.
+
+Outside the API: `GET /healthz` and `GET /_hoard/healthz` → `{ok}` (database ping). Access pages on the control
+host: `GET /_hoard/access/authorize`, `POST /_hoard/access/sign-out`, `GET /_hoard/access/signed-out`,
+`GET /_hoard/access/certs` (JWKS).

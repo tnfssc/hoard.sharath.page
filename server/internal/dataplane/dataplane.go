@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -28,6 +29,7 @@ type DataPlane struct {
 	Gateway *gateway.Gateway
 	Runtime *edge.Runtime
 	Meter   *metering.Meter
+	Access  *access.Service
 	proxyLn net.Listener
 }
 
@@ -39,11 +41,31 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 		return nil, err
 	}
 	signer := egress.NewSigner(key)
-	gw := &gateway.Gateway{Cfg: cfg, Access: access.AllowAll{}, Signer: signer}
+	gw := &gateway.Gateway{Cfg: cfg, Signer: signer}
 	svc, err := apps.NewService(st, filepath.Join(cfg.DataDir, "apps"), cfg.QuotaDefaults, gw.ReservedLabel)
 	if err != nil {
 		return nil, err
 	}
+	secret, err := access.LoadSecret(os.Getenv("HOARD_SECRET"), cfg.DataDir)
+	if err != nil {
+		return nil, err
+	}
+	acc, err := access.New(access.Options{
+		Cfg: cfg, Store: st, Core: core, Secret: secret, AppURL: gw.URLFor,
+		LookupLabel: func(ctx context.Context, label string) (access.App, error) {
+			site, err := svc.SiteByLabel(ctx, label)
+			if err != nil {
+				return access.App{}, err
+			}
+			a := site.App
+			return access.App{ID: a.ID, OrgID: a.OrgID, Label: a.Label, Name: a.Name, Policy: a.AccessPolicy}, nil
+		},
+	})
+	if err != nil {
+		return nil, err
+	}
+	gw.Access = acc
+	go acc.Run(ctx)
 	meter := metering.New(st)
 	go meter.Run(ctx, 5*time.Second)
 
@@ -64,6 +86,7 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 
 	core.Mount(apps.NewAPI(svc, gw.URLFor).Routes()...)
 	core.Mount(meter.Routes()...)
+	core.Mount(acc.Routes()...)
 
 	fn := "available (starts on first call)"
 	if err := rt.Available(); err != nil {
@@ -71,11 +94,17 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 	}
 	slog.Info("data plane ready", "apps_domain", cfg.AppsDomain, "control_host", cfg.ControlHost,
 		"egress_proxy", ln.Addr().String(), "functions", fn)
-	return &DataPlane{Gateway: gw, Runtime: rt, Meter: meter, proxyLn: ln}, nil
+	return &DataPlane{Gateway: gw, Runtime: rt, Meter: meter, Access: acc, proxyLn: ln}, nil
 }
 
-// Handler routes app hosts to the data plane and everything else to control.
-func (d *DataPlane) Handler(control http.Handler) http.Handler { return d.Gateway.Router(control) }
+// Handler routes app hosts to the data plane and everything else to control,
+// with the access gateway's /_hoard/access/* pages on the control host.
+func (d *DataPlane) Handler(control http.Handler) http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/_hoard/access/", d.Access.ControlHandler())
+	mux.Handle("/", control)
+	return d.Gateway.Router(mux)
+}
 
 // Close stops the runtime and the proxy and flushes usage.
 func (d *DataPlane) Close() {

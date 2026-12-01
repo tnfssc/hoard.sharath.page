@@ -21,8 +21,9 @@ description: Agent decision 2026-12-02 — how the Go binary splits requests bet
   3. **bare IP literal → control** (self-hosters often browse by IP)
   4. `/healthz` on any host
   5. anything else: 404 "No site is configured for this hostname".
-- Before files or functions see an app request, `X-Hoard-*` headers and the control session cookie names are
-  stripped (the cookie is host-only anyway).
+- Before files or functions see an app request, client `X-Hoard-*` / `Hoard-Access-*` headers and every hoard
+  cookie (`hoard_session`, `hoard_app`, `hoard_state_*`, any prefix) are stripped; the access check runs in
+  between (`access-handshake.md`). `/_hoard/access/*` on the control host is the Access gateway.
 - App responses don't get the control plane's security headers (X-Frame-Options and so on). Static files get
   `nosniff`.
 - App URLs in API responses use `BASE_URL`'s scheme and port, e.g. `http://todo.hoard.localhost:3000/`.

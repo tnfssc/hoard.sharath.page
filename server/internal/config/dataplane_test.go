@@ -32,9 +32,30 @@ func TestDataPlaneDefaults(t *testing.T) {
 		{"CONTROL_HOST": "x.com:80"},
 		{"FN_MEMORY_MB": "1"},
 		{"FN_WALL_TIMEOUT": "1ms"},
+		{"TRUSTED_PROXIES": "nope"},
 	} {
 		if _, err := load(bad); err == nil {
 			t.Fatalf("accepted %v", bad)
 		}
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	cfg, err := Load(func(k string) string {
+		return map[string]string{"TRUSTED_PROXIES": "127.0.0.1, 172.16.0.0/12 ,::1"}[k]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for addr, want := range map[string]bool{
+		"127.0.0.1:5000": true, "172.20.1.2:80": true, "[::1]:9": true, "[::ffff:127.0.0.1]:1": true,
+		"10.0.0.1:80": false, "garbage": false,
+	} {
+		if got := cfg.TrustedPeer(addr); got != want {
+			t.Errorf("TrustedPeer(%q) = %v, want %v", addr, got, want)
+		}
+	}
+	if c, _ := Load(func(string) string { return "" }); c.TrustedPeer("127.0.0.1:1") {
+		t.Error("no proxies configured but peer trusted")
 	}
 }
