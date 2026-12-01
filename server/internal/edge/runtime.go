@@ -82,6 +82,11 @@ type Call struct {
 
 	// ConnectorsToken authorizes env.CONNECTORS calls for this deployment.
 	ConnectorsToken string
+
+	// RequestID tags this invocation's console lines (function logs). Empty
+	// when the app's logs are off. Functions see it as the Hoard-Request-Id
+	// request header.
+	RequestID string
 }
 
 type process struct {
@@ -308,6 +313,8 @@ func (rt *Runtime) startLocked() (*process, error) {
 		"http_proxy=" + proxyURL, "https_proxy=" + proxyURL,
 		"NO_PROXY=", "no_proxy=",
 		"HOARD_EDGE_SECRET=" + rt.opts.Secret,
+		// Plain console output: function logs store text, not ANSI colors.
+		"NO_COLOR=1",
 	}
 	stdout, _ := cmd.StdoutPipe()
 	stderr, _ := cmd.StderrPipe()
@@ -485,6 +492,9 @@ type Result struct {
 	Status    int
 	Bytes     int64
 	ErrorCode string // set by the main service for runtime-side failures
+	// ErrorMessage explains ErrorCode (exception text, boot error) for
+	// function logs. Never sent to the visitor by this field.
+	ErrorMessage string
 }
 
 // Serve runs c and streams the response to w.
@@ -531,6 +541,9 @@ func (rt *Runtime) Serve(w http.ResponseWriter, r *http.Request, c Call) Result 
 	set("X-Hoard-Ref", c.Ref)
 	set("X-Hoard-KV-Token", c.KVToken)
 	set("X-Hoard-Connectors-Token", c.ConnectorsToken)
+	if c.RequestID != "" {
+		set("X-Hoard-Request-Id", c.RequestID)
+	}
 	set("X-Hoard-Limits", string(limits))
 	// One pool per app/deployment/function/limits: a redeploy or a quota
 	// change gets fresh isolates instead of reusing old code or limits.
@@ -543,13 +556,14 @@ func (rt *Runtime) Serve(w http.ResponseWriter, r *http.Request, c Call) Result 
 				fmt.Sprintf("Function did not answer within %s.", c.Limits.Wall))
 		}
 		if r.Context().Err() != nil {
-			return Result{Status: 499}
+			return Result{Status: 499, ErrorCode: "canceled"}
 		}
 		slog.Warn("edge-runtime proxy", "app", c.AppID, "err", err)
 		return writeErr(w, http.StatusBadGateway, "runtime_error", "The function runtime failed. Try again.")
 	}
 	defer res.Body.Close()
 	code := res.Header.Get("X-Hoard-Error")
+	msg, _ := url.PathUnescape(res.Header.Get("X-Hoard-Error-Message"))
 	for k, vs := range res.Header {
 		if isHop(k) || strings.HasPrefix(strings.ToLower(k), "x-hoard-") {
 			continue
@@ -560,8 +574,9 @@ func (rt *Runtime) Serve(w http.ResponseWriter, r *http.Request, c Call) Result 
 	n := copyFlush(w, res.Body)
 	if ctx.Err() != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && code == "" {
 		code = "wall_timeout"
+		msg = fmt.Sprintf("Function did not finish its response within %s.", c.Limits.Wall)
 	}
-	return Result{Status: res.StatusCode, Bytes: n, ErrorCode: code}
+	return Result{Status: res.StatusCode, Bytes: n, ErrorCode: code, ErrorMessage: msg}
 }
 
 func writeErr(w http.ResponseWriter, status int, code, msg string) Result {
@@ -570,7 +585,7 @@ func writeErr(w http.ResponseWriter, status int, code, msg string) Result {
 	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(status)
 	n, _ := w.Write(append(b, '\n'))
-	return Result{Status: status, Bytes: int64(n), ErrorCode: code}
+	return Result{Status: status, Bytes: int64(n), ErrorCode: code, ErrorMessage: msg}
 }
 
 // forwardHeaders copies client headers minus hop-by-hop and internal ones.
@@ -613,7 +628,8 @@ func copyFlush(w http.ResponseWriter, src io.Reader) int64 {
 	}
 }
 
-// Event is one usage report from the event worker.
+// Event is one report from the event worker: a worker lifecycle event with
+// CPU usage, or (Type "Log") one console line.
 type Event struct {
 	App    string `json:"app"`
 	Org    string `json:"org"`
@@ -621,6 +637,14 @@ type Event struct {
 	CPUMs  int64  `json:"cpuMs"`
 	Type   string `json:"type"`
 	Detail string `json:"detail"`
+
+	// Log events: level (debug, info, warn, error), the request id the
+	// isolate tagged the line with ("" outside a request), the text, and
+	// when it was printed (unix ms).
+	Level     string `json:"level,omitempty"`
+	RequestID string `json:"requestId,omitempty"`
+	Message   string `json:"message,omitempty"`
+	TS        int64  `json:"ts,omitempty"`
 }
 
 // EventsHandler receives batches from the event worker (POST JSON array,

@@ -19,10 +19,16 @@ setInterval(() => {
   EdgeRuntime.userWorkers.tryCleanupIdleWorkers(60_000).catch(() => {});
 }, 30_000);
 
+// x-hoard-error* headers tell Go the outcome for metering and function logs;
+// Go strips them before the visitor sees the response.
 function fail(status: number, code: string, message: string): Response {
   return new Response(JSON.stringify({ error: { code, message } }), {
     status,
-    headers: { "content-type": "application/json; charset=utf-8", "x-hoard-error": code },
+    headers: {
+      "content-type": "application/json; charset=utf-8",
+      "x-hoard-error": code,
+      "x-hoard-error-message": encodeURIComponent(message.slice(0, 1000)),
+    },
   });
 }
 
@@ -42,6 +48,9 @@ Deno.serve(async (req: Request) => {
   const ref = h.get("x-hoard-ref") ?? "";
   const kvToken = h.get("x-hoard-kv-token") ?? "";
   const connectorsToken = h.get("x-hoard-connectors-token") ?? "";
+  // Set only when the app's function logs are on: the isolate tags console
+  // lines with it (runtime.js), and the function can read it.
+  const requestId = h.get("x-hoard-request-id") ?? "";
   let limits: { cpuSoftMs: number; cpuHardMs: number; memoryMb: number; workerTimeoutMs: number };
   try {
     limits = JSON.parse(h.get("x-hoard-limits") ?? "");
@@ -52,6 +61,8 @@ Deno.serve(async (req: Request) => {
 
   const headers = new Headers();
   for (const [k, v] of h) if (!k.startsWith("x-hoard-")) headers.append(k, v);
+  headers.delete("hoard-request-id");
+  if (requestId) headers.set("hoard-request-id", requestId);
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
   const inner = new Request(publicURL, { method: req.method, headers, body: hasBody ? req.body : null });
   EdgeRuntime.applySupabaseTag(req, inner);

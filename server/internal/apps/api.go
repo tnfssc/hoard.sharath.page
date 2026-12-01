@@ -126,8 +126,10 @@ func (h *API) get(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// updateBody changes the display name and/or the function logs toggle.
 type updateBody struct {
-	Name string `json:"name"`
+	Name        *string `json:"name"`
+	LogsEnabled *bool   `json:"logsEnabled"`
 }
 
 func (h *API) update(w http.ResponseWriter, r *http.Request) error {
@@ -139,13 +141,23 @@ func (h *API) update(w http.ResponseWriter, r *http.Request) error {
 	if err := api.Decode(r, &b); err != nil {
 		return err
 	}
-	b.Name = strings.TrimSpace(b.Name)
-	if b.Name == "" || len(b.Name) > 100 {
-		return api.Error(http.StatusBadRequest, "invalid", "Enter a name (up to 100 characters).")
+	if b.Name == nil && b.LogsEnabled == nil {
+		return api.Error(http.StatusBadRequest, "invalid", "Nothing to change: send name and/or logsEnabled.")
 	}
-	txid, err := h.svc.Rename(r.Context(), orgID, r.PathValue("id"), b.Name)
-	if err != nil {
-		return err
+	var txid int64
+	if b.Name != nil {
+		name := strings.TrimSpace(*b.Name)
+		if name == "" || len(name) > 100 {
+			return api.Error(http.StatusBadRequest, "invalid", "Enter a name (up to 100 characters).")
+		}
+		if txid, err = h.svc.Rename(r.Context(), orgID, r.PathValue("id"), name); err != nil {
+			return err
+		}
+	}
+	if b.LogsEnabled != nil {
+		if txid, err = h.svc.SetLogsEnabled(r.Context(), orgID, r.PathValue("id"), *b.LogsEnabled); err != nil {
+			return err
+		}
 	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{"txid": txid})
 	return nil

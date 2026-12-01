@@ -1,7 +1,7 @@
 // hoard function runtime shim: builds env (KV and CONNECTORS bindings) and serves the app's
 // default export, Workers-style: `export default fn` or `{ fetch }`, called as
 // fn(request, env, ctx).
-import { originalFetch } from "./prelude.js";
+import { endRequest, logRequestError, originalFetch, requestContext } from "./prelude.js";
 
 const APP = Deno.env.get("HOARD_APP") ?? "";
 const TOKEN = Deno.env.get("HOARD_KV_TOKEN") ?? "";
@@ -155,18 +155,39 @@ export function start(mod) {
     },
     passThroughOnException() {},
   });
-  Deno.serve(async (req) => {
+  // Failures the function caused get x-hoard-error* headers (outcome and
+  // message for function logs; Go strips them before the visitor).
+  const failed = (msg) =>
+    new Response(msg + "\n", {
+      status: 500,
+      headers: {
+        "content-type": "text/plain; charset=utf-8",
+        "x-hoard-error": "exception",
+        "x-hoard-error-message": encodeURIComponent(msg.slice(0, 1000)),
+      },
+    });
+  const handle = async (req, rid) => {
     if (!fn) {
-      return new Response("Function has no default export: use `export default function (req, env) {...}` or `export default { fetch }`.\n", { status: 500 });
+      return failed("Function has no default export: use `export default function (req, env) {...}` or `export default { fetch }`.");
     }
     try {
       const res = await fn(req, env, ctx);
-      if (!(res instanceof Response)) {
-        return new Response("Function did not return a Response.\n", { status: 500 });
-      }
+      if (!(res instanceof Response)) return failed("Function did not return a Response.");
       return res;
     } catch (e) {
-      return new Response("Uncaught exception: " + (e && e.message ? e.message : String(e)) + "\n", { status: 500 });
+      logRequestError(rid, "Uncaught " + (e && e.stack ? e.stack : String(e)));
+      return failed("Uncaught exception: " + (e && e.message ? e.message : String(e)));
     }
+  };
+  Deno.serve((req) => {
+    const rid = req.headers.get("hoard-request-id") ?? "";
+    if (!rid) return handle(req, "");
+    return requestContext.run(rid, async () => {
+      try {
+        return await handle(req, rid);
+      } finally {
+        endRequest(rid);
+      }
+    });
   });
 }

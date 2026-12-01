@@ -20,6 +20,7 @@ import (
 	"hoard.sharath.page/server/internal/db"
 	"hoard.sharath.page/server/internal/edge"
 	"hoard.sharath.page/server/internal/egress"
+	"hoard.sharath.page/server/internal/fnlogs"
 	"hoard.sharath.page/server/internal/metering"
 	"hoard.sharath.page/server/internal/quota"
 	"hoard.sharath.page/server/internal/store"
@@ -43,6 +44,7 @@ type env struct {
 	h     http.Handler
 	meter *metering.Meter
 	appID string
+	st    *store.Store
 }
 
 func setup(t *testing.T) *env {
@@ -85,7 +87,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	control := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "control") })
-	return &env{gw: gw, h: gw.Router(control), meter: gw.Meter, appID: a.ID}
+	return &env{gw: gw, h: gw.Router(control), meter: gw.Meter, appID: a.ID, st: st}
 }
 
 func (e *env) get(t *testing.T, host, path string, hdr ...string) *httptest.ResponseRecorder {
@@ -181,6 +183,73 @@ func TestFunctionsWithoutRuntime(t *testing.T) {
 	}
 	if w := e.get(t, "todo.hoard.localhost:3000", "/api/missing"); w.Code != 404 {
 		t.Fatalf("missing function: %d", w.Code)
+	}
+}
+
+func TestFunctionLogs(t *testing.T) {
+	e := setup(t)
+	ctx := context.Background()
+	logs, err := fnlogs.New(ctx, e.st, func(ctx context.Context, appID string) (string, bool, error) {
+		site, err := e.gw.Apps.SiteByID(ctx, appID)
+		if err != nil {
+			return "", false, err
+		}
+		return site.App.OrgID, site.App.LogsEnabled, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.gw.Logs = logs
+	host := "todo.hoard.localhost:3000"
+	if w := e.get(t, host, "/api/hello"); w.Header().Get("Hoard-Request-Id") != "" {
+		t.Fatal("request id while logs are off")
+	}
+	if _, err := e.gw.Apps.SetLogsEnabled(ctx, "org_1", e.appID, true); err != nil {
+		t.Fatal(err)
+	}
+	w := e.get(t, host, "/api/hello?token=secret")
+	rid := w.Header().Get("Hoard-Request-Id")
+	if len(rid) != 16 {
+		t.Fatalf("request id %q", rid)
+	}
+	e.gw.onEvent(edge.Event{App: e.appID, Type: "Log", Level: "warn", RequestID: rid, Message: "careful", TS: 1})
+	e.gw.onEvent(edge.Event{App: e.appID, Type: "UncaughtException", Detail: "event loop error: Uncaught null"})
+	e.gw.onEvent(edge.Event{App: e.appID, Type: "UncaughtException", Detail: "event loop error: Error: from a timer"})
+	// Use up the day's quota in memory.
+	for {
+		if ok, _ := e.meter.AllowRequest(ctx, "org_1", e.appID, quota.BuiltinDefaults.FnRequestsPerDay); !ok {
+			break
+		}
+	}
+	if w := e.get(t, host, "/api/hello"); w.Code != 429 {
+		t.Fatalf("quota: %d", w.Code)
+	}
+	got, _, err := logs.Query(ctx, e.appID, fnlogs.Filter{}, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("entries: %+v", got)
+	}
+	req := got[0]
+	if req.Kind != fnlogs.KindRequest || req.RequestID != rid || req.Path != "/api/hello" || req.Status != 503 ||
+		req.Outcome != fnlogs.OutcomeError || !strings.Contains(req.Message, "EDGE_RUNTIME_BIN") || req.DeploymentID == "" {
+		t.Fatalf("request record: %+v", req)
+	}
+	if l := got[1]; l.Kind != fnlogs.KindLog || l.RequestID != rid || l.Level != fnlogs.LevelWarn || l.Message != "careful" {
+		t.Fatalf("console line: %+v", l)
+	}
+	if l := got[2]; l.Level != fnlogs.LevelError || !strings.Contains(l.Message, "from a timer") {
+		t.Fatalf("uncaught: %+v", l)
+	}
+	if q := got[3]; q.Outcome != fnlogs.OutcomeQuotaExceeded || q.Status != 429 {
+		t.Fatalf("quota record: %+v", q)
+	}
+	for code, want := range map[string]string{"": "ok", "exception": "exception", "limit_exceeded": "limit_exceeded",
+		"wall_timeout": "timeout", "boot_error": "boot_error", "canceled": "canceled", "runtime_error": "error"} {
+		if got := outcome(code); got != want {
+			t.Errorf("outcome(%q) = %q, want %q", code, got, want)
+		}
 	}
 }
 
