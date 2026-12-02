@@ -168,7 +168,6 @@ from the session or API key, exactly like the REST routes; nothing in the URL se
 | `usage_daily`      | member         | `appId/day` | `{appId, day, requests, staticRequests, wallMs, cpuMs, egressBytes, subrequests}`, last 31 UTC days                        |
 | `admin_apps`       | platform admin | `id`        | `apps` rows of every org (join `admin_orgs` on `orgId`)                                                                    |
 | `connections`      | member         | `id`        | connector `Connection` metadata + `ownerName`/`ownerEmail`: org ones and your own; admins also members' (never secrets)    |
-| `oauth_clients`    | member         | `id`        | the org's connector `OAuthClient`s (never the client secret)                                                               |
 
 Usage rows (`usage_daily`, `today` on apps) are announced at most once a minute per app and day (first change at
 once, the rest when the minute ends); counters themselves land every 5 s and REST reads are exact.

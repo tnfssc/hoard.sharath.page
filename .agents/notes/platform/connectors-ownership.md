@@ -34,4 +34,4 @@ connections; acting as each visitor is a composio binding with `"as": "viewer"`
 
   Another member's owner connection returns 404, not 403. No response ever carries a secret.
 - **Deploy check:** every ref must exist when the deployment is recorded (`connection_not_found` lists the
-  missing ones). Status isn't checked: a pending OAuth connection deploys, and calls get `connection_not_ready`.
+  missing ones).

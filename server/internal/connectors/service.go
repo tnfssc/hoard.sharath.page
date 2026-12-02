@@ -8,8 +8,6 @@ package connectors
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,12 +36,9 @@ type TokenVerifier interface {
 
 // Options configures the service.
 type Options struct {
-	Store *store.Store
-	Box   *Box
-	// CallbackURL is where providers send users back after consent:
-	// <BASE_URL>/_hoard/api/v1/connectors/oauth/callback.
-	CallbackURL string
-	Tokens      TokenVerifier
+	Store  *store.Store
+	Box    *Box
+	Tokens TokenVerifier
 	// AppPolicy returns an app's org and stored access policy.
 	AppPolicy func(ctx context.Context, appID string) (orgID string, policy json.RawMessage, err error)
 	// App returns an app of the org (store.ErrNotFound otherwise).
@@ -58,17 +53,14 @@ type Options struct {
 	ComposioBaseURL string
 }
 
-// Service owns connections, OAuth flows, deploy-time binding checks and the
-// runtime proxy.
+// Service owns connections, deploy-time binding checks and the runtime
+// proxy.
 type Service struct {
 	opts     Options
 	st       *store.Store
 	box      *Box
 	upstream *http.Client
 	now      func() time.Time
-
-	refreshMu  sync.Mutex
-	refreshing map[string]*sync.Mutex
 
 	cacheMu sync.Mutex
 	cache   map[string]cachedBindings
@@ -87,7 +79,7 @@ type cachedBindings struct {
 // New builds the service.
 func New(opts Options) *Service {
 	s := &Service{opts: opts, st: opts.Store, box: opts.Box, now: time.Now,
-		refreshing: map[string]*sync.Mutex{}, cache: map[string]cachedBindings{}, used: map[string]time.Time{},
+		cache: map[string]cachedBindings{}, used: map[string]time.Time{},
 		viewers: viewerTokens{m: map[string]viewerGrant{}}}
 	if s.opts.ComposioBaseURL == "" {
 		s.opts.ComposioBaseURL = config.DefaultComposioBaseURL
@@ -243,62 +235,15 @@ func (s *Service) touch(id string) {
 	}()
 }
 
-// credential decrypts a connection's secret, refreshing OAuth tokens that
-// expire within a minute (or always, with force).
-func (s *Service) credential(ctx context.Context, c *Connection, force bool) (*credential, error) {
-	cred, err := s.open(c)
-	if err != nil {
-		return nil, err
-	}
-	if c.Kind != KindOAuth2 || !(force || cred.expiring(s.now())) {
-		return cred, nil
-	}
-	if cred.RefreshToken == "" {
-		if force || (cred.ExpiresAt != 0 && s.now().UnixMilli() >= cred.ExpiresAt) {
-			return nil, &callError{http.StatusConflict, "connection_expired",
-				fmt.Sprintf("Connection %s has expired and has no refresh token; its owner must reconnect it.", c.Ref)}
-		}
-		return cred, nil
-	}
-	s.refreshMu.Lock()
-	m, ok := s.refreshing[c.ID]
-	if !ok {
-		m = &sync.Mutex{}
-		s.refreshing[c.ID] = m
-	}
-	s.refreshMu.Unlock()
-	m.Lock()
-	defer m.Unlock()
-	// Someone else may have refreshed while we waited.
-	fresh, err := connByID(ctx, s.st.DB(), c.OrgID, c.ID)
-	if err != nil {
-		return nil, err
-	}
-	if fresh.sealed != c.sealed {
-		*c = *fresh
-		if cred, err = s.open(c); err != nil {
-			return nil, err
-		}
-		if !cred.expiring(s.now()) {
-			return cred, nil
-		}
-	}
-	return s.refresh(ctx, c, cred)
-}
-
-func (cr *credential) expiring(now time.Time) bool {
-	return cr.ExpiresAt != 0 && now.Add(time.Minute).UnixMilli() >= cr.ExpiresAt
-}
-
 func (s *Service) open(c *Connection) (*credential, error) {
 	if c.sealed == "" {
 		return nil, &callError{http.StatusConflict, "connection_not_ready",
-			fmt.Sprintf("Connection %s has no credential yet; authorize it first.", c.Ref)}
+			fmt.Sprintf("Connection %s has no credential; its owner must set the secret.", c.Ref)}
 	}
 	pt, err := s.box.Open(c.sealed, c.ID, "secret")
 	if err != nil {
 		return nil, &callError{http.StatusConflict, "connection_unreadable",
-			fmt.Sprintf("Connection %s can't be decrypted (the server secret changed); its owner must update the secret or reconnect it.", c.Ref)}
+			fmt.Sprintf("Connection %s can't be decrypted (the server secret changed); its owner must set the secret again.", c.Ref)}
 	}
 	var cred credential
 	if err := json.Unmarshal(pt, &cred); err != nil {
@@ -310,21 +255,6 @@ func (s *Service) open(c *Connection) (*credential, error) {
 func (s *Service) seal(c *Connection, cred *credential) {
 	b, _ := json.Marshal(cred)
 	c.sealed = s.box.Seal(b, c.ID, "secret")
-}
-
-// saveCredential stores a new credential and status for c.
-func (s *Service) saveCredential(ctx context.Context, c *Connection, cred *credential, status, lastErr string) error {
-	if cred != nil {
-		s.seal(c, cred)
-	}
-	c.Status, c.LastError, c.UpdatedAt = status, lastErr, s.now().UnixMilli()
-	_, err := s.st.Write(ctx, func(tx store.Tx) error { return updateConn(ctx, tx, c) })
-	return err
-}
-
-func hashState(state string) string {
-	sum := sha256.Sum256([]byte(state))
-	return hex.EncodeToString(sum[:])
 }
 
 // normalizeBaseURL validates a connection's API base: absolute https (http

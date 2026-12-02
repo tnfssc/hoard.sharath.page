@@ -30,7 +30,7 @@ Verified by `go test ./internal/connectors` and `scripts/e2e-connectors.sh`.
   8. body ≤ 10 MB
   9. composio only: `user_id` (viewer token for `as: viewer`), endpoint allowlist and body/query rewrite,
      connected-account owner check (`composio.go`)
-  10. credential (refresh)
+  10. credential (decrypt)
 - **Viewer token:** for signed-in visitors of protected apps the gateway mints a per-request token
   (`BeginViewer`, revoked when `serveFunction` returns) → `X-Hoard-Viewer-Token` → main service → worker request;
   `runtime.js` removes it from the `Request` user code gets and attaches it to connector calls while that

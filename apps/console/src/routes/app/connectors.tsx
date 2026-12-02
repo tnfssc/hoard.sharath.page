@@ -3,32 +3,24 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@h
 import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { eq, useLiveQuery } from "@tanstack/react-db";
 import { useQuery } from "@tanstack/react-query";
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { Plug } from "lucide-react";
-import { useCallback } from "react";
 
 import { ConnectionsTable, useConnectionRights } from "@/components/connectors/connections-table";
 import { CreateConnectionDialog } from "@/components/connectors/create-connection-dialog";
-import { OAuthClientsSection } from "@/components/connectors/oauth-clients";
-import { useOAuthReturn } from "@/components/connectors/use-oauth-return";
 import { DocsLink } from "@/components/docs-link";
 import { PageHeader } from "@/components/page-header";
 import { Section } from "@/components/section";
 import { CONNECTORS_DOCS_URL } from "@/lib/apps";
-import { parseOAuthReturn } from "@/lib/connectors";
 import { meQuery } from "@/lib/hoard";
 import { useActiveMembership, useLive } from "@/lib/live";
 
 export const Route = createFileRoute("/app/connectors")({
-  validateSearch: parseOAuthReturn,
   component: Connectors,
 });
 
 function Connectors() {
   const isAdmin = useActiveMembership()?.role === "admin";
-  const navigate = useNavigate();
-  const clear = useCallback(() => void navigate({ to: ".", search: {}, replace: true }), [navigate]);
-  useOAuthReturn(Route.useSearch(), clear);
 
   return (
     <>
@@ -42,7 +34,6 @@ function Connectors() {
         }
       />
       <OrgConnections isAdmin={isAdmin} />
-      <OAuthClientsSection isAdmin={isAdmin} />
       {isAdmin ? <MembersConnections /> : null}
     </>
   );
@@ -86,7 +77,7 @@ function OrgConnections({ isAdmin }: { isAdmin: boolean }) {
             <EmptyTitle>No org connections</EmptyTitle>
             <EmptyDescription>
               {isAdmin
-                ? "Add an API key or token (Linear, Slack, any REST API) once; every app that declares it can call that API."
+                ? "Add an API key or token (Linear, any REST API), or a Composio key for OAuth apps like GitHub and Gmail, once; every app that declares it can use it."
                 : "An org admin adds shared API keys here. You can connect your own accounts under My connections."}
             </EmptyDescription>
           </EmptyHeader>

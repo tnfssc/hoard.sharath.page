@@ -1,6 +1,6 @@
 ---
 name: decision-connectors-live-shapes
-description: Agent decision 2026-12-02 — connections and OAuth clients feed the org-wide change log as pointers (owner id only) and sync through `connections`/`oauth_clients` shapes; why that doesn't leak owner connections, and what members' streams skip.
+description: Agent decision 2026-12-02 — connections feed the org-wide change log as pointers (owner id only) and sync through the `connections` shape; why that doesn't leak owner connections, and what members' streams skip.
 ---
 
 # Connector tables on the change log
@@ -12,7 +12,8 @@ description: Agent decision 2026-12-02 — connections and OAuth clients feed th
 - The earlier reason to keep connectors off the log ("owner connections are private and the log is org-wide")
   stopped holding once the feed re-reads rows through each shape's loader (`decision-sync-row-pointers.md`):
   the log row is only a pointer, so visibility lives in the loader.
-- Triggers log `row_json = {ownerId}` for `connections` and `NULL` for `connector_oauth_clients`. Never a
+- Triggers log `row_json = {ownerId}` for `connections` (the `oauth_clients` shape and its table went with the
+  OAuth broker, migration 0010). Never a
   secret column. `last_used_at` isn't in the update trigger's column list (touched up to once a minute per
   connection on calls).
 - `connections` loader = REST `GET /connectors/connections`: org connections + the caller's own; admins see

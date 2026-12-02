@@ -1,4 +1,4 @@
-import type { ConnectionAuth, ConnectionScope, OAuthClient } from "@hoard/sdk";
+import type { ConnectionAuth, ConnectionScope } from "@hoard/sdk";
 import { CopyButton } from "@hoard/ui/components/copy-button";
 import { Alert, AlertDescription, AlertTitle } from "@hoard/ui/components/ui/alert";
 import { Button } from "@hoard/ui/components/ui/button";
@@ -25,24 +25,22 @@ import { Label } from "@hoard/ui/components/ui/label";
 import { RadioGroup, RadioGroupItem } from "@hoard/ui/components/ui/radio-group";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@hoard/ui/components/ui/select";
 import { humanError } from "@hoard/ui/lib/human-error";
-import { useLiveQuery } from "@tanstack/react-db";
 import { useMutation } from "@tanstack/react-query";
-import { useRouterState } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 
-import { baseUrlProblem, headerProblem, nameProblem, providerLabel, splitScopes } from "@/lib/connectors";
+import { baseUrlProblem, headerProblem, nameProblem } from "@/lib/connectors";
 import { hoard } from "@/lib/hoard";
 import { useLive } from "@/lib/live";
 
-type Kind = "secret" | "oauth2" | "composio";
+type Kind = "secret" | "composio";
 type AuthType = ConnectionAuth["type"];
 
 /**
  * Creates an org connection (admins) or one in the caller's own account.
- * Secret connections are request/response: the value goes to the server once
- * and the dialog then shows only the ref to put in hoard.json. OAuth
- * connections are created pending and the browser goes to the provider.
+ * Request/response: the secret (an API key, or a Composio project key) goes
+ * to the server once and the dialog then shows only the ref to put in
+ * hoard.json.
  */
 export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
   const [open, setOpen] = useState(false);
@@ -54,27 +52,16 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
   const [prefix, setPrefix] = useState("");
   const [username, setUsername] = useState("");
   const [secret, setSecret] = useState("");
-  const [clientName, setClientName] = useState("");
-  const [scopesText, setScopesText] = useState("");
   const [touched, setTouched] = useState(false);
   const [savedRef, setSavedRef] = useState<string | null>(null);
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const { connections, oauthClients } = useLive();
-  const clients = useLiveQuery((q) => q.from({ c: oauthClients }).orderBy(({ c }) => c.name, "asc"));
-  const client: OAuthClient | undefined = clients.data?.find((c) => c.name === clientName);
+  const { connections } = useLive();
 
   const problems = {
     name: nameProblem(name),
-    baseUrl:
-      kind === "secret" ? baseUrlProblem(baseUrl) : kind === "oauth2" && baseUrl ? baseUrlProblem(baseUrl) : null,
+    baseUrl: kind === "secret" ? baseUrlProblem(baseUrl) : null,
     header: kind === "secret" && authType === "header" ? headerProblem(header) : null,
     secret:
-      kind === "secret" && secret === ""
-        ? "Paste the API key or token."
-        : kind === "composio" && secret === ""
-          ? "Paste the Composio project API key."
-          : null,
-    client: kind === "oauth2" && !client ? "Pick an OAuth app." : null,
+      secret !== "" ? null : kind === "secret" ? "Paste the API key or token." : "Paste the Composio project API key.",
   };
   const invalid = Object.values(problems).some(Boolean);
   const ref = `${scope}:${name || "<name>"}`;
@@ -86,40 +73,27 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
         await connections.utils.awaitTxId(res.txid);
         return res;
       }
-      if (kind === "secret") {
-        const auth: ConnectionAuth =
-          authType === "header"
-            ? { type: "header", header, prefix }
-            : authType === "basic"
-              ? { type: "basic", username }
-              : { type: "bearer" };
-        const res = await hoard.connectors.createConnection({
-          name,
-          scope,
-          kind,
-          baseUrl: baseUrl.trim(),
-          secret,
-          auth,
-        });
-        await connections.utils.awaitTxId(res.txid);
-        return res;
-      }
-      const scopes = splitScopes(scopesText);
-      return hoard.connectors.createConnection({
+      const auth: ConnectionAuth =
+        authType === "header"
+          ? { type: "header", header, prefix }
+          : authType === "basic"
+            ? { type: "basic", username }
+            : { type: "bearer" };
+      const res = await hoard.connectors.createConnection({
         name,
         scope,
         kind,
-        oauthClient: clientName,
-        ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
-        ...(scopes.length ? { scopes } : {}),
-        returnTo: pathname,
+        baseUrl: baseUrl.trim(),
+        secret,
+        auth,
       });
+      await connections.utils.awaitTxId(res.txid);
+      return res;
     },
     onSuccess: (res) => {
       // The value is gone from the page; only the ref stays.
       setSecret("");
-      if (res.authorizeUrl) window.location.assign(res.authorizeUrl);
-      else setSavedRef(res.connection.ref);
+      setSavedRef(res.connection.ref);
     },
   });
 
@@ -134,17 +108,10 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
       setPrefix("");
       setUsername("");
       setSecret("");
-      setClientName("");
-      setScopesText("");
       setTouched(false);
       setSavedRef(null);
       create.reset();
     }
-  }
-
-  function pickClient(n: string) {
-    setClientName(n);
-    if (!name) setName(n);
   }
 
   const err = (p: string | null) => (touched && p ? <FieldError>{p}</FieldError> : null);
@@ -232,53 +199,15 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
                       </span>
                     </span>
                   </Label>
-                  <Label
-                    htmlFor="conn-kind-oauth2"
-                    className="flex items-start gap-3 rounded-md border p-3 font-normal has-[[data-disabled]]:opacity-60"
-                  >
-                    <RadioGroupItem
-                      value="oauth2"
-                      id="conn-kind-oauth2"
-                      className="mt-0.5"
-                      disabled={!clients.data?.length}
-                    />
-                    <span className="grid gap-0.5">
-                      <span className="font-medium">Sign in with OAuth</span>
-                      <span className="text-xs text-muted-foreground">
-                        {clients.data?.length
-                          ? "GitHub, Slack, Linear, Google…"
-                          : "An org admin registers an OAuth app first."}
-                      </span>
-                    </span>
-                  </Label>
                 </RadioGroup>
               </FieldSet>
-
-              {kind === "oauth2" ? (
-                <Field data-invalid={touched && !!problems.client}>
-                  <FieldLabel htmlFor="conn-client">OAuth app</FieldLabel>
-                  <Select value={clientName} onValueChange={pickClient}>
-                    <SelectTrigger id="conn-client" className="w-full">
-                      <SelectValue placeholder="Pick a provider" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {(clients.data ?? []).map((c) => (
-                        <SelectItem key={c.id} value={c.name}>
-                          {c.name} ({providerLabel(c.preset)})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  {err(problems.client)}
-                </Field>
-              ) : null}
 
               <Field data-invalid={touched && !!problems.name}>
                 <FieldLabel htmlFor="conn-name">Name</FieldLabel>
                 <Input
                   id="conn-name"
                   value={name}
-                  placeholder={kind === "oauth2" ? "github" : kind === "composio" ? "composio" : "linear-main"}
+                  placeholder={kind === "composio" ? "composio" : "linear-main"}
                   spellCheck={false}
                   autoComplete="off"
                   aria-invalid={touched && !!problems.name}
@@ -311,15 +240,13 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
                 </Field>
               ) : (
                 <Field data-invalid={touched && !!problems.baseUrl}>
-                  <FieldLabel htmlFor="conn-base">API base URL{kind === "oauth2" ? " (optional)" : ""}</FieldLabel>
+                  <FieldLabel htmlFor="conn-base">API base URL</FieldLabel>
                   <Input
                     id="conn-base"
                     value={baseUrl}
                     type="url"
                     spellCheck={false}
-                    placeholder={
-                      kind === "oauth2" ? (client?.baseUrl ?? "https://api.github.com") : "https://api.linear.app"
-                    }
+                    placeholder="https://api.linear.app"
                     aria-invalid={touched && !!problems.baseUrl}
                     onChange={(e) => setBaseUrl(e.target.value)}
                   />
@@ -394,18 +321,6 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
                     )}
                   </Field>
                 </>
-              ) : kind === "oauth2" ? (
-                <Field>
-                  <FieldLabel htmlFor="conn-scopes">Scopes (optional)</FieldLabel>
-                  <Input
-                    id="conn-scopes"
-                    value={scopesText}
-                    spellCheck={false}
-                    placeholder={client?.scopes.join(" ") || "repo read:user"}
-                    onChange={(e) => setScopesText(e.target.value)}
-                  />
-                  <FieldDescription>Leave empty for the OAuth app's defaults.</FieldDescription>
-                </Field>
               ) : null}
             </FieldGroup>
           </form>
@@ -415,13 +330,7 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
             <Button onClick={() => reset(false)}>Done</Button>
           ) : (
             <Button type="submit" form="create-connection" disabled={create.isPending}>
-              {create.isPending
-                ? kind === "oauth2"
-                  ? "Opening provider…"
-                  : "Saving…"
-                : kind === "oauth2"
-                  ? `Connect with ${client ? (client.preset ? providerLabel(client.preset) : client.name) : "OAuth"}`
-                  : "Save connection"}
+              {create.isPending ? "Saving…" : "Save connection"}
             </Button>
           )}
         </DialogFooter>

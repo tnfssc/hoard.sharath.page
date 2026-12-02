@@ -16,7 +16,7 @@ A self-hostable little cloud, like a mini Cloudflare **Workers + Pages + Access*
 - **Built for coding agents:** the [`hoard-app` skill](skills/hoard-app/SKILL.md) teaches an agent to write an app,
   validate it locally and deploy it in one shot.
 
-> **Status:** core, apps, functions, KV, deployments, metering, Access, connectors (API keys and OAuth2), live sync
+> **Status:** core, apps, functions, KV, deployments, metering, Access, connectors (API keys and Composio), live sync
 > for the panels and the CLI work. Custom domains and MCP connectors are next. The previous file host lives in
 > [`legacy/go/`](legacy/go/).
 

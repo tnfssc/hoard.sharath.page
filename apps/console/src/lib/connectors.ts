@@ -1,6 +1,6 @@
-import type { Connection, ConnectionAuth, ConnectionStatus } from "@hoard/sdk";
+import type { Connection, ConnectionAuth } from "@hoard/sdk";
 
-/** Client mirror of the server's connection and OAuth client name rule. */
+/** Client mirror of the server's connection name rule. */
 const NAME_RE = /^[a-z][a-z0-9-]{0,62}$/;
 
 export function nameProblem(name: string): string | null {
@@ -36,54 +36,11 @@ export function headerProblem(header: string): string | null {
 }
 
 /** "Bearer token", "X-Api-Key header", "Basic auth as ana". */
-export function authSummary(c: Pick<Connection, "kind" | "auth" | "oauthClient">): string {
-  if (c.kind === "oauth2") return c.oauthClient ? `OAuth via ${c.oauthClient}` : "OAuth";
+export function authSummary(c: Pick<Connection, "kind" | "auth">): string {
   if (c.kind === "mcp") return "MCP";
   if (c.kind === "composio") return "Composio API key";
   const a: ConnectionAuth | undefined = c.auth;
   if (!a || a.type === "bearer") return "Bearer token";
   if (a.type === "header") return `${a.header} header`;
   return a.username ? `Basic auth as ${a.username}` : "Basic auth";
-}
-
-export const STATUS_LABEL: Record<ConnectionStatus, string> = {
-  ready: "Ready",
-  pending: "Not connected",
-  error: "Needs attention",
-};
-
-/** Scopes from free text (spaces, commas, new lines), de-duplicated. */
-export function splitScopes(text: string): string[] {
-  return [...new Set(text.split(/[\s,]+/).filter(Boolean))];
-}
-
-/** OAuth providers with built-in endpoints; "custom" brings its own. */
-export const PROVIDERS = [
-  { id: "github", label: "GitHub" },
-  { id: "slack", label: "Slack" },
-  { id: "linear", label: "Linear" },
-  { id: "google", label: "Google" },
-  { id: "custom", label: "Custom" },
-] as const;
-
-export type ProviderId = (typeof PROVIDERS)[number]["id"];
-
-export function providerLabel(preset: string | undefined): string {
-  return PROVIDERS.find((p) => p.id === preset)?.label ?? "Custom";
-}
-
-/**
- * The query the OAuth callback appends to returnTo:
- * `?connection=owner:github&status=connected|error&error=…`.
- */
-export interface OAuthReturn {
-  connection?: string;
-  status?: "connected" | "error";
-  error?: string;
-}
-
-export function parseOAuthReturn(search: Record<string, unknown>): OAuthReturn {
-  const str = (v: unknown) => (typeof v === "string" && v !== "" ? v : undefined);
-  const status = search.status === "connected" || search.status === "error" ? search.status : undefined;
-  return { connection: str(search.connection), status, error: str(search.error) };
 }

@@ -254,8 +254,9 @@ export interface AppSession {
 // Connectors (docs/connectors.md). No response ever carries a secret.
 
 export type ConnectionScope = "org" | "owner";
-export type ConnectionKind = "secret" | "oauth2" | "mcp" | "composio";
-export type ConnectionStatus = "ready" | "pending" | "error";
+export type ConnectionKind = "secret" | "composio" | "mcp";
+/** Connections are usable as soon as they are stored. */
+export type ConnectionStatus = "ready";
 
 /** How a secret connection attaches its credential upstream. */
 export type ConnectionAuth =
@@ -277,49 +278,12 @@ export interface Connection {
   kind: ConnectionKind;
   baseUrl: string;
   auth?: ConnectionAuth;
-  oauthClient?: string;
-  scopes?: string[];
   status: ConnectionStatus;
   lastError?: string;
   createdBy: string;
   createdAt: number;
   updatedAt: number;
   lastUsedAt: number | null;
-}
-
-export interface OAuthOptions {
-  scopeSeparator?: string;
-  authParams?: Record<string, string>;
-  tokenAuth?: "post" | "basic";
-}
-
-/** `oauth_clients` shape row: an OAuth app an org admin registered (no client secret). */
-export interface OAuthClient {
-  id: string;
-  orgId: string;
-  name: string;
-  preset?: string;
-  authUrl: string;
-  tokenUrl: string;
-  baseUrl: string;
-  scopes: string[];
-  options: OAuthOptions;
-  clientId: string;
-  createdBy: string;
-  createdAt: number;
-  updatedAt: number;
-}
-
-/** Built-in provider endpoints (`GET /connectors/presets`). */
-export interface ConnectorPreset {
-  name: string;
-  authUrl: string;
-  tokenUrl: string;
-  baseUrl: string;
-  scopes: string[];
-  options: OAuthOptions;
-  /** Where to register an OAuth app with the provider. */
-  docs: string;
 }
 
 export type CreateConnectionBody =
@@ -337,29 +301,7 @@ export type CreateConnectionBody =
       /** A Composio project API key; hoard pins the URL and header. */
       kind: "composio";
       secret: string;
-    }
-  | {
-      name: string;
-      scope: ConnectionScope;
-      kind: "oauth2";
-      oauthClient: string;
-      baseUrl?: string;
-      scopes?: string[];
-      /** Console path the OAuth callback returns to. */
-      returnTo?: string;
     };
-
-export interface PutOAuthClientBody {
-  preset?: string;
-  clientId?: string;
-  /** Required when creating; omitted on update keeps the stored one. */
-  clientSecret?: string;
-  authUrl?: string;
-  tokenUrl?: string;
-  baseUrl?: string;
-  scopes?: string[];
-  options?: OAuthOptions;
-}
 
 export interface ApiProblem {
   code: string;

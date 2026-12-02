@@ -48,8 +48,6 @@ func connectorShapes(t *testing.T, driver string) {
 	ins("c_x", "o1", "x", "github")
 	ins("c_y", "o1", "y", "github")
 	ins("c_other", "o2", "", "linear")
-	exec(`INSERT INTO connector_oauth_clients (id, org_id, name, auth_url, token_url, base_url, client_id, client_secret, created_by, created_at, updated_at)
-		VALUES ('ocl1', 'o1', 'github', 'https://a', 'https://t', 'https://api.github.com', 'cid', 'v1:SEALED', 'u', 1, 1)`)
 	start, err := head(ctx, conn)
 	if err != nil {
 		t.Fatal(err)
@@ -78,9 +76,6 @@ func connectorShapes(t *testing.T, driver string) {
 	}
 	if got := keys("connections", admin); got != "c_org,c_x,c_y" {
 		t.Fatalf("admin sees %s", got)
-	}
-	if got := keys("oauth_clients", x); got != "ocl1" {
-		t.Fatalf("oauth clients: %s", got)
 	}
 	rows, _ := f.shapes["connections"].Load(ctx, conn, x, []string{"c_x"})
 	if r := rows[0].Value.(connectionRow); r.Ref != "owner:github" || r.Auth == nil || r.Auth.Type != "bearer" {

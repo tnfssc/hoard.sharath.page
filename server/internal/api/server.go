@@ -110,7 +110,7 @@ func (s *Server) Handler() http.Handler {
 	// Seams for work being designed in parallel. Each will mount here:
 	//   /apps, /apps/{id}/deploy   app bundles (data plane)
 	//   /domains                   custom hostnames + TLS
-	//   /connectors                third-party OAuth connections
+	//   /connectors                connections apps call through env.CONNECTORS
 	for _, rt := range s.extra {
 		route(rt.Pattern, rt.Handler)
 	}

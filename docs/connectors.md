@@ -12,7 +12,6 @@ the function's isolate. Source: `server/internal/connectors`.
     bot tokens, any REST API).
   - `composio`: a [Composio](https://composio.dev) project API key. Composio holds the OAuth accounts (GitHub,
     Slack, Gmail, …) and runs tools with them; see [Composio](#composio).
-  - `oauth2`: authorization code + PKCE, with refresh, through an OAuth client that an org admin registered.
   - `mcp`: reserved for remote MCP servers. Not supported yet: creating one returns `501 not_supported`.
 - **Scope:** who a connection belongs to.
   - `org` (`org:<name>`): created and managed by org admins. Every app in the org that declares it can use it.
@@ -24,7 +23,7 @@ the function's isolate. Source: `server/internal/connectors`.
 Secrets are encrypted at rest with AES-256-GCM. The key is derived (HKDF-SHA256) from `HOARD_SECRET`. When that
 variable is unset, hoard uses `DATA_DIR/hoard.secret`, which it generates with mode 0600 on first start. If the
 secret changes, stored credentials can't be decrypted: calls fail with `connection_unreadable`, and the owners
-must re-enter secrets or reconnect.
+must re-enter secrets.
 
 ## `hoard.json`
 
@@ -101,9 +100,7 @@ connection's own auth header.
 | `public_data_not_acknowledged` | 403    | The app is public and the deployment lacks `publicData`.                                              |
 | `connection_missing`           | 409    | The connection was deleted.                                                                           |
 | `connection_unavailable`       | 409    | The owner connection's deployer left the org.                                                         |
-| `connection_not_ready`         | 409    | The OAuth connection was never authorized.                                                            |
-| `connection_error`             | 409    | A refresh failed or the OAuth client was deleted. The owner must reconnect.                           |
-| `connection_expired`           | 409    | The token expired and there is no refresh token.                                                      |
+| `connection_not_ready`         | 409    | The connection has no stored credential.                                                              |
 | `connection_unreadable`        | 409    | The server secret changed.                                                                            |
 | `redirect_blocked`             | 502    | The upstream redirected off-host, outside the base path, or somewhere the rules forbid.               |
 | `too_many_redirects`           | 502    | More than 5 redirects.                                                                                |
@@ -208,8 +205,7 @@ Not covered: Composio triggers, webhooks, MCP servers and sessions (tool router)
    4. the path (normalized) and the allow rules
    5. for composio connections: the endpoint allowlist and the `user_id` (from the viewer token for `"as":
 "viewer"`)
-4. Go resolves the connection, with ownership checks. It refreshes OAuth tokens that expire within a minute.
-   On a `401` it refreshes once and retries.
+4. Go resolves the connection, with ownership checks.
 5. Go builds `baseUrl + path`, so the host can't change. Its HTTP client:
    - ignores proxy variables
    - refuses private and reserved addresses
@@ -223,26 +219,19 @@ Functions still can't reach private addresses themselves: the egress proxy, `den
 Under `/_hoard/api/v1`. Auth is as in `core-api.md` (session + `X-Hoard-CSRF`, or `Authorization: Bearer hrd_…`).
 Responses never include secrets, tokens or client secrets.
 
-| Method & path                                 | Who                                 | Body → response                                                                                                                                                                                                                                                                                                                                                                              |
-| --------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /connectors/presets`                     | member                              | → `{presets, callbackUrl}` (github, slack, linear, google endpoints)                                                                                                                                                                                                                                                                                                                         |
-| `GET /connectors/oauth-clients`               | member                              | → `{oauthClients, callbackUrl}` (no secrets)                                                                                                                                                                                                                                                                                                                                                 |
-| `PUT /connectors/oauth-clients/{name}`        | org admin                           | `{clientId, clientSecret, preset?, authUrl?, tokenUrl?, baseUrl?, scopes?, options?}` → `201`/`200 {oauthClient, callbackUrl}`. A name matching a preset uses that preset. On update, omitted fields (including the secret) are kept. `options`: `{scopeSeparator?, authParams?, tokenAuth?: "post"\|"basic"}`                                                                               |
-| `DELETE /connectors/oauth-clients/{name}`     | org admin                           | → `{ok}`                                                                                                                                                                                                                                                                                                                                                                                     |
-| `GET /connectors/connections`                 | member                              | → `{connections}`: org connections plus your own. Admins see every member's too.                                                                                                                                                                                                                                                                                                             |
-| `POST /connectors/connections`                | member (`owner`), org admin (`org`) | see below → `201 {connection, authorizeUrl?}`                                                                                                                                                                                                                                                                                                                                                |
-| `GET /connectors/connections/{id}`            | can see                             | → `{connection}`                                                                                                                                                                                                                                                                                                                                                                             |
-| `PATCH /connectors/connections/{id}`          | manager                             | `{baseUrl?, auth?, secret?, scopes?}` → `{connection}`. A new `secret` resets the status to ready.                                                                                                                                                                                                                                                                                           |
-| `DELETE /connectors/connections/{id}`         | manager, or org admin               | → `{ok}`                                                                                                                                                                                                                                                                                                                                                                                     |
-| `POST /connectors/connections/{id}/authorize` | manager                             | `{returnTo?}` → `{authorizeUrl}` (reconnect or re-consent)                                                                                                                                                                                                                                                                                                                                   |
-| `POST /connectors/connections/{id}/test`      | manager                             | `{method?: GET\|HEAD\|POST, path?: "/"}` → `{ok, status?, error?, durationMs}`. Never returns the body.                                                                                                                                                                                                                                                                                      |
-| `GET /connectors/oauth/callback`              | the member who started              | Provider redirect target. Redirects to `returnTo?connection=…&status=connected\|error&error=…`, or answers with a plain-text page.                                                                                                                                                                                                                                                           |
-| `GET /apps/{id}/connectors`                   | member                              | → `{deploymentId, deployerId?, publicData, error?, bindings: [{name, connection, allow, readOnly, as?, ok, connectionId?, status?, error?}]}`: the active deployment's bindings, resolved with the runtime's rules (ownership, departed deployer, status). `error` on the root is an app-wide failure (`public_data_not_acknowledged`); `connectionId` only when you may see the connection. |
+| Method & path                            | Who                                 | Body → response                                                                                                                                                                                                                                                                                                                                                                              |
+| ---------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /connectors/connections`            | member                              | → `{connections}`: org connections plus your own. Admins see every member's too.                                                                                                                                                                                                                                                                                                             |
+| `POST /connectors/connections`           | member (`owner`), org admin (`org`) | see below → `201 {connection}`                                                                                                                                                                                                                                                                                                                                                               |
+| `GET /connectors/connections/{id}`       | can see                             | → `{connection}`                                                                                                                                                                                                                                                                                                                                                                             |
+| `PATCH /connectors/connections/{id}`     | manager                             | `{baseUrl?, auth?, secret?}` → `{connection}` (composio: `secret` only).                                                                                                                                                                                                                                                                                                                     |
+| `DELETE /connectors/connections/{id}`    | manager, or org admin               | → `{ok}`                                                                                                                                                                                                                                                                                                                                                                                     |
+| `POST /connectors/connections/{id}/test` | manager                             | `{method?: GET\|HEAD\|POST, path?: "/"}` → `{ok, status?, error?, durationMs}`. Never returns the body.                                                                                                                                                                                                                                                                                      |
+| `GET /apps/{id}/connectors`              | member                              | → `{deploymentId, deployerId?, publicData, error?, bindings: [{name, connection, allow, readOnly, as?, ok, connectionId?, status?, error?}]}`: the active deployment's bindings, resolved with the runtime's rules (ownership, departed deployer, status). `error` on the root is an app-wide failure (`public_data_not_acknowledged`); `connectionId` only when you may see the connection. |
 
 "Manager" means an org admin for `org` connections, or the owner for `owner` connections. Admins can delete
 members' connections but can't read or change their credentials. Members can't see each other's. Writes
-(connections and OAuth clients) also return `txid`; the `connections` and `oauth_clients` sync shapes carry the
-same metadata live (`core-api.md#live-sync`).
+also return `txid`; the `connections` sync shape carries the same metadata live (`core-api.md#live-sync`).
 
 Create bodies:
 
@@ -254,44 +243,15 @@ Create bodies:
 
 // composio: only the project API key; baseUrl and auth are fixed (PATCH may only replace the secret)
 {"name": "composio", "scope": "org", "kind": "composio", "secret": "<Composio project API key>"}
-
-// oauth2: uses the org's OAuth client; baseUrl defaults to the client's
-{"name": "github", "scope": "owner", "kind": "oauth2", "oauthClient": "github",
- "scopes": ["repo"], "returnTo": "/connections"}
 ```
 
-An `oauth2` connection starts `pending`. Open `authorizeUrl` in a browser **signed in to hoard as the same
-member**, because the state is bound to that user. The provider redirects to the callback, hoard exchanges the
-code (with the PKCE verifier) and the connection becomes `ready`. States are single-use and expire after 10
-minutes. Statuses: `ready`, `pending`, `error` (see `lastError`).
-
-### Registering an OAuth app (operator)
-
-Register an app with the provider using the callback URL
-`<BASE_URL>/_hoard/api/v1/connectors/oauth/callback`. Then, as an org admin, use Connectors → OAuth apps in
-the console, or:
-
-```bash
-curl -X PUT "$HOARD/_hoard/api/v1/connectors/oauth-clients/github" -H "Authorization: Bearer $KEY" \
-  -H 'Content-Type: application/json' -d '{"clientId":"…","clientSecret":"…","scopes":["read:user","repo"]}'
-```
-
-Preset notes:
-
-| Provider | Notes                                                                                                              |
-| -------- | ------------------------------------------------------------------------------------------------------------------ |
-| GitHub   | OAuth apps issue non-expiring tokens; GitHub Apps' user tokens refresh.                                            |
-| Slack    | `scope` gives a bot token; comma-separated scopes.                                                                 |
-| Linear   | Comma-separated scopes.                                                                                            |
-| Google   | Sends `access_type=offline&prompt=consent` so a refresh token is issued. Base URL is `https://www.googleapis.com`. |
+Connections are usable as soon as they are stored (`status` is always `ready`).
 
 ## Console
 
-- **Connectors** (sidebar): org connections (admins create, test, replace the secret, delete), OAuth apps
-  (admins register GitHub/Slack/Linear/Google or a custom provider; the callback URL is shown with a copy
-  button), and for admins the members' own connections (metadata only, delete).
-- **Account → My connections:** your owner connections in the active org. Add a key, or "Sign in with OAuth"
-  through one of the org's OAuth apps; the browser returns to the same page with the result.
+- **Connectors** (sidebar): org connections (admins create an API key or Composio connection, test, replace the
+  secret, delete), and for admins the members' own connections (metadata only, delete).
+- **Account → My connections:** your owner connections in the active org.
 - **App page → Connectors:** the active deployment's bindings and whether each resolves right now.
 - A secret is typed once and never shown again, to anyone.
 
@@ -312,8 +272,6 @@ Preset notes:
   - same-origin-only redirects
   - ownership (member Y's deployment can't use member X's connection)
   - the public-data rule
-  - an OAuth flow against a fake provider (PKCE, state bound to the user, refresh on expiry and on 401, revoked
-    refresh)
   - Composio: the endpoint allowlist, forced `user_id` (app and viewer), viewer tokens bound to app, deployment
     and request lifetime, other users' accounts refused (`composio_test.go`, fake Composio)
 - `scripts/e2e-connectors.sh` builds the real binary with edge-runtime, deploys a function that calls

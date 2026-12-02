@@ -24,9 +24,13 @@ JWT for functions (`server/internal/access`, `docs/access.md`, notes `platform/a
 Apps UI built (2026-12-02): live apps/deployments/usage shapes, console app list, create, upload with local
 bundle checks, rollback, access policy, usage charts; admin apps list (`platform/apps-console.md`).
 
-Connectors + Access console built (2026-12-02): live `connections`/`oauth_clients` shapes, Connectors page,
+Connectors + Access console built (2026-12-02): live `connections` shape, Connectors page,
 Account (my connections, signed-in apps), org Settings (default access policy), app binding status, grouped
 navigation (`platform/{connectors-console,access-console,decision-console-ia}.md`).
+
+Composio connectors (2026-12-02, user decision): OAuth APIs go through an org's Composio key (`composio`
+connections, `"as": "app" | "viewer"`); hoard's own OAuth2 broker was removed
+(`platform/decision-composio-connectors.md`, `docs/connectors.md#composio`).
 
 Function logs built (2026-12-02): opt-in per app, console lines + per-request records, SSE tail, `hoard logs`,
 console Logs tab (`server/internal/fnlogs`, `docs/logs.md`, notes `platform/function-logs.md`).
