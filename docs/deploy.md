@@ -206,6 +206,15 @@ variable. Source of truth: `server/internal/config/` plus the few read in `cmd/h
 | `EDGE_RUNTIME_BIN`         | embedded                                               | Path to an edge-runtime v1.80 binary, for builds without one embedded                                          |
 | `CONNECTORS_ALLOW_PRIVATE` | –                                                      | `1` lets connectors reach private addresses and plain http. Dev and tests only                                 |
 
+### Email (optional)
+
+Set both or neither; both are checked at startup. See [Email](#email).
+
+| Variable    | Default | Meaning                                                                                                                |
+| ----------- | ------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `SMTP_URL`  | –       | `smtp://user:pass@host:587` (STARTTLS, required for non-loopback hosts) or `smtps://user:pass@host:465` (implicit TLS) |
+| `MAIL_FROM` | –       | Sender address, `addr@example.com` or `Name <addr@example.com>`                                                        |
+
 ### Default org quotas
 
 New orgs get these; admins change them per org in the admin panel.
@@ -221,6 +230,30 @@ New orgs get these; admins change them per org in the admin panel.
 
 `HOARD_DEV_CONSOLE_URL` and `HOARD_DEV_ADMIN_URL` proxy the panels to Vite dev servers (`pnpm dev` sets them).
 `TURSO_GO_CACHE_DIR` moves the unpacked Turso library (default `DATA_DIR/.cache/turso`).
+
+## Email
+
+Email is optional. Without `SMTP_URL` hoard works as before: invite links are shown to the admin to share, and
+there is no "Forgot password" link. Admins can still create a password reset link for any user in the admin
+panel's Users list and hand it over.
+
+With `SMTP_URL` and `MAIL_FROM` set, hoard also:
+
+- emails password reset links (sign-in → Forgot password). They expire in 30 minutes and work once. Resetting a
+  password signs the user out everywhere.
+- emails org invites when they are created. The link still appears in the console.
+- offers "Email reset link" in the admin panel.
+
+Any SMTP server works (a hosted relay, Postfix, or Mailpit on the same host). Hoard sends plain text only. Example for a
+relay that takes STARTTLS on 587:
+
+```ini
+SMTP_URL=smtp://hoard:app-password@smtp.example.com:587
+MAIL_FROM=Hoard <no-reply@example.com>
+```
+
+Check the sender's SPF and DKIM for your domain, or reset mail may land in spam. Hoard logs send failures without
+the message body or the link.
 
 ## Limits worth knowing
 

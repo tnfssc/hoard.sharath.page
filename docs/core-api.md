@@ -22,7 +22,7 @@ Non-2xx responses are `{"error": {"code": "...", "message": "..."}}`. `message` 
 
 Codes: `invalid`, `invalid_slug`, `slug_taken`, `unauthenticated`, `invalid_credentials`, `banned`, `forbidden`,
 `csrf`, `no_active_org`, `not_found`, `conflict`, `last_admin`, `invitation_used`, `invitation_expired`,
-`invitation_email`, `rate_limited`, `quota_exceeded`, `internal`.
+`invitation_email`, `rate_limited`, `quota_exceeded`, `reset_invalid`, `mail_disabled`, `mail_failed`, `internal`.
 
 ## Writes and `txid`
 
@@ -34,35 +34,38 @@ reports `up-to-date` at or past that offset (see [Live sync](#live-sync)).
 
 Times are unix milliseconds. Types: `packages/sdk/src/types.ts`.
 
-| Method & path                   | Who                 | Body → response                                                                                             |
-| ------------------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------- |
-| `GET /config`                   | anyone              | → `{signupMode, needsBootstrap, baseUrl, appUrlTemplate}`                                                   |
-| `POST /auth/sign-up`            | anyone              | `{name, email, password, invitationId?}` → `201 Me` + cookie                                                |
-| `POST /auth/sign-in`            | anyone              | `{email, password}` → `Me` + cookie                                                                         |
-| `POST /auth/sign-out`           | anyone              | → `{ok}`, clears cookie                                                                                     |
-| `GET /me`                       | anyone              | → `{user \| null, via, activeOrg, orgs}`                                                                    |
-| `PUT /me/active-org`            | session             | `{orgId}` → `Me` (must be a member, else 404)                                                               |
-| `GET /orgs`                     | user                | → `{orgs: Membership[]}`                                                                                    |
-| `POST /orgs`                    | session             | `{name, slug?}` → `201 {org, txid}`; becomes active org                                                     |
-| `GET /org`                      | member              | → `{org: Membership}`                                                                                       |
-| `PATCH /org`                    | org admin           | `{name}` → `{txid}`                                                                                         |
-| `GET /org/usage`                | member              | → `{limits, usage}` (effective quota)                                                                       |
-| `GET /org/members`              | member              | → `{members}`                                                                                               |
-| `PATCH /org/members/{userId}`   | org admin           | `{role: admin\|member}` → `{txid}`; can't demote the last admin                                             |
-| `DELETE /org/members/{userId}`  | org admin or self   | → `{txid}`; can't remove the last admin                                                                     |
-| `GET /org/invitations`          | org admin           | → `{invitations}` (pending, each with `url`)                                                                |
-| `POST /org/invitations`         | org admin           | `{email, role?}` → `201 {invitation, txid}` (share `invitation.url`)                                        |
-| `DELETE /org/invitations/{id}`  | org admin           | → `{txid}`                                                                                                  |
-| `GET /invitations/{id}`         | anyone with link    | → `{id, email, role, status, expired, org: {name, slug}}`                                                   |
-| `POST /invitations/{id}/accept` | session, same email | → `{orgId, txid}`; becomes active org                                                                       |
-| `GET /org/api-keys`             | member              | → `{apiKeys}` (prefix only, never the key)                                                                  |
-| `POST /org/api-keys`            | session member      | `{name}` → `201 {apiKey, key, txid}`; `key` is shown only here                                              |
-| `DELETE /org/api-keys/{id}`     | org admin or owner  | → `{txid}`                                                                                                  |
-| `GET /admin/stats`              | platform admin      | → `{stats}`                                                                                                 |
-| `GET /admin/users`              | platform admin      | → `{users}` (`adminViaEnv` marks `ADMIN_EMAILS`)                                                            |
-| `PATCH /admin/users/{id}`       | platform admin      | `{banned?, banReason?, platformAdmin?}` → `{ok, txid}`; not on yourself                                     |
-| `GET /admin/orgs`               | platform admin      | → `{orgs (with overrides, usage, limits), defaults}`                                                        |
-| `PUT /admin/orgs/{id}/quota`    | platform admin      | `{storageBytes, maxApps, fnRequestsPerDay, cpuMsPerRequest}` (null = default) → `{limits, overrides, txid}` |
+| Method & path                           | Who                 | Body → response                                                                                                                 |
+| --------------------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /config`                           | anyone              | → `{signupMode, needsBootstrap, baseUrl, appUrlTemplate, mailEnabled}`                                                          |
+| `POST /auth/sign-up`                    | anyone              | `{name, email, password, invitationId?}` → `201 Me` + cookie                                                                    |
+| `POST /auth/sign-in`                    | anyone              | `{email, password}` → `Me` + cookie                                                                                             |
+| `POST /auth/sign-out`                   | anyone              | → `{ok}`, clears cookie                                                                                                         |
+| `POST /auth/password/forgot`            | anyone              | `{email}` → `{ok}` (200 for known and unknown addresses alike); `404 mail_disabled` without SMTP                                |
+| `POST /auth/password/reset`             | anyone with token   | `{token, password}` → `{ok}`; signs out every session, doesn't sign in; `410 reset_invalid` if used/expired                     |
+| `GET /me`                               | anyone              | → `{user \| null, via, activeOrg, orgs}`                                                                                        |
+| `PUT /me/active-org`                    | session             | `{orgId}` → `Me` (must be a member, else 404)                                                                                   |
+| `GET /orgs`                             | user                | → `{orgs: Membership[]}`                                                                                                        |
+| `POST /orgs`                            | session             | `{name, slug?}` → `201 {org, txid}`; becomes active org                                                                         |
+| `GET /org`                              | member              | → `{org: Membership}`                                                                                                           |
+| `PATCH /org`                            | org admin           | `{name}` → `{txid}`                                                                                                             |
+| `GET /org/usage`                        | member              | → `{limits, usage}` (effective quota)                                                                                           |
+| `GET /org/members`                      | member              | → `{members}`                                                                                                                   |
+| `PATCH /org/members/{userId}`           | org admin           | `{role: admin\|member}` → `{txid}`; can't demote the last admin                                                                 |
+| `DELETE /org/members/{userId}`          | org admin or self   | → `{txid}`; can't remove the last admin                                                                                         |
+| `GET /org/invitations`                  | org admin           | → `{invitations}` (pending, each with `url`)                                                                                    |
+| `POST /org/invitations`                 | org admin           | `{email, role?}` → `201 {invitation, txid, emailed}` (share `invitation.url`; `emailed` when SMTP sent it)                      |
+| `DELETE /org/invitations/{id}`          | org admin           | → `{txid}`                                                                                                                      |
+| `GET /invitations/{id}`                 | anyone with link    | → `{id, email, role, status, expired, org: {name, slug}}`                                                                       |
+| `POST /invitations/{id}/accept`         | session, same email | → `{orgId, txid}`; becomes active org                                                                                           |
+| `GET /org/api-keys`                     | member              | → `{apiKeys}` (prefix only, never the key)                                                                                      |
+| `POST /org/api-keys`                    | session member      | `{name}` → `201 {apiKey, key, txid}`; `key` is shown only here                                                                  |
+| `DELETE /org/api-keys/{id}`             | org admin or owner  | → `{txid}`                                                                                                                      |
+| `GET /admin/stats`                      | platform admin      | → `{stats}`                                                                                                                     |
+| `GET /admin/users`                      | platform admin      | → `{users}` (`adminViaEnv` marks `ADMIN_EMAILS`)                                                                                |
+| `PATCH /admin/users/{id}`               | platform admin      | `{banned?, banReason?, platformAdmin?}` → `{ok, txid}`; not on yourself                                                         |
+| `POST /admin/users/{id}/password-reset` | platform admin      | `{deliver?: email\|link}` → `{emailed, expiresAt, url?}`; `url` only for `link`; banned users 403; see [Email](deploy.md#email) |
+| `GET /admin/orgs`                       | platform admin      | → `{orgs (with overrides, usage, limits), defaults}`                                                                            |
+| `PUT /admin/orgs/{id}/quota`            | platform admin      | `{storageBytes, maxApps, fnRequestsPerDay, cpuMsPerRequest}` (null = default) → `{limits, overrides, txid}`                     |
 
 Outside the API: `GET /healthz` and `GET /_hoard/healthz` → `{ok}` (database ping).
 
