@@ -194,7 +194,12 @@ type upstreamCall struct {
 // do sends the call with the credential injected, refreshing and retrying
 // once when an OAuth token is rejected.
 func (s *Service) do(ctx context.Context, c upstreamCall) (*http.Response, error) {
-	base, err := url.Parse(c.conn.BaseURL)
+	baseURL := c.conn.BaseURL
+	composio := c.conn.Kind == KindComposio
+	if composio {
+		baseURL = s.composioAPI() // pinned by config, whatever the row says
+	}
+	base, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, err
 	}
@@ -217,10 +222,13 @@ func (s *Service) do(ctx context.Context, c upstreamCall) (*http.Response, error
 		}
 		for k, vs := range c.header {
 			ck := http.CanonicalHeaderKey(k)
-			if dropRequest[ck] || strings.HasPrefix(ck, "X-Hoard-") {
+			if dropRequest[ck] || strings.HasPrefix(ck, "X-Hoard-") || (composio && composioDrop[ck]) {
 				continue
 			}
 			req.Header[ck] = vs
+		}
+		if composio && len(c.body) > 0 {
+			req.Header.Set("Content-Type", "application/json")
 		}
 		req.Header.Set("User-Agent", userAgent(req.Header.Get("User-Agent")))
 		s.injectAuth(req, c.conn, cred)
@@ -284,6 +292,10 @@ func (s *Service) injectAuth(req *http.Request, c *Connection, cred *credential)
 			typ = "Bearer"
 		}
 		req.Header.Set("Authorization", typ+" "+cred.AccessToken)
+		return
+	}
+	if c.Kind == KindComposio {
+		req.Header.Set("X-Api-Key", cred.Token)
 		return
 	}
 	a := c.Auth
@@ -393,6 +405,25 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
+	if conn.Kind == KindComposio {
+		uid, err := s.composioUser(r, appID, deployID, b)
+		if err != nil {
+			return err
+		}
+		cc, err := vetComposio(r.Method, clean, q, body, uid)
+		if err != nil {
+			return err
+		}
+		q = cc.query
+		if cc.body != nil {
+			body = cc.body
+		}
+		if cc.account != "" {
+			if err := s.checkComposioAccount(ctx, conn, cc.account, uid); err != nil {
+				return err
+			}
+		}
+	}
 	res, err := s.do(ctx, upstreamCall{conn: conn, binding: b, method: r.Method, path: p, query: q, header: r.Header, body: body})
 	if err != nil {
 		s.meter(d, int64(len(body)))
@@ -465,6 +496,9 @@ func (s *Service) resolve(ctx context.Context, d *deploymentBindings, b *Binding
 		return nil, err
 	}
 	switch {
+	case b.As != "" && c.Kind != KindComposio:
+		return nil, &callError{http.StatusConflict, "connection_kind_mismatch",
+			fmt.Sprintf(`hoard.json gives %s "as": %q, which only composio connections take, but %s is now a %s connection. Fix hoard.json or the connection.`, b.Connection, b.As, c.Ref, c.Kind)}
 	case c.Kind == KindMCP:
 		return nil, &callError{http.StatusNotImplemented, "not_supported", "MCP connections aren't supported yet."}
 	case c.Status == StatusPending:

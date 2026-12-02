@@ -40,9 +40,10 @@ func Setup(cfg config.Config, st *store.Store, svc *apps.Service, core *api.Serv
 			}
 			return site.App.OrgID, site.App.AccessPolicy, nil
 		},
-		App:          svc.Get,
-		OnUsage:      onUsage,
-		AllowPrivate: cfg.Connectors.AllowPrivate,
+		App:             svc.Get,
+		OnUsage:         onUsage,
+		AllowPrivate:    cfg.Connectors.AllowPrivate,
+		ComposioBaseURL: cfg.Connectors.ComposioBaseURL,
 	})
 	svc.OnDeploy(s.CheckDeploy)
 	core.Mount(s.Routes()...)

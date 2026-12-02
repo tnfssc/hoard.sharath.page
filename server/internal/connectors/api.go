@@ -331,10 +331,19 @@ func (s *Service) createConnection(w http.ResponseWriter, r *http.Request) error
 				return mapErr(err)
 			}
 		}
+	case KindComposio:
+		if b.OAuthClient != "" || b.Scopes != nil || b.Auth != nil || b.BaseURL != "" {
+			return api.Error(http.StatusBadRequest, "invalid", "composio connections take only a secret (the Composio project API key); hoard pins the API URL and header.")
+		}
+		if b.Secret == "" {
+			return api.Error(http.StatusBadRequest, "invalid", "secret is required (the Composio project API key from the Composio dashboard).")
+		}
+		c.BaseURL, c.Status = s.composioAPI(), StatusReady
+		s.seal(c, &credential{Token: b.Secret})
 	case KindMCP:
-		return api.Error(http.StatusNotImplemented, "not_supported", "MCP connections aren't supported yet; use a secret or oauth2 connection.")
+		return api.Error(http.StatusNotImplemented, "not_supported", "MCP connections aren't supported yet; use a secret, composio or oauth2 connection.")
 	default:
-		return api.Error(http.StatusBadRequest, "invalid", `kind must be "secret" or "oauth2".`)
+		return api.Error(http.StatusBadRequest, "invalid", `kind must be "secret", "composio" or "oauth2".`)
 	}
 	txid, err := s.st.Write(ctx, func(tx store.Tx) error { return insertConn(ctx, tx, c) })
 	if err != nil {
@@ -408,11 +417,25 @@ func (s *Service) updateConnection(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	if b.BaseURL != nil {
+		if c.Kind == KindComposio {
+			return api.Error(http.StatusBadRequest, "invalid", "composio connections are pinned to Composio's API; only the secret can change.")
+		}
 		if c.BaseURL, err = s.normalizeBaseURL(*b.BaseURL); err != nil {
 			return mapErr(err)
 		}
 	}
 	switch c.Kind {
+	case KindComposio:
+		if b.Auth != nil || b.Scopes != nil {
+			return api.Error(http.StatusBadRequest, "invalid", "composio connections take only a new secret.")
+		}
+		if b.Secret != nil {
+			if *b.Secret == "" {
+				return api.Error(http.StatusBadRequest, "invalid", "secret can't be empty.")
+			}
+			s.seal(c, &credential{Token: *b.Secret})
+			c.Status, c.LastError = StatusReady, ""
+		}
 	case KindSecret:
 		if b.Scopes != nil {
 			return api.Error(http.StatusBadRequest, "invalid", "scopes apply to oauth2 connections only.")
@@ -531,6 +554,11 @@ func (s *Service) testConnection(w http.ResponseWriter, r *http.Request) error {
 	}
 	if b.Path == "" {
 		b.Path = "/"
+		if c.Kind == KindComposio {
+			// Project-scoped, so it fails on a wrong key. The test never
+			// returns the body.
+			b.Path = "/auth_configs?limit=1"
+		}
 	}
 	path, query, _ := strings.Cut(b.Path, "?")
 	if _, err := cleanPath(path); err != nil {

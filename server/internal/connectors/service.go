@@ -26,6 +26,7 @@ import (
 
 	"hoard.sharath.page/server/internal/apps"
 	"hoard.sharath.page/server/internal/auth"
+	"hoard.sharath.page/server/internal/config"
 	"hoard.sharath.page/server/internal/store"
 )
 
@@ -52,6 +53,9 @@ type Options struct {
 	// AllowPrivate lets connections reach loopback/private addresses. For
 	// local development and tests only (CONNECTORS_ALLOW_PRIVATE=1).
 	AllowPrivate bool
+	// ComposioBaseURL is the Composio API origin composio connections are
+	// pinned to (default config.DefaultComposioBaseURL).
+	ComposioBaseURL string
 }
 
 // Service owns connections, OAuth flows, deploy-time binding checks and the
@@ -71,6 +75,8 @@ type Service struct {
 
 	usedMu sync.Mutex
 	used   map[string]time.Time
+
+	viewers viewerTokens
 }
 
 type cachedBindings struct {
@@ -81,7 +87,11 @@ type cachedBindings struct {
 // New builds the service.
 func New(opts Options) *Service {
 	s := &Service{opts: opts, st: opts.Store, box: opts.Box, now: time.Now,
-		refreshing: map[string]*sync.Mutex{}, cache: map[string]cachedBindings{}, used: map[string]time.Time{}}
+		refreshing: map[string]*sync.Mutex{}, cache: map[string]cachedBindings{}, used: map[string]time.Time{},
+		viewers: viewerTokens{m: map[string]viewerGrant{}}}
+	if s.opts.ComposioBaseURL == "" {
+		s.opts.ComposioBaseURL = config.DefaultComposioBaseURL
+	}
 	s.upstream = newUpstreamClient(opts.AllowPrivate)
 	return s
 }
@@ -157,10 +167,17 @@ func (s *Service) CheckDeploy(ctx context.Context, tx store.Tx, d apps.DeployChe
 		if Scope(scope) == ScopeOwner {
 			owner = d.UserID
 		}
-		if _, err := connByRef(ctx, tx, d.App.OrgID, owner, name); errors.Is(err, store.ErrNotFound) {
+		c, err := connByRef(ctx, tx, d.App.OrgID, owner, name)
+		if errors.Is(err, store.ErrNotFound) {
 			missing = append(missing, ref)
+			continue
 		} else if err != nil {
 			return err
+		}
+		for bn, b := range m.Connectors {
+			if b.Connection == ref && b.As != "" && c.Kind != KindComposio {
+				return userErr("invalid_manifest", `hoard.json: connectors.%s.as applies to composio connections only; %s is a %s connection.`, bn, ref, c.Kind)
+			}
 		}
 	}
 	if len(missing) > 0 {

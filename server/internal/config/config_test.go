@@ -46,6 +46,22 @@ func TestParsesValues(t *testing.T) {
 	}
 }
 
+func TestComposioBaseURL(t *testing.T) {
+	cfg, err := Load(env(nil))
+	if err != nil || cfg.Connectors.ComposioBaseURL != DefaultComposioBaseURL {
+		t.Fatalf("default: %q %v", cfg.Connectors.ComposioBaseURL, err)
+	}
+	cfg, err = Load(env(map[string]string{"COMPOSIO_BASE_URL": "http://127.0.0.1:9999/"}))
+	if err != nil || cfg.Connectors.ComposioBaseURL != "http://127.0.0.1:9999" {
+		t.Fatalf("override: %q %v", cfg.Connectors.ComposioBaseURL, err)
+	}
+	for _, bad := range []string{"backend.composio.dev", "https://x.example/api/v3", "https://u:p@x.example", "ftp://x.example"} {
+		if _, err := Load(env(map[string]string{"COMPOSIO_BASE_URL": bad})); err == nil || !strings.Contains(err.Error(), "COMPOSIO_BASE_URL") {
+			t.Errorf("accepted %q: %v", bad, err)
+		}
+	}
+}
+
 func TestRejectsBadValues(t *testing.T) {
 	_, err := Load(env(map[string]string{
 		"PORT":                        "nope",

@@ -18,6 +18,9 @@ const (
 	KindSecret Kind = "secret"
 	// KindOAuth2 is an authorization-code grant with refresh.
 	KindOAuth2 Kind = "oauth2"
+	// KindComposio is a Composio project API key; calls are pinned to
+	// Composio's API and act as a hoard-chosen user_id (composio.go).
+	KindComposio Kind = "composio"
 	// KindMCP is a remote MCP server (streamable HTTP). Not implemented yet:
 	// the schema, API and JS binding reserve it so it can land without a
 	// migration.

@@ -41,9 +41,18 @@ type Gateway struct {
 	Signer  *egress.Signer
 	// Logs records function logs for apps that turned them on (nil = off).
 	Logs *fnlogs.Service
+	// Viewers mints the per-request token that lets connectors act as the
+	// signed-in visitor (connectors.Service; nil = never).
+	Viewers ViewerTokens
 
 	limitsMu sync.Mutex
 	limits   map[string]cachedLimits
+}
+
+// ViewerTokens mints a token naming the visitor of one function request,
+// valid until end is called.
+type ViewerTokens interface {
+	BeginViewer(appID, deployID, userID string) (token string, end func())
 }
 
 type cachedLimits struct {
@@ -427,6 +436,14 @@ func (g *Gateway) serveFunction(w *countingWriter, r *http.Request, site *apps.S
 			WorkerTimeoutMs: lifetime.Milliseconds(), Wall: wall},
 	}
 	call.ConnectorsToken = g.Signer.ConnectorsToken(a.ID, depID)
+	// Set by the access check (client-sent copies were stripped), so only
+	// for signed-in visitors of protected apps. The token dies with this
+	// request.
+	if uid := r.Header.Get(access.HeaderUserID); uid != "" && g.Viewers != nil {
+		tok, end := g.Viewers.BeginViewer(a.ID, depID, uid)
+		defer end()
+		call.ViewerToken = tok
+	}
 	if logs {
 		// Visitors get the id back to look the request up in the logs.
 		call.RequestID = fnlogs.NewRequestID()

@@ -85,6 +85,9 @@ type Call struct {
 
 	// ConnectorsToken authorizes env.CONNECTORS calls for this deployment.
 	ConnectorsToken string
+	// ViewerToken names the signed-in visitor for "as": "viewer" connector
+	// bindings while this request runs. The shim hides it from user code.
+	ViewerToken string
 
 	// RequestID tags this invocation's console lines (function logs). Empty
 	// when the app's logs are off. Functions see it as the Hoard-Request-Id
@@ -702,6 +705,9 @@ func (rt *Runtime) Serve(w http.ResponseWriter, r *http.Request, c Call) Result 
 	set("X-Hoard-Ref", c.Ref)
 	set("X-Hoard-KV-Token", c.KVToken)
 	set("X-Hoard-Connectors-Token", c.ConnectorsToken)
+	if c.ViewerToken != "" {
+		set("X-Hoard-Viewer-Token", c.ViewerToken)
+	}
 	if c.RequestID != "" {
 		set("X-Hoard-Request-Id", c.RequestID)
 	}

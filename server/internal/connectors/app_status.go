@@ -23,7 +23,9 @@ type BindingStatus struct {
 	Connection string   `json:"connection"`
 	Allow      []string `json:"allow"`
 	ReadOnly   bool     `json:"readOnly"`
-	OK         bool     `json:"ok"`
+	// As is the Composio identity ("app" or "viewer"); empty otherwise.
+	As string `json:"as,omitempty"`
+	OK bool   `json:"ok"`
 	// ConnectionID is set when the caller may see the resolved connection
 	// (org connections, their own, or any for org admins).
 	ConnectionID string   `json:"connectionId,omitempty"`
@@ -75,7 +77,7 @@ func (s *Service) appConnectors(w http.ResponseWriter, r *http.Request) error {
 	}
 	admin := p.Role == auth.RoleAdmin
 	for name, b := range d.Manifest.Connectors {
-		st := BindingStatus{Name: name, Connection: b.Connection, Allow: b.Allow, ReadOnly: b.ReadOnly}
+		st := BindingStatus{Name: name, Connection: b.Connection, Allow: b.Allow, ReadOnly: b.ReadOnly, As: b.As}
 		if st.Allow == nil {
 			st.Allow = []string{}
 		}

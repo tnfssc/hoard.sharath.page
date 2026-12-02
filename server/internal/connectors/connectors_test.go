@@ -100,6 +100,7 @@ func TestParseManifest(t *testing.T) {
 		`{"connectors":{"x":{"connection":"org:github","allow":["GET /a/../b"]}}}`,
 		`{"connectors":{"x":{"connection":"org:github","allow":["GET /a?b=1"]}}}`,
 		`{"publicData":"yes"}`,
+		`{"connectors":{"x":{"connection":"org:composio","as":"owner"}}}`,
 	} {
 		if _, err := ParseManifest([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)

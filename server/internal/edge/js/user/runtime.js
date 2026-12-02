@@ -90,6 +90,9 @@ function connector(name) {
       for (const k of [...headers.keys()]) if (k.startsWith("x-hoard-")) headers.delete(k);
       headers.set("x-hoard-connectors-token", CONNECTORS_TOKEN);
       headers.set("x-hoard-connector-path", asciiPath(path));
+      // The visitor of the request running now (one per worker at a time),
+      // for "as": "viewer" bindings. hoard revokes it when the request ends.
+      if (current.viewer) headers.set("x-hoard-viewer-token", current.viewer);
       const method = (init.method ?? "GET").toUpperCase();
       const res = await originalFetch(CONNECTORS_BASE + encodeURIComponent(name), {
         method,
@@ -195,11 +198,20 @@ export function start(mod) {
     // x-hoard-* headers): answering it means the module has finished booting.
     if (req.headers.has("x-hoard-warmup")) return new Response(null, { status: 204 });
     const rid = req.headers.get("hoard-request-id") ?? "";
+    const viewer = req.headers.get("x-hoard-viewer-token") ?? "";
+    if (viewer) {
+      // User code never sees the token; connector calls attach it.
+      const headers = new Headers(req.headers);
+      headers.delete("x-hoard-viewer-token");
+      req = new Request(req, { headers });
+    }
     current.rid = rid;
+    current.viewer = viewer;
     try {
       return await handle(req, rid);
     } finally {
       if (current.rid === rid) current.rid = "";
+      if (current.viewer === viewer) current.viewer = "";
       if (rid) endRequest(rid);
     }
   });
