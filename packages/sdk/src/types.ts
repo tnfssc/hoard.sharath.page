@@ -35,7 +35,10 @@ export interface PublicConfig {
   signupMode: "open" | "invite";
   needsBootstrap: boolean;
   baseUrl: string;
-  /** App URL with a `{label}` placeholder, e.g. `http://{label}.hoard.localhost:3000/`; "" when hosting is off. */
+  /**
+   * App URL with `{label}` and `{org}` (org slug) placeholders, e.g. `http://{label}.{org}.hoard.localhost:3000/`;
+   * "" when hosting is off.
+   */
   appUrlTemplate: string;
 }
 
@@ -242,8 +245,8 @@ export interface TxResult {
 export interface AppSession {
   id: string;
   appId: string;
-  /** Empty when the app was deleted. */
-  appLabel: string;
+  /** `<label>.<org>.<APPS_DOMAIN>`; absent when the app was deleted or app hosting is off. */
+  appHost?: string;
   appName: string;
   createdAt: number;
   expiresAt: number;

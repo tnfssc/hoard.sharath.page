@@ -1,4 +1,4 @@
-import { slugProblem, type AccessPolicy, type UsageDailyRow } from "@hoard/sdk";
+import { labelProblem, type AccessPolicy, type UsageDailyRow } from "@hoard/sdk";
 
 /** First deploy from a terminal (the `hoard` CLI; see the hoard-app skill). */
 export const CLI_DEPLOY = "hoard deploy ./my-app --app my-app --create";
@@ -11,7 +11,7 @@ export const SKILL_URL = `${REPO_URL}/skills/hoard-app/SKILL.md`;
 export const ACCESS_DOCS_URL = `${REPO_URL}/docs/access.md`;
 export const CONNECTORS_DOCS_URL = `${REPO_URL}/docs/connectors.md`;
 
-/** `todo.hoard.localhost:3000` from an app URL; "" when hosting is off. */
+/** `todo.acme.hoard.localhost:3000` from an app URL; "" when hosting is off. */
 export function hostOf(url: string): string {
   if (!url) return "";
   try {
@@ -21,9 +21,21 @@ export function hostOf(url: string): string {
   }
 }
 
-/** Client mirror of the server's label rules (slug rules; the server also refuses the control host). */
-export function labelProblem(label: string): string | null {
-  return label === "" ? null : slugProblem(label);
+/**
+ * The host an app would get, from `/config`'s `appUrlTemplate`
+ * (`http://{label}.{org}.hoard.localhost:3000/` → `todo.acme.hoard.localhost:3000`); "" when hosting is off.
+ */
+export function appHost(template: string, label: string, org: string): string {
+  return template
+    .replace(/^[a-z]+:\/\//, "")
+    .replace(/\/$/, "")
+    .replace("{label}", label)
+    .replace("{org}", org);
+}
+
+/** Client mirror of the server's app label rules; empty means a random label. */
+export function newLabelProblem(label: string): string | null {
+  return label === "" ? null : labelProblem(label);
 }
 
 export const POLICY_LABEL: Record<AccessPolicy["mode"], string> = {

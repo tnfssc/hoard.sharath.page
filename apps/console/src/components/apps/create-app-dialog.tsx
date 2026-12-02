@@ -17,14 +17,14 @@ import { useNavigate } from "@tanstack/react-router";
 import { Plus } from "lucide-react";
 import { useState } from "react";
 
-import { labelProblem } from "@/lib/apps";
+import { appHost, newLabelProblem } from "@/lib/apps";
 import { configQuery, hoard } from "@/lib/hoard";
-import { useLive } from "@/lib/live";
+import { useActiveMembership, useLive } from "@/lib/live";
 
 /**
  * Not optimistic: an empty label means the server picks a random one, and
- * labels are unique across the whole instance. Once the feed has the new row
- * the detail page opens with it.
+ * labels are unique within the org. Once the feed has the new row the detail
+ * page opens with it.
  */
 export function CreateAppDialog({ trigger }: { trigger?: React.ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -33,13 +33,12 @@ export function CreateAppDialog({ trigger }: { trigger?: React.ReactNode }) {
   const [touched, setTouched] = useState(false);
   const config = useQuery(configQuery);
   const { apps } = useLive();
+  const org = useActiveMembership();
   const navigate = useNavigate();
 
   const clean = label.trim().toLowerCase();
-  const problem = labelProblem(clean);
-  const template = config.data?.appUrlTemplate ?? "";
-  // "{label}.hoard.localhost:3000" from "http://{label}.hoard.localhost:3000/".
-  const hostPattern = template.replace(/^[a-z]+:\/\//, "").replace(/\/$/, "");
+  const problem = newLabelProblem(clean);
+  const host = appHost(config.data?.appUrlTemplate ?? "", clean || "<random>", org?.slug ?? "<org>");
 
   const create = useMutation({
     mutationFn: async () => {
@@ -77,7 +76,8 @@ export function CreateAppDialog({ trigger }: { trigger?: React.ReactNode }) {
         <DialogHeader>
           <DialogTitle>New app</DialogTitle>
           <DialogDescription>
-            The label is the app's hostname. Leave it empty for a random one. Deploy files once it exists.
+            The label is the first part of the app's hostname, under your organization's. Leave it empty for a random
+            one. Deploy files once it exists.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -111,12 +111,9 @@ export function CreateAppDialog({ trigger }: { trigger?: React.ReactNode }) {
                 <FieldError>{problem}</FieldError>
               ) : (
                 <FieldDescription id="app-label-help">
-                  {hostPattern ? (
+                  {host ? (
                     <>
-                      Served at{" "}
-                      <span className="font-mono break-all text-foreground">
-                        {hostPattern.replace("{label}", clean || "<random>")}
-                      </span>
+                      Served at <span className="font-mono break-all text-foreground">{host}</span>
                     </>
                   ) : (
                     "App hosting is off on this server (APPS_DOMAIN is unset)."
