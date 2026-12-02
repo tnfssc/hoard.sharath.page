@@ -15,7 +15,9 @@ import { useLiveQuery } from "@tanstack/react-db";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { MoreHorizontal } from "lucide-react";
+import { useState } from "react";
 
+import { ResetPasswordDialog } from "@/components/reset-password-dialog";
 import { meQuery } from "@/lib/hoard";
 import { toastOnFailure, useLive } from "@/lib/live";
 
@@ -72,6 +74,7 @@ function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
   // Optimistic: the badge flips now, rolls back if the server refuses.
   const update = (fn: (draft: AdminUser) => void) => toastOnFailure(users.update(user.id, fn));
   const banned = user.bannedAt !== null;
+  const [resetOpen, setResetOpen] = useState(false);
 
   return (
     <TableRow>
@@ -108,6 +111,10 @@ function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
                 {user.platformAdmin ? "Remove platform admin" : "Make platform admin"}
               </DropdownMenuItem>
               <DropdownMenuSeparator />
+              <DropdownMenuItem disabled={banned} onSelect={() => setResetOpen(true)}>
+                Reset password…
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
               <DropdownMenuItem
                 variant={banned ? "default" : "destructive"}
                 onSelect={() =>
@@ -121,6 +128,7 @@ function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
             </DropdownMenuContent>
           </DropdownMenu>
         )}
+        {isSelf ? null : <ResetPasswordDialog user={user} open={resetOpen} onOpenChange={setResetOpen} />}
       </TableCell>
     </TableRow>
   );

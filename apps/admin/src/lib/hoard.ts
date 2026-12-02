@@ -18,6 +18,7 @@ export const queryClient = new QueryClient({
 });
 
 export const meQuery = queryOptions({ queryKey: ["me"], queryFn: () => hoard.me(), staleTime: 30_000 });
+export const configQuery = queryOptions({ queryKey: ["config"], queryFn: () => hoard.config(), staleTime: 60_000 });
 export const statsQuery = queryOptions({ queryKey: ["admin", "stats"], queryFn: () => hoard.admin.stats() });
 
 /**
