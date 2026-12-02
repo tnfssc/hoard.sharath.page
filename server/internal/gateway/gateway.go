@@ -86,6 +86,33 @@ func (g *Gateway) Router(control http.Handler) http.Handler {
 	})
 }
 
+// TLSAskPath is the on-demand TLS permission check on the control host.
+const TLSAskPath = "/_hoard/tls/ask"
+
+// TLSAsk answers a TLS terminator's "may I get a certificate for this name?"
+// (Caddy's on_demand_tls ask; ?domain=<host>): 200 for the control host and
+// for hosts of existing apps, 404 for anything else. Without it, random SNI or
+// a stranger's DNS pointed at the server would spend the CA's rate limits.
+// Apps get their certificate before their first deploy.
+func (g *Gateway) TLSAsk(w http.ResponseWriter, r *http.Request) {
+	host := hostname(r.URL.Query().Get("domain"))
+	ok := host != "" && host == g.Cfg.ControlHost
+	if label, org, isApp := g.Cfg.ParseAppHost(host); !ok && isApp {
+		_, err := g.Apps.SiteByHost(r.Context(), label, org)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			slog.Error("tls ask", "host", host, "err", err)
+			plain(w, http.StatusInternalServerError, "Something went wrong.")
+			return
+		}
+		ok = err == nil
+	}
+	if !ok {
+		plain(w, http.StatusNotFound, "No certificate for this name.")
+		return
+	}
+	plain(w, http.StatusOK, "ok")
+}
+
 func plain(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")

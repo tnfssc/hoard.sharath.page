@@ -211,6 +211,12 @@ for h in "e2e.$APPS_DOMAIN" "$OD" "e2e.other-org.$APPS_DOMAIN" "x.e2e.$OD"; do
   [ "$code" = 404 ] || die "$h gave $code"
 done
 ok "api/ sources hidden, traversal, unknown hosts and non-app names under APPS_DOMAIN 404"
+# On-demand TLS check (what Caddy's ask calls, by IP): app hosts yes, anything else no.
+for pair in "e2e.$OD=200" "nope.$OD=404" "e2e.$APPS_DOMAIN=404" "$OD=404"; do
+  code="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/_hoard/tls/ask?domain=${pair%=*}")"
+  [ "$code" = "${pair#*=}" ] || die "tls ask ${pair%=*} gave $code"
+done
+ok "TLS ask allows existing app hosts only"
 
 # --- functions
 t0=$(date +%s%N)

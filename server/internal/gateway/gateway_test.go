@@ -133,6 +133,26 @@ func TestRouting(t *testing.T) {
 	}
 }
 
+func TestTLSAsk(t *testing.T) {
+	e := setup(t)
+	for domain, want := range map[string]int{
+		"hoard.localhost":           200,
+		"todo.acme.hoard.localhost": 200,
+		"TODO.acme.hoard.localhost": 200,
+		"nope.acme.hoard.localhost": 404,
+		"todo.hoard.localhost":      404,
+		"acme.hoard.localhost":      404,
+		"evil.example":              404,
+		"":                          404,
+	} {
+		w := httptest.NewRecorder()
+		e.gw.TLSAsk(w, httptest.NewRequest("GET", TLSAskPath+"?domain="+domain, nil))
+		if w.Code != want {
+			t.Errorf("ask %q = %d, want %d", domain, w.Code, want)
+		}
+	}
+}
+
 func TestStatic(t *testing.T) {
 	e := setup(t)
 	host := "todo.acme.hoard.localhost:3000"

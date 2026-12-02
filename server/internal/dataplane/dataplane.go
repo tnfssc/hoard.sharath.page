@@ -126,10 +126,12 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 }
 
 // Handler routes app hosts to the data plane and everything else to control,
-// with the access gateway's /_hoard/access/* pages on the control host.
+// with the access gateway's /_hoard/access/* pages and the on-demand TLS
+// check on the control host.
 func (d *DataPlane) Handler(control http.Handler) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("/_hoard/access/", d.Access.ControlHandler())
+	mux.HandleFunc("GET "+gateway.TLSAskPath, d.Gateway.TLSAsk)
 	mux.Handle("/", control)
 	return d.Gateway.Router(mux)
 }
