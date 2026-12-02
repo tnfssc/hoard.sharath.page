@@ -1,7 +1,7 @@
 // Package db opens hoard's SQLite-family database and applies the embedded
 // migrations. All SQL in hoard stays portable SQLite so the driver is a
-// one-line choice here: tursogo (default, the Turso engine) or
-// modernc.org/sqlite (pure Go fallback, same file format).
+// one-line choice here: modernc.org/sqlite (default, pure Go) or tursogo
+// (DB_DRIVER=turso, the Turso engine). Same file format.
 package db
 
 import (
@@ -31,7 +31,7 @@ const (
 
 // Open opens the database at a file: URL and runs pending migrations.
 // dataDir receives the tursogo native-library cache when TURSO_GO_CACHE_DIR
-// is unset, so read-only root filesystems keep working.
+// is unset (turso only), so read-only root filesystems keep working.
 func Open(ctx context.Context, driver, url, dataDir string) (*sql.DB, error) {
 	path, ok := strings.CutPrefix(url, "file:")
 	if !ok {

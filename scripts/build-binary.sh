@@ -12,9 +12,9 @@
 #   SKIP_PANELS=1 scripts/build-binary.sh linux/amd64    # reuse embedded panels
 #   HOARD_VERSION=v1.2.3 scripts/build-binary.sh         # default: git describe
 #
-# CGO_ENABLED=0 always: the binary cross-compiles from any host, and tursogo
-# loads its engine through purego's fakecgo. It still links the glibc loader
-# (purego), so Linux hosts need glibc >= 2.34 (edge-runtime needs that too).
+# CGO_ENABLED=0 always: the binary cross-compiles from any host. The tursogo
+# engine (DB_DRIVER=turso) loads through purego's fakecgo, and purego still
+# links the glibc loader, so Linux hosts need glibc >= 2.34 (edge-runtime needs that too).
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"

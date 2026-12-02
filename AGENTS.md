@@ -36,7 +36,7 @@ When a note and the code disagree, the code wins — fix the note in the same ch
 ## Stack
 
 - **Core:** Go 1.27, stdlib-first (`net/http` mux, `CrossOriginProtection`), one `CGO_ENABLED=0` binary.
-  DB via `database/sql`: `tursogo` (default) or `modernc.org/sqlite` (`DB_DRIVER=sqlite`), same SQL, same file.
+  DB via `database/sql`: `modernc.org/sqlite` (default, `DB_DRIVER=sqlite`) or `tursogo` (`DB_DRIVER=turso`), same SQL, same file.
   Hand-written queries, embedded migrations, trigger-fed `changes` log. argon2id (`golang.org/x/crypto`).
 - **Panels:** React 19 SPAs, Vite, TanStack Router (file routes), TanStack DB live collections for lists
   (`@hoard/sync`) + TanStack Query for the rest,

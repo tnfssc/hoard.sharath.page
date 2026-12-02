@@ -46,8 +46,9 @@ RUN go mod download
 COPY server/ ./
 COPY --from=panels /src/server/internal/sysapps/dist internal/sysapps/dist/
 ARG HOARD_VERSION=dev
-# CGO_ENABLED=0 cross-compiles; tursogo dlopens its embedded engine through
-# purego, which is why the runtime image is distroless/cc (glibc + libgcc).
+# CGO_ENABLED=0 cross-compiles; with DB_DRIVER=turso, tursogo dlopens its
+# embedded engine through purego, and edge-runtime needs glibc anyway, which is
+# why the runtime image is distroless/cc (glibc + libgcc).
 RUN cp /blob/*.zst internal/edge/blob/ \
     && GOOS=linux GOARCH=$TARGETARCH CGO_ENABLED=0 go build -tags edgeruntime -trimpath \
        -ldflags="-s -w -X main.version=${HOARD_VERSION}" -o /out/hoard ./cmd/hoard \
