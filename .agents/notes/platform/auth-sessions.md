@@ -24,8 +24,9 @@ description: Agent decision 2026-12-02 — how Go auth works: argon2id passwords
 - **Platform admins:** the first account (counted inside the serialized write) plus `ADMIN_EMAILS`. Env admins
   are effective admins regardless of the DB flag and can't be demoted in the UI. Admins can't ban or demote
   themselves. Ban deletes all sessions; API keys of banned users stop working.
-- **Sign-up:** `SIGNUP_MODE=open` (default) or `invite` (first account always allowed). No email verification:
-  no mail provider is required for self-hosting.
+- **Sign-up:** `SIGNUP_MODE=open` (default) or `invite` (first account always allowed). No email verification
+  (open-questions #72). Mail is optional: with `SMTP_URL` set, password reset works (`email-smtp.md`); a reset
+  signs out every session and app session.
 - **Rate limit:** in-memory fixed window, 10/min per IP for sign-up and per IP+email for sign-in.
 
 ## Why

@@ -14,9 +14,10 @@ description: Agent decision 2026-12-02 — org roles admin/member (owner maps to
   can become a hostname label unchanged. Immutable for now. Go and TS both run
   `server/internal/slug/testdata/cases.json`.
 - **Invitations:** id = `inv_` + 128 random bits and is the link secret (`BASE_URL/invite/<id>`). Admins see
-  and copy links in the console; nothing is emailed (no provider required). 7-day expiry, single use,
+  and copy links in the console. With SMTP configured (`email-smtp.md`) the link is also emailed; the link is
+  always shown, so nothing depends on mail. 7-day expiry, single use,
   revocable. Accepting requires being signed in with the **same email**; with `SIGNUP_MODE=invite` the
   invitation id lets a new user sign up and join in one step.
 - **Org-less users** are sent to `/app/orgs/new`. There's no personal org.
 
-Why links not email: self-host with zero config. SMTP can be added later as an optional sender.
+Why links first: self-host with zero config. SMTP is optional on top (user decision 2026-12-02, `email-smtp.md`).

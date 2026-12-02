@@ -128,6 +128,8 @@ Server settings are environment variables:
 | `DB_DRIVER`                         | `sqlite`                                     | `sqlite` (modernc, pure Go) or `turso` (Turso engine); same file format    |
 | `ADMIN_EMAILS`                      | —                                            | Comma-separated emails that are always platform admins                     |
 | `SIGNUP_MODE`                       | `open`                                       | `open`, or `invite` (only with an invitation link; first account allowed)  |
+| `SMTP_URL`                          | —                                            | Optional. `smtp://user:pass@host:587` or `smtps://…:465`; enables reset and invite email |
+| `MAIL_FROM`                         | —                                            | Sender for `SMTP_URL`, e.g. `Hoard <no-reply@example.com>` (set both or neither)          |
 | `SESSION_TTL`                       | `720h`                                       | Console session lifetime (sliding), at least `1h`                          |
 | `HOARD_SECRET`                      | generated into `$DATA_DIR/hoard.secret`      | ≥ 32 chars; signs Access state cookies and identity JWTs                   |
 | `TRUSTED_PROXIES`                   | —                                            | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted (tunnels)      |

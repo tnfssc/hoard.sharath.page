@@ -203,3 +203,15 @@ Each has the default the agent went with, so work could continue.
     host (CI, arm64) can still kill the warm-up. Options: raise the default `cpuMsPerRequest` (e.g. 50 ms), or
     patch edge-runtime's per-request strategy and ship our own build. Default as built: 10 ms + warm-up.
     **Resolved 2026-12-02:** default raised to 50 ms; 10 ms stays a per-org override (`decision-cpu-50ms.md`).
+72. **No email verification.** Sign-up and invites don't confirm the mailbox; a reset link is the only mail-based
+    proof of control. Default: none (`email-smtp.md`). Require verification before sign-in or before accepting an
+    invite?
+73. **Password reset signs the user out everywhere, including app sessions,** and does not sign the browser in.
+    Default as built. Keep the browser that completed the reset signed in instead?
+74. **Reset rate limits are in memory per instance** (5 per email per hour, 10 per IP per minute, silent 200 when
+    hit). They reset on restart and aren't shared if hoard ever runs more than one instance. Default: as built.
+75. **Plain `smtp://` is allowed only to loopback relays.** Any other host must offer STARTTLS, or sends fail. A LAN
+    relay without TLS is refused. Default: refuse. Add an explicit opt-in (e.g. `SMTP_TLS=none`)?
+76. **Invite mail is sent inside the request and reports `emailed`; reset mail is sent in the background and never
+    reports failure to the requester** (so the response can't reveal the account). Default as built. Show failed
+    reset sends to admins somewhere?

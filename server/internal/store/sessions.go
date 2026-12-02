@@ -46,6 +46,11 @@ func DeleteSession(ctx context.Context, q Q, id string) error {
 	return exec(ctx, q, `DELETE FROM sessions WHERE id = ?`, id)
 }
 
+// DeleteUserSessions signs a user out everywhere (password reset).
+func DeleteUserSessions(ctx context.Context, q Q, userID string) error {
+	return exec(ctx, q, `DELETE FROM sessions WHERE user_id = ?`, userID)
+}
+
 // DeleteExpiredSessions is run by the janitor.
 func DeleteExpiredSessions(ctx context.Context, q Q, now int64) error {
 	return exec(ctx, q, `DELETE FROM sessions WHERE expires_at <= ?`, now)

@@ -34,7 +34,7 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
-import { hoard, meQuery } from "@/lib/hoard";
+import { configQuery, hoard, meQuery } from "@/lib/hoard";
 import { toastOnFailure, useActiveMembership, useLive } from "@/lib/live";
 
 export const Route = createFileRoute("/app/members")({
@@ -148,11 +148,17 @@ function InviteDialog() {
   const [role, setRole] = useState<Role>("member");
   const [created, setCreated] = useState<Invitation | null>(null);
 
+  const config = useQuery(configQuery);
+  const [emailed, setEmailed] = useState(false);
+
   const invite = useMutation({
     // Not optimistic: the link and its id come from the server. The pending
     // list picks the row up from the live feed.
     mutationFn: () => hoard.org.invite({ email, role }),
-    onSuccess: (res) => setCreated(res.invitation),
+    onSuccess: (res) => {
+      setCreated(res.invitation);
+      setEmailed(res.emailed);
+    },
   });
 
   function reset(next: boolean) {
@@ -161,6 +167,7 @@ function InviteDialog() {
       setEmail("");
       setRole("member");
       setCreated(null);
+      setEmailed(false);
       invite.reset();
     }
   }
@@ -178,8 +185,12 @@ function InviteDialog() {
           <DialogTitle>{created ? "Share this invite link" : "Invite a member"}</DialogTitle>
           <DialogDescription>
             {created
-              ? `Send this link to ${created.email}. It works once and expires in 7 days.`
-              : "Hoard doesn't send email. You'll get a link to share."}
+              ? emailed
+                ? `We emailed this link to ${created.email}. You can also share it directly. It works once and expires in 7 days.`
+                : `Send this link to ${created.email}. It works once and expires in 7 days.`
+              : config.data?.mailEnabled
+                ? "We'll email the invite and give you a link to share too."
+                : "Hoard doesn't send email. You'll get a link to share."}
           </DialogDescription>
         </DialogHeader>
         {created ? (

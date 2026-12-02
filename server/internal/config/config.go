@@ -36,6 +36,7 @@ type Config struct {
 	QuotaDefaults quota.Limits
 	DataPlane
 	Connectors Connectors
+	Mail       Mail
 }
 
 // Secure reports whether cookies must carry the Secure attribute.
@@ -111,5 +112,8 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	errs = append(errs, loadDataPlane(get, &cfg)...)
 	cfg.Connectors = loadConnectors(get)
+	mailCfg, mailErrs := loadMail(get)
+	cfg.Mail = mailCfg
+	errs = append(errs, mailErrs...)
 	return cfg, errors.Join(errs...)
 }

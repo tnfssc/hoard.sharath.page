@@ -37,6 +37,8 @@ export interface PublicConfig {
   baseUrl: string;
   /** App URL with a `{label}` placeholder, e.g. `http://{label}.hoard.localhost:3000/`; "" when hosting is off. */
   appUrlTemplate: string;
+  /** SMTP is configured: "Forgot password" works and invites are emailed. */
+  mailEnabled: boolean;
 }
 
 export interface Member {

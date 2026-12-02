@@ -13,6 +13,7 @@ import (
 	"hoard.sharath.page/server/internal/auth"
 	"hoard.sharath.page/server/internal/config"
 	"hoard.sharath.page/server/internal/livesync"
+	"hoard.sharath.page/server/internal/mail"
 	"hoard.sharath.page/server/internal/store"
 )
 
@@ -28,14 +29,22 @@ type Server struct {
 	cfg     config.Config
 	st      *store.Store
 	limiter *limiter
-	now     func() time.Time
-	extra   []Route
-	feed    *livesync.Feed
-	revoke  []func(ctx context.Context, tx store.Tx, userID string) error
+	// resetLimiter caps reset requests per email address (per IP it uses limiter).
+	resetLimiter *limiter
+	mailer       *mail.Sender
+	now          func() time.Time
+	extra        []Route
+	feed         *livesync.Feed
+	revoke       []func(ctx context.Context, tx store.Tx, userID string) error
 }
 
 func New(cfg config.Config, st *store.Store) *Server {
-	s := &Server{cfg: cfg, st: st, limiter: newLimiter(10, time.Minute), now: time.Now}
+	s := &Server{
+		cfg: cfg, st: st, now: time.Now,
+		limiter:      newLimiter(10, time.Minute),
+		resetLimiter: newLimiter(5, time.Hour),
+		mailer:       mail.New(cfg.Mail),
+	}
 	env := livesync.Env{
 		BaseURL:       cfg.BaseURL.String(),
 		IsAdminEmail:  cfg.IsAdminEmail,
@@ -77,6 +86,8 @@ func (s *Server) Handler() http.Handler {
 	route("POST /auth/sign-up", s.signUp)
 	route("POST /auth/sign-in", s.signIn)
 	route("POST /auth/sign-out", s.signOut)
+	route("POST /auth/password/forgot", s.forgotPassword)
+	route("POST /auth/password/reset", s.resetPassword)
 	route("GET /me", s.getMe)
 	route("PUT /me/active-org", s.setActiveOrg)
 
@@ -103,6 +114,7 @@ func (s *Server) Handler() http.Handler {
 	route("PATCH /admin/users/{id}", s.adminUpdateUser)
 	route("GET /admin/orgs", s.adminOrgs)
 	route("PUT /admin/orgs/{id}/quota", s.adminSetQuota)
+	route("POST /admin/users/{id}/password-reset", s.adminIssuePasswordReset)
 
 	route("GET /sync", s.syncMux)
 	route("GET /sync/{shape}", s.sync)
