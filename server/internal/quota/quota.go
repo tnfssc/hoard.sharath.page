@@ -13,12 +13,14 @@ type Limits struct {
 }
 
 // BuiltinDefaults mirror Cloudflare's free plan where it has an equivalent
-// (100k requests/day, 10 ms CPU/request) and are small elsewhere.
+// (100k requests/day) and are small elsewhere. CPU is 50 ms per request, not
+// Cloudflare's 10 ms: startup shares that budget under edge-runtime
+// (.agents/notes/platform/decision-cpu-50ms.md). Orgs can still set 10 ms.
 var BuiltinDefaults = Limits{
 	StorageBytes:     1 << 30, // 1 GiB
 	MaxApps:          10,
 	FnRequestsPerDay: 100_000,
-	CPUMsPerRequest:  10,
+	CPUMsPerRequest:  50,
 }
 
 // Overrides are an admin's per-org settings. Nil means "use the default", so

@@ -45,5 +45,5 @@ Verified by `go test ./internal/connectors` and `scripts/e2e-connectors.sh`.
 - **Metering:** each call that got an upstream response counts as 1 `subrequests` and its bytes as
   `egress_bytes`, via `metering.Meter.Add`. The egress proxy doesn't count internal-host traffic.
   `connections.last_used_at` is written at most once a minute per connection.
-- **Cost:** a function making ~6 connector calls exceeded the default 10 ms CPU on a cold isolate in e2e. The
+- **Cost:** a function making ~6 connector calls exceeded the 10 ms default CPU on a cold isolate in e2e (default now 50 ms, decision-cpu-50ms.md). The
   e2e raises `DEFAULT_QUOTA_CPU_MS_PER_REQUEST` to 200.
