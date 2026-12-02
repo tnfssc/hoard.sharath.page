@@ -19,9 +19,10 @@ description: How the console Apps UI and admin apps list work (2026-12-02) — l
 | `usageDaily`         | `usage_daily` | key `<appId>/<day>`, last 31 UTC days, throttled (`decision-live-usage-throttle.md`) |
 | admin `apps`         | `admin_apps`  | every org's `AppRow`; joined with `admin_orgs` client-side              |
 
-`GET /config` gained `appUrlTemplate` (`http://{label}.<APPS_DOMAIN>[:port]/`, "" when hosting is off) so the
-create dialog can show the hostname before the app exists. URLs in shape rows come from `config.Config.AppURL`
-(same rule as `gateway.URLFor`).
+`GET /config` gained `appUrlTemplate` (`http://{label}.{org}.<APPS_DOMAIN>[:port]/`, or `{label}--{org}` with
+`HOSTNAME_SCHEME=flat`; "" when hosting is off) so the create dialog and org creation can show the hostname before
+the app exists (`appHost` in `apps/console/src/lib/apps.ts` fills in the active org's slug). URLs in shape rows and
+REST come from `config.Config.AppURL` (`decision-nested-org-hostnames.md`).
 
 ## Mutations
 

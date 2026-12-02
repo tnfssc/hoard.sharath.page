@@ -60,8 +60,10 @@ func hostname(hostport string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
 }
 
-// Router sends app hosts to the data plane and the control host (or a bare
-// IP, for direct access by address) to control. Unknown names get 404.
+// Router sends app hosts (config.ParseAppHost: <label>.<org>.<APPS_DOMAIN>, or
+// <label>--<org>.<APPS_DOMAIN> with HOSTNAME_SCHEME=flat) to the data plane and
+// the control host (or a bare IP, for direct access by address) to control.
+// Unknown names, including names of the other scheme, get 404.
 func (g *Gateway) Router(control http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := hostname(r.Host)
@@ -69,8 +71,8 @@ func (g *Gateway) Router(control http.Handler) http.Handler {
 			control.ServeHTTP(w, r)
 			return
 		}
-		if label, ok := g.appLabel(host); ok {
-			g.serveApp(w, r, label)
+		if label, org, ok := g.Cfg.ParseAppHost(host); ok {
+			g.serveApp(w, r, label, org)
 			return
 		}
 		if _, err := netip.ParseAddr(host); err == nil {
@@ -85,46 +87,44 @@ func (g *Gateway) Router(control http.Handler) http.Handler {
 	})
 }
 
-// appLabel returns the app label of a lowercased host under AppsDomain.
-func (g *Gateway) appLabel(host string) (string, bool) {
-	suffix := "." + g.Cfg.AppsDomain
-	if g.Cfg.AppsDomain == "" || !strings.HasSuffix(host, suffix) {
-		return "", false
+// TLSAskPath is the on-demand TLS permission check on the control host.
+const TLSAskPath = "/_hoard/tls/ask"
+
+// TLSAsk answers a TLS terminator's "may I get a certificate for this name?"
+// (Caddy's on_demand_tls ask; ?domain=<host>): 200 for the control host and
+// for hosts of existing apps, 404 for anything else. Without it, random SNI or
+// a stranger's DNS pointed at the server would spend the CA's rate limits.
+// Apps get their certificate before their first deploy.
+func (g *Gateway) TLSAsk(w http.ResponseWriter, r *http.Request) {
+	ok, err := g.ServesHost(r.Context(), hostname(r.URL.Query().Get("domain")))
+	if err != nil {
+		slog.Error("tls ask", "err", err)
+		plain(w, http.StatusInternalServerError, "Something went wrong.")
+		return
 	}
-	label := strings.TrimSuffix(host, suffix)
-	return label, label != "" && !strings.Contains(label, ".")
+	if !ok {
+		plain(w, http.StatusNotFound, "No certificate for this name.")
+		return
+	}
+	plain(w, http.StatusOK, "ok")
 }
 
 // ServesHost reports whether hoard serves host: the control host, or an
-// existing app. TLS issuance asks this, so only served names get certificates.
-func (g *Gateway) ServesHost(ctx context.Context, host string) bool {
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	if host == g.Cfg.ControlHost {
-		return true
+// existing app. TLSAsk and the ACME HostPolicy both ask this, so only served
+// names ever get certificates.
+func (g *Gateway) ServesHost(ctx context.Context, host string) (bool, error) {
+	if host != "" && host == g.Cfg.ControlHost {
+		return true, nil
 	}
-	label, ok := g.appLabel(host)
-	if !ok || g.Apps == nil {
-		return false
+	label, org, isApp := g.Cfg.ParseAppHost(host)
+	if !isApp {
+		return false, nil
 	}
-	_, err := g.Apps.SiteByLabel(ctx, label)
-	return err == nil
-}
-
-// URLFor is the public URL of an app.
-func (g *Gateway) URLFor(label string) string {
-	if g.Cfg.AppsDomain == "" {
-		return ""
+	_, err := g.Apps.SiteByHost(ctx, label, org)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
 	}
-	host := label + "." + g.Cfg.AppsDomain
-	if p := g.Cfg.BaseURL.Port(); p != "" {
-		host = net.JoinHostPort(host, p)
-	}
-	return g.Cfg.BaseURL.Scheme + "://" + host + "/"
-}
-
-// ReservedLabel blocks labels whose host would be the control plane's.
-func (g *Gateway) ReservedLabel(label string) bool {
-	return g.Cfg.AppsDomain != "" && label+"."+g.Cfg.AppsDomain == g.Cfg.ControlHost
+	return err == nil, err
 }
 
 func plain(w http.ResponseWriter, status int, msg string) {
@@ -225,20 +225,20 @@ func (c *countingWriter) Write(b []byte) (int, error) {
 
 func (c *countingWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
-func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string) {
+func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label, org string) {
 	stripHeaders(r)
-	site, err := g.Apps.SiteByLabel(r.Context(), label)
+	site, err := g.Apps.SiteByHost(r.Context(), label, org)
 	if errors.Is(err, store.ErrNotFound) {
 		plain(w, http.StatusNotFound, "No app is deployed at this address.")
 		return
 	}
 	if err != nil {
-		slog.Error("resolve app", "label", label, "err", err)
+		slog.Error("resolve app", "label", label, "org", org, "err", err)
 		plain(w, http.StatusInternalServerError, "Something went wrong.")
 		return
 	}
 	a := site.App
-	if !g.Access.Check(w, r, access.App{ID: a.ID, OrgID: a.OrgID, Label: a.Label, Name: a.Name, Policy: a.AccessPolicy}) {
+	if !g.Access.Check(w, r, AccessApp(a)) {
 		return
 	}
 	stripCookies(r)
@@ -258,6 +258,11 @@ func (g *Gateway) serveApp(w http.ResponseWriter, r *http.Request, label string)
 	}
 	g.serveStatic(cw, r, site, segs)
 	g.Meter.Add(a.OrgID, a.ID, metering.Counters{StaticRequests: 1, EgressBytes: cw.n})
+}
+
+// AccessApp is what the access gateway needs to know about an app.
+func AccessApp(a *apps.App) access.App {
+	return access.App{ID: a.ID, OrgID: a.OrgID, OrgSlug: a.OrgSlug, Label: a.Label, Name: a.Name, Policy: a.AccessPolicy}
 }
 
 func (g *Gateway) serveStatic(w http.ResponseWriter, r *http.Request, site *apps.Site, segs []string) {

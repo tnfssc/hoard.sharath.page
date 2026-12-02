@@ -18,9 +18,12 @@ type AppSession struct {
 	ExpiresAt int64  `json:"expiresAt"`
 	IP        string `json:"ip"`
 	UserAgent string `json:"userAgent"`
-	// Filled for listings.
-	AppLabel string `json:"appLabel,omitempty"`
-	AppName  string `json:"appName,omitempty"`
+	// Filled for listings: the app's host (config.AppHost) and
+	// name; empty when the app was deleted.
+	AppHost string `json:"appHost,omitempty"`
+	AppName string `json:"appName,omitempty"`
+
+	appLabel, orgSlug string
 }
 
 func insertAppSession(ctx context.Context, q store.Q, s *AppSession, tokenHash string) error {
@@ -45,8 +48,8 @@ func appSessionByToken(ctx context.Context, q store.Q, tokenHash string, now int
 
 func listUserAppSessions(ctx context.Context, q store.Q, userID string, now int64) ([]AppSession, error) {
 	rows, err := q.QueryContext(ctx, `SELECT s.id, s.app_id, s.created_at, s.expires_at, s.ip, s.user_agent,
-			COALESCE(a.label, ''), COALESCE(a.name, '')
-		FROM app_sessions s LEFT JOIN apps a ON a.id = s.app_id
+			COALESCE(a.label, ''), COALESCE(a.name, ''), COALESCE(o.slug, '')
+		FROM app_sessions s LEFT JOIN apps a ON a.id = s.app_id LEFT JOIN orgs o ON o.id = a.org_id
 		WHERE s.user_id = ? AND s.expires_at > ? ORDER BY s.created_at DESC`, userID, now)
 	if err != nil {
 		return nil, err
@@ -55,7 +58,7 @@ func listUserAppSessions(ctx context.Context, q store.Q, userID string, now int6
 	out := []AppSession{}
 	for rows.Next() {
 		var s AppSession
-		if err := rows.Scan(&s.ID, &s.AppID, &s.CreatedAt, &s.ExpiresAt, &s.IP, &s.UserAgent, &s.AppLabel, &s.AppName); err != nil {
+		if err := rows.Scan(&s.ID, &s.AppID, &s.CreatedAt, &s.ExpiresAt, &s.IP, &s.UserAgent, &s.appLabel, &s.AppName, &s.orgSlug); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

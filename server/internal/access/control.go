@@ -39,11 +39,11 @@ func (s *Service) ControlHandler() http.Handler {
 // appForHost resolves an app host (no port) to its app.
 func (s *Service) appForHost(r *http.Request, host string) (App, bool, error) {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	label, ok := strings.CutSuffix(host, "."+s.cfg.AppsDomain)
-	if s.cfg.AppsDomain == "" || !ok || label == "" || strings.Contains(label, ".") {
+	label, org, ok := s.cfg.ParseAppHost(host)
+	if !ok {
 		return App{}, false, nil
 	}
-	app, err := s.lookup(r.Context(), label)
+	app, err := s.lookup(r.Context(), label, org)
 	if errors.Is(err, store.ErrNotFound) {
 		return App{}, false, nil
 	}
@@ -67,8 +67,9 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !found {
-		// The redirect target is built from the app's label, never from the
-		// request, so an unknown host can't become an open redirect.
+		// The redirect target is built from the app's label and org slug,
+		// never from the request, so an unknown host can't become an open
+		// redirect.
 		page(w, http.StatusBadRequest, "Unknown app", "No app is served at that address.", nil)
 		return
 	}
@@ -78,7 +79,7 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		page(w, http.StatusInternalServerError, "Something went wrong", "Try again in a moment.", nil)
 		return
 	}
-	self := AuthorizePath + "?" + url.Values{"host": {s.appHost(app.Label)}, "state": {state}}.Encode()
+	self := AuthorizePath + "?" + url.Values{"host": {s.appHost(app)}, "state": {state}}.Encode()
 	if p == nil {
 		w.Header().Set("Cache-Control", "no-store")
 		http.Redirect(w, r, signInPath+"?"+url.Values{"redirect": {self}}.Encode(), http.StatusFound)
@@ -95,11 +96,11 @@ func (s *Service) authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !PolicyOf(app.Policy).Allows(Identity{UserID: p.UserID, Email: p.Email, OrgRole: role}) {
-		denyPage(w, s.appHost(app.Label), p.Email, self)
+		denyPage(w, s.appHost(app), p.Email, self)
 		return
 	}
 	raw := s.codes.issue(code{userID: p.UserID, appID: app.ID, stateHash: auth.HashToken(state), exp: s.now().Add(CodeTTL)})
-	cb := s.appURL(app.Label) + strings.TrimPrefix(ReservedPrefix, "/") + "callback?" +
+	cb := s.cfg.AppURL(app.Label, app.OrgSlug) + strings.TrimPrefix(ReservedPrefix, "/") + "callback?" +
 		url.Values{"code": {raw}, "state": {state}}.Encode()
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -133,7 +134,7 @@ func (s *Service) signedOut(w http.ResponseWriter, r *http.Request) {
 	app, found, _ := s.appForHost(r, host)
 	name := "the app"
 	if found {
-		name = s.appHost(app.Label)
+		name = s.appHost(app)
 	}
 	p, _ := s.core.SessionPrincipal(w, r)
 	if p == nil {

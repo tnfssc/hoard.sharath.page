@@ -14,11 +14,13 @@ import (
 // caller's session or API key; app ids in URLs are looked up inside it.
 type API struct {
 	svc *Service
-	// URLFor builds the public URL of an app from its label.
-	URLFor func(label string) string
+	// URLFor builds the public URL of an app from its label and org slug.
+	URLFor func(label, org string) string
 }
 
-func NewAPI(svc *Service, urlFor func(string) string) *API { return &API{svc: svc, URLFor: urlFor} }
+func NewAPI(svc *Service, urlFor func(label, org string) string) *API {
+	return &API{svc: svc, URLFor: urlFor}
+}
 
 // Routes lists the routes to mount on the core API.
 func (h *API) Routes() []api.Route {
@@ -40,7 +42,7 @@ func (h *API) Routes() []api.Route {
 
 func (h *API) view(a *App) *App {
 	if a != nil && h.URLFor != nil {
-		a.URL = h.URLFor(a.Label)
+		a.URL = h.URLFor(a.Label, a.OrgSlug)
 	}
 	return a
 }

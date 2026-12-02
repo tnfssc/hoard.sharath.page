@@ -7,7 +7,8 @@ description: Agent decision 2026-12-02 — with one hostname per app, the hoard-
 
 **Status:** agent decision 2026-12-02, checked against `server/internal/gateway/gateway.go`.
 
-- Each app is the whole origin of `<label>.<APPS_DOMAIN>`, so `/api/todos` and `api/todos` both work. The old
+- Each app is the whole origin of its host (`<label>.<org>.<APPS_DOMAIN>`, or `<label>--<org>` flat;
+  `decision-nested-org-hostnames.md`), so `/api/todos` and `api/todos` both work. The old
   skill's "relative URLs only" rule (apps under `/t/<tenant>/a/<id>/`) and the validator's root-absolute-URL
   warning are gone. The worked example uses `/api/todos`.
 - Routing facts the skill states:

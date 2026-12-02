@@ -30,7 +30,7 @@ func appShapesScope(t *testing.T, driver string) {
 	defer conn.Close()
 	st := store.New(conn)
 	now := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
-	env := Env{Now: func() time.Time { return now }, AppURL: func(l string) string { return "http://" + l + ".apps.test/" }}
+	env := Env{Now: func() time.Time { return now }, AppURL: func(l, o string) string { return "http://" + l + "." + o + ".apps.test/" }}
 	f := New(st, AppShapes(env)...)
 
 	exec := func(q string, args ...any) int64 {
@@ -44,6 +44,7 @@ func appShapesScope(t *testing.T, driver string) {
 		}
 		return txid
 	}
+	exec(`INSERT INTO orgs (id, slug, name, created_by, created_at, updated_at) VALUES ('o1', 'acme', 'Acme', 'u', 1, 1)`)
 	for _, a := range [][2]string{{"a1", "o1"}, {"a2", "o1"}, {"b1", "o2"}} {
 		exec(`INSERT INTO apps (id, org_id, label, name, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 'u', 1, 1)`,
 			a[0], a[1], "l"+a[0], a[0])
@@ -89,7 +90,7 @@ func appShapesScope(t *testing.T, driver string) {
 		t.Fatalf("o1 apps: %v", apps)
 	}
 	a1 := apps["a1"].(appRow)
-	if a1.URL != "http://la1.apps.test/" || a1.ActiveDeployment == nil || a1.ActiveDeployment.ID != "d2" ||
+	if a1.URL != "http://la1.acme.apps.test/" || a1.ActiveDeployment == nil || a1.ActiveDeployment.ID != "d2" ||
 		a1.ActiveDeployment.Size != 300 || a1.Today.Requests != 7 || string(a1.AccessPolicy) != `{"mode":"public"}` {
 		t.Fatalf("a1 row: %+v", a1)
 	}

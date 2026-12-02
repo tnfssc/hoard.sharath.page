@@ -38,7 +38,8 @@ export function DangerZone({ app }: { app: AppRow }) {
       <CardHeader>
         <CardTitle>Danger zone</CardTitle>
         <CardDescription>
-          Deleting removes every deployment, the app's KV data and its hostname. The label becomes free for anyone.
+          Deleting removes every deployment, the app's KV data and its hostname. The label becomes free for another app
+          in this organization.
         </CardDescription>
       </CardHeader>
       <CardContent>

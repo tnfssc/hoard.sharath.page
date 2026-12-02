@@ -21,13 +21,23 @@ const RESERVED = new Set([
   "default",
 ]);
 
-/** Returns a human-readable problem, or null when the slug is usable. */
+/** Org slug: a valid label that isn't reserved (it sits directly under APPS_DOMAIN). Null when usable. */
 export function slugProblem(s: string): string | null {
+  const problem = labelProblem(s);
+  if (problem) return problem;
+  if (RESERVED.has(s)) return "That name is reserved.";
+  return null;
+}
+
+/**
+ * App label (`<label>.<org>.<APPS_DOMAIN>`): slug syntax without the reserved list, which only guards
+ * names directly under APPS_DOMAIN. Null when usable.
+ */
+export function labelProblem(s: string): string | null {
   if (s.length < SLUG_MIN || s.length > SLUG_MAX) return `Use ${SLUG_MIN} to ${SLUG_MAX} characters.`;
   if (!/^[a-z](?:[a-z0-9]|-(?!-))*$/.test(s) || s.endsWith("-")) {
-    return "Use lowercase letters, digits and single hyphens, starting with a letter.";
+    return "Use only lowercase letters, digits and single hyphens, starting with a letter.";
   }
-  if (RESERVED.has(s)) return "That name is reserved.";
   return null;
 }
 

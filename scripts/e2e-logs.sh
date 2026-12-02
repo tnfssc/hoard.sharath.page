@@ -109,7 +109,7 @@ DEP="$("${API[@]}" -X POST "$CTL/apps/$APP_ID/deployments" --data-binary @"$WORK
 case "$DEP" in dep_*) ;; *) die "deploy: $DEP" ;; esac
 ok "deployed $DEP to app $APP_ID"
 
-HOST="logs.$APPS_DOMAIN:$PORT"
+HOST="logs.e2e-org.$APPS_DOMAIN:$PORT"  # <app>.<org>.<APPS_DOMAIN>
 APP=(curl -sS --resolve "$HOST:127.0.0.1")
 logs() { "${API[@]}" "$CTL/apps/$APP_ID/logs?limit=1000&$1"; }
 

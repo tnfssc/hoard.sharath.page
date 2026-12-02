@@ -65,10 +65,14 @@ func openTransport(cfg config.Config, srv *http.Server, gw *gateway.Gateway, hea
 		DirectoryURL: cfg.TLS.ACMEDirectory,
 		CertDir:      cfg.TLS.CertDir,
 		HostPolicy: func(ctx context.Context, host string) error {
-			if gw.ServesHost(ctx, host) {
-				return nil
+			ok, err := gw.ServesHost(ctx, host)
+			if err != nil {
+				return err
 			}
-			return errNotServed
+			if !ok {
+				return errNotServed
+			}
+			return nil
 		},
 	})
 	if err != nil {
