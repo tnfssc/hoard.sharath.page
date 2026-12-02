@@ -210,7 +210,10 @@ func janitor(ctx context.Context, st *store.Store) {
 	defer t.Stop()
 	for {
 		if _, err := st.Write(ctx, func(tx store.Tx) error {
-			return store.DeleteExpiredSessions(ctx, tx, st.Now())
+			if err := store.DeleteExpiredSessions(ctx, tx, st.Now()); err != nil {
+				return err
+			}
+			return store.DeleteExpiredPasswordResets(ctx, tx, st.Now())
 		}); err != nil && ctx.Err() == nil {
 			slog.Warn("janitor", "err", err)
 		}

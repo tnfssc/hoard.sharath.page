@@ -36,7 +36,9 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) error {
 	return okNil(w, map[string]any{
 		"signupMode":     s.cfg.SignupMode,
 		"needsBootstrap": n == 0,
-		"baseUrl":        s.cfg.BaseURL.String(),
+		// Sign-in offers "Forgot password" and invites are emailed only when true.
+		"mailEnabled": s.mailer.Enabled(),
+		"baseUrl":     s.cfg.BaseURL.String(),
 		// e.g. "http://{label}.hoard.localhost:3000/"; "" when app hosting is off.
 		"appUrlTemplate": s.cfg.AppURL("{label}"),
 	})

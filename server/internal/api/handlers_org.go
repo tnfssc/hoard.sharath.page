@@ -1,12 +1,15 @@
 package api
 
 import (
+	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"hoard.sharath.page/server/internal/auth"
+	"hoard.sharath.page/server/internal/mail"
 	"hoard.sharath.page/server/internal/quota"
 	"hoard.sharath.page/server/internal/slug"
 	"hoard.sharath.page/server/internal/store"
@@ -270,9 +273,28 @@ func (s *Server) createInvitation(w http.ResponseWriter, r *http.Request) error 
 	if err != nil {
 		return err
 	}
-	// No mail provider is required: the link is shown to the admin to share.
-	writeJSON(w, http.StatusCreated, map[string]any{"invitation": invitationView{*inv, s.inviteURL(inv.ID)}, "txid": txid})
+	// The link is always returned: it is what the admin shares if mail is off or fails.
+	emailed := s.mailer.Enabled() && s.mailInvite(ctx, inv)
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"invitation": invitationView{*inv, s.inviteURL(inv.ID)}, "txid": txid, "emailed": emailed,
+	})
 	return nil
+}
+
+// mailInvite emails the invite link synchronously so the admin sees whether
+// it went out. Failures are logged without the link.
+func (s *Server) mailInvite(ctx context.Context, inv *store.Invitation) bool {
+	ctx = context.WithoutCancel(ctx)
+	org, err := store.OrgByID(ctx, s.st.DB(), inv.OrgID)
+	if err != nil {
+		slog.ErrorContext(ctx, "invite email: org lookup failed", "invitation", inv.ID, "err", err)
+		return false
+	}
+	if err := s.mailer.Send(ctx, mail.InviteMessage(inv.Email, s.inviteURL(inv.ID), org.Name, inv.Role)); err != nil {
+		slog.ErrorContext(ctx, "invite email failed", "invitation", inv.ID, "err", err)
+		return false
+	}
+	return true
 }
 
 func (s *Server) revokeInvitation(w http.ResponseWriter, r *http.Request) error {
