@@ -310,8 +310,8 @@ VIEWER_USER="hoard:app:$CP_APP:user:$USER_ID"
 printf '{"ca_other":"hoard:app:%s:user:usr_someone"}' "$CP_APP" >"$WORK/owners.json"
 ok "protected app $CP_APP deployed with composio (as app) and me (as viewer)"
 
-CPU="http://compo.$APPS_DOMAIN:$PORT"
-out="$(curl -sS -L -b "$JAR" -c "$JAR" --resolve "compo.$APPS_DOMAIN:$PORT:127.0.0.1" "$CPU/api/cp")"
+CPU="http://compo.e2e-org.$APPS_DOMAIN:$PORT"
+out="$(curl -sS -L -b "$JAR" -c "$JAR" --resolve "compo.e2e-org.$APPS_DOMAIN:$PORT:127.0.0.1" "$CPU/api/cp")"
 echo "$out" | jq -e . >/dev/null || die "composio function: $out"
 [ "$(echo "$out" | jq -r .identity)" = "$USER_ID" ] || die "visitor identity: $out"
 [ "$(echo "$out" | jq -r .shared.data.userId)" = "$APP_USER" ] || die "app identity user_id: $out"
@@ -333,7 +333,7 @@ q() { echo "$out" | jq -r ".probes.$1"; }
 grep -q "^DELETE " "$WORK/composio.log" && die "a DELETE reached Composio: $(cat "$WORK/composio.log")"
 ok "composio: another user's account, auth_configs and connected_account_id are refused"
 
-code="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Mode: cors' --resolve "compo.$APPS_DOMAIN:$PORT:127.0.0.1" "$CPU/api/cp")"
+code="$(curl -sS -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Mode: cors' --resolve "compo.e2e-org.$APPS_DOMAIN:$PORT:127.0.0.1" "$CPU/api/cp")"
 [ "$code" = 401 ] || die "anonymous composio call: $code"
 ok "composio app: anonymous fetch → 401 before the function runs"
 
