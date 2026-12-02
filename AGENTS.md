@@ -31,6 +31,11 @@ navigation (`platform/{connectors-console,access-console,decision-console-ia}.md
 Function logs built (2026-12-02): opt-in per app, console lines + per-request records, SSE tail, `hoard logs`,
 console Logs tab (`server/internal/fnlogs`, `docs/logs.md`, notes `platform/function-logs.md`).
 
+App hostnames (2026-12-02): `<app>.<org>.<APPS_DOMAIN>` by default, `HOSTNAME_SCHEME=flat` for `<app>--<org>`
+(free-plan Cloudflare); labels unique per org; `/_hoard/tls/ask` for on-demand TLS
+(`server/internal/config/apphosts.go`, `docs/cloudflare-tunnel.md`, `docs/deploy.md#tls`, notes
+`platform/decision-nested-org-hostnames.md`).
+
 When a note and the code disagree, the code wins — fix the note in the same change.
 
 ## Stack
