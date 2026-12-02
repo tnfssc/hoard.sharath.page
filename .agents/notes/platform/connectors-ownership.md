@@ -5,7 +5,9 @@ description: Agent decision 2026-12-02 — org vs owner connections, owner = the
 
 # Connection ownership
 
-**Status:** agent decision, built 2026-12-02 (`server/internal/connectors`). v1 has no viewer connections.
+**Status:** agent decision, built 2026-12-02 (`server/internal/connectors`). There are no `viewer:`
+connections; acting as each visitor is a composio binding with `"as": "viewer"`
+(`decision-composio-connectors.md`). Ownership below decides whose Composio key is used, not the `user_id`.
 
 - **`org:<name>`:**
   - `connections.owner_id = ''`.
