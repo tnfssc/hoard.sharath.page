@@ -8,7 +8,6 @@ import {
   type Me,
   type Member,
   type Membership,
-  type OAuthClient,
   type OrgQuotaRow,
   type TxResult,
   type UsageDailyRow,
@@ -40,11 +39,6 @@ export const orgPolicyQuery = queryOptions({
 });
 // App sessions have no sync shape (expiry is no write); refetched on focus.
 export const appSessionsQuery = queryOptions({ queryKey: ["access-sessions"], queryFn: () => hoard.access.sessions() });
-export const presetsQuery = queryOptions({
-  queryKey: ["connector-presets"],
-  queryFn: () => hoard.connectors.presets(),
-  staleTime: Infinity,
-});
 /**
  * An app's hoard.json bindings, resolved. The key carries what the answer
  * depends on that the console sees live (active deployment, policy,
@@ -122,12 +116,6 @@ export const live = new PrincipalScope((signal) => {
       getKey: (c) => c.id,
       onDelete: ({ transaction }) =>
         Promise.all(transaction.mutations.map((m) => hoard.connectors.deleteConnection(m.original.id))),
-    }),
-    oauthClients: sync.collection<OAuthClient>({
-      shape: "oauth_clients",
-      getKey: (c) => c.id,
-      onDelete: ({ transaction }) =>
-        Promise.all(transaction.mutations.map((m) => hoard.connectors.deleteOAuthClient(m.original.name))),
     }),
   };
 });

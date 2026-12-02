@@ -5,10 +5,7 @@ import type {
   Connection,
   ConnectionAuth,
   ConnectionTestResult,
-  ConnectorPreset,
   CreateConnectionBody,
-  OAuthClient,
-  PutOAuthClientBody,
   AdminOrg,
   AdminStats,
   AdminUser,
@@ -183,36 +180,14 @@ export function createHoardClient(options: ClientOptions = {}) {
         request<{ accessPolicy: AccessPolicy } & TxResult>("PUT", "/org/access-policy", policy),
     },
     connectors: {
-      presets: () =>
-        request<{ presets: Record<string, ConnectorPreset>; callbackUrl: string }>("GET", "/connectors/presets"),
-      oauthClients: () =>
-        request<{ oauthClients: OAuthClient[]; callbackUrl: string }>("GET", "/connectors/oauth-clients"),
-      /** Create or update (omitted fields, including the secret, are kept). */
-      putOAuthClient: (name: string, body: PutOAuthClientBody) =>
-        request<{ oauthClient: OAuthClient; callbackUrl: string } & TxResult>(
-          "PUT",
-          `/connectors/oauth-clients/${enc(name)}`,
-          body,
-        ),
-      deleteOAuthClient: (name: string) =>
-        request<{ ok: true } & TxResult>("DELETE", `/connectors/oauth-clients/${enc(name)}`),
       connections: () => request<{ connections: Connection[] }>("GET", "/connectors/connections"),
-      /** oauth2 connections start `pending` and come with the provider's authorize URL. */
       createConnection: (body: CreateConnectionBody) =>
-        request<{ connection: Connection; authorizeUrl?: string } & TxResult>("POST", "/connectors/connections", body),
-      updateConnection: (
-        id: string,
-        body: { baseUrl?: string; auth?: ConnectionAuth; secret?: string; scopes?: string[] },
-      ) => request<{ connection: Connection } & TxResult>("PATCH", `/connectors/connections/${enc(id)}`, body),
+        request<{ connection: Connection } & TxResult>("POST", "/connectors/connections", body),
+      /** composio connections take only `secret`. */
+      updateConnection: (id: string, body: { baseUrl?: string; auth?: ConnectionAuth; secret?: string }) =>
+        request<{ connection: Connection } & TxResult>("PATCH", `/connectors/connections/${enc(id)}`, body),
       deleteConnection: (id: string) =>
         request<{ ok: true } & TxResult>("DELETE", `/connectors/connections/${enc(id)}`),
-      /** A fresh authorize URL to (re)connect an oauth2 connection. */
-      authorize: (id: string, returnTo?: string) =>
-        request<{ authorizeUrl: string }>(
-          "POST",
-          `/connectors/connections/${enc(id)}/authorize`,
-          returnTo ? { returnTo } : undefined,
-        ),
       test: (id: string, body?: { method?: "GET" | "HEAD" | "POST"; path?: string }) =>
         request<ConnectionTestResult>("POST", `/connectors/connections/${enc(id)}/test`, body),
       /** The app's active deployment's hoard.json bindings and whether each resolves. */

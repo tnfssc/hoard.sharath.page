@@ -40,9 +40,19 @@ type Binding struct {
 	Connection string   `json:"connection"`
 	Allow      []string `json:"allow,omitempty"`
 	ReadOnly   bool     `json:"readOnly,omitempty"`
+	// As picks the Composio user_id of a composio connection: "app" (the
+	// default: one identity per app) or "viewer" (the signed-in visitor of a
+	// protected app). hoard sets user_id; the function can't choose it.
+	As string `json:"as,omitempty"`
 
 	rules []rule
 }
+
+// Composio identities a binding can act as.
+const (
+	AsApp    = "app"
+	AsViewer = "viewer"
+)
 
 // Scope is who a connection belongs to.
 type Scope string
@@ -109,7 +119,7 @@ func ParseManifest(b []byte) (*Manifest, error) {
 		dec.DisallowUnknownFields()
 		var bd Binding
 		if err := dec.Decode(&bd); err != nil {
-			return nil, merr("hoard.json: connectors.%s: %v (allowed keys: connection, allow, readOnly).", name, err)
+			return nil, merr("hoard.json: connectors.%s: %v (allowed keys: connection, allow, readOnly, as).", name, err)
 		}
 		if err := bd.validate(name); err != nil {
 			return nil, err
@@ -124,12 +134,15 @@ func (b *Binding) validate(name string) error {
 	switch scope {
 	case ScopeOrg, ScopeOwner:
 	case "viewer":
-		return merr("hoard.json: connectors.%s: viewer connections aren't supported yet; use org:<name> or owner:<name>.", name)
+		return merr(`hoard.json: connectors.%s: there are no viewer: connections. To act as each signed-in visitor, bind a composio connection with "as": "viewer".`, name)
 	default:
 		return merr(`hoard.json: connectors.%s.connection must be "org:<name>" or "owner:<name>", got %q.`, name, b.Connection)
 	}
 	if !connName.MatchString(conn) {
 		return merr("hoard.json: connectors.%s.connection: %q is not a valid connection name (lowercase letters, digits, hyphens).", name, conn)
+	}
+	if b.As != "" && b.As != AsApp && b.As != AsViewer {
+		return merr(`hoard.json: connectors.%s.as must be "app" or "viewer", got %q.`, name, b.As)
 	}
 	if len(b.Allow) > maxRules {
 		return merr("hoard.json: connectors.%s.allow has more than %d rules.", name, maxRules)

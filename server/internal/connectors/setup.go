@@ -29,10 +29,9 @@ func Setup(cfg config.Config, st *store.Store, svc *apps.Service, core *api.Serv
 		slog.Warn("CONNECTORS_ALLOW_PRIVATE=1: connections may reach loopback and private addresses; use only for development")
 	}
 	s := New(Options{
-		Store:       st,
-		Box:         box,
-		CallbackURL: cfg.BaseURL.String() + api.Prefix + CallbackPath,
-		Tokens:      tokens,
+		Store:  st,
+		Box:    box,
+		Tokens: tokens,
 		AppPolicy: func(ctx context.Context, appID string) (string, json.RawMessage, error) {
 			site, err := svc.SiteByID(ctx, appID)
 			if err != nil {
@@ -40,9 +39,10 @@ func Setup(cfg config.Config, st *store.Store, svc *apps.Service, core *api.Serv
 			}
 			return site.App.OrgID, site.App.AccessPolicy, nil
 		},
-		App:          svc.Get,
-		OnUsage:      onUsage,
-		AllowPrivate: cfg.Connectors.AllowPrivate,
+		App:             svc.Get,
+		OnUsage:         onUsage,
+		AllowPrivate:    cfg.Connectors.AllowPrivate,
+		ComposioBaseURL: cfg.Connectors.ComposioBaseURL,
 	})
 	svc.OnDeploy(s.CheckDeploy)
 	core.Mount(s.Routes()...)

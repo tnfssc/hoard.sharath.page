@@ -16,12 +16,9 @@ description: Agent decision 2026-12-02 — HOARD_SECRET / DATA_DIR/hoard.secret 
   `v1:` + base64(nonce‖ciphertext).
 - **Binding:** the additional data is `"hoard/connectors\0<row id>\0<field>"`, so a sealed value only opens
   for its own row and column. The fields are:
-  - `connections.secret`: credential JSON (token, or access/refresh token + expiry)
-  - `connector_oauth_clients.client_secret`
-  - `connector_oauth_states.verifier`: the PKCE verifier
+  - `connections.secret`: credential JSON `{token}` (API key, or the Composio project key)
 - **Secret changed:** opening fails with `ErrUnseal`.
-  - Calls return `connection_unreadable`, telling the owner to update the secret or reconnect.
-  - OAuth clients need their secret re-entered.
+  - Calls return `connection_unreadable`, telling the owner to set the secret again.
   - There is no key rotation or re-encryption command yet.
 - **Sync:** connector tables feed the change log as pointers only (never a secret column); the shapes apply the
   REST visibility rule (`decision-connectors-live-shapes.md`).

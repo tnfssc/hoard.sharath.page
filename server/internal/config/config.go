@@ -111,7 +111,9 @@ func Load(getenv func(string) string) (Config, error) {
 		CPUMsPerRequest:  num("DEFAULT_QUOTA_CPU_MS_PER_REQUEST", d.CPUMsPerRequest),
 	}
 	errs = append(errs, loadDataPlane(get, &cfg)...)
-	cfg.Connectors = loadConnectors(get)
+	if cfg.Connectors, err = loadConnectors(get); err != nil {
+		errs = append(errs, err)
+	}
 	mailCfg, mailErrs := loadMail(get)
 	cfg.Mail = mailCfg
 	errs = append(errs, mailErrs...)

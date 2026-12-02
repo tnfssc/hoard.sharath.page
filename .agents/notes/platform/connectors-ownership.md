@@ -5,7 +5,9 @@ description: Agent decision 2026-12-02 — org vs owner connections, owner = the
 
 # Connection ownership
 
-**Status:** agent decision, built 2026-12-02 (`server/internal/connectors`). v1 has no viewer connections.
+**Status:** agent decision, built 2026-12-02 (`server/internal/connectors`). There are no `viewer:`
+connections; acting as each visitor is a composio binding with `"as": "viewer"`
+(`decision-composio-connectors.md`). Ownership below decides whose Composio key is used, not the `user_id`.
 
 - **`org:<name>`:**
   - `connections.owner_id = ''`.
@@ -32,4 +34,4 @@ description: Agent decision 2026-12-02 — org vs owner connections, owner = the
 
   Another member's owner connection returns 404, not 403. No response ever carries a secret.
 - **Deploy check:** every ref must exist when the deployment is recorded (`connection_not_found` lists the
-  missing ones). Status isn't checked: a pending OAuth connection deploys, and calls get `connection_not_ready`.
+  missing ones).

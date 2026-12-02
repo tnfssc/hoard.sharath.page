@@ -39,7 +39,8 @@ export const originalFetch = globalThis.fetch;
 // (waitUntil, streaming) have no request id. Lines past MAX_LINES per request
 // are dropped here (one notice at the end) so a chatty loop doesn't flood the
 // event channel; hoard re-checks the caps on its side.
-export const current = { rid: "" };
+// current.viewer is the same idea for the request's viewer token (runtime.js).
+export const current = { rid: "", viewer: "" };
 const MAX_LINES = 100;
 const tag = (rid) => "\x1ehoard:" + rid + "\x1e";
 const counts = new Map();

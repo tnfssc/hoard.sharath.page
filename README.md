@@ -16,7 +16,7 @@ A self-hostable little cloud, like a mini Cloudflare **Workers + Pages + Access*
 - **Built for coding agents:** the [`hoard-app` skill](skills/hoard-app/SKILL.md) teaches an agent to write an app,
   validate it locally and deploy it in one shot.
 
-> **Status:** core, apps, functions, KV, deployments, metering, Access, connectors (API keys and OAuth2), live sync
+> **Status:** core, apps, functions, KV, deployments, metering, Access, connectors (API keys and Composio), live sync
 > for the panels and the CLI work. Custom domains and MCP connectors are next. The previous file host lives in
 > [`legacy/go/`](legacy/go/).
 
@@ -142,6 +142,7 @@ Server settings are environment variables:
 | `HOARD_SECRET`                      | generated into `$DATA_DIR/hoard.secret`      | ≥ 32 chars; signs Access state cookies and identity JWTs                   |
 | `TRUSTED_PROXIES`                   | —                                            | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted (tunnels)      |
 | `CONNECTORS_ALLOW_PRIVATE`          | —                                            | `1` lets connectors reach private addresses; dev and tests only            |
+| `COMPOSIO_BASE_URL`                 | `https://backend.composio.dev`               | Composio API origin for `composio` connections; tests and relays only      |
 | `DEFAULT_QUOTA_STORAGE_BYTES`       | `1073741824`                                 | Per-org storage (active deployments + KV)                                  |
 | `DEFAULT_QUOTA_MAX_APPS`            | `10`                                         | Per-org app count                                                          |
 | `DEFAULT_QUOTA_FN_REQUESTS_PER_DAY` | `100000`                                     | Per-org function requests per UTC day                                      |

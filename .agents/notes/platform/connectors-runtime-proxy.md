@@ -28,7 +28,15 @@ Verified by `go test ./internal/connectors` and `scripts/e2e-connectors.sh`.
   6. allow rules
   7. resolve the connection (ownership)
   8. body ≤ 10 MB
-  9. credential (refresh)
+  9. composio only: `user_id` (viewer token for `as: viewer`), endpoint allowlist and body/query rewrite,
+     connected-account owner check (`composio.go`)
+  10. credential (decrypt)
+- **Viewer token:** for signed-in visitors of protected apps the gateway mints a per-request token
+  (`BeginViewer`, revoked when `serveFunction` returns) → `X-Hoard-Viewer-Token` → main service → worker request;
+  `runtime.js` removes it from the `Request` user code gets and attaches it to connector calls while that
+  request runs. Bound to app + deployment.
+- **Composio pinning:** base is always `COMPOSIO_BASE_URL/api/v3.1` from config, whatever the row's `base_url`
+  says; client `x-api-key`/`x-user-api-key`/`x-org-api-key`/`x-org-id`/`x-project-id` are dropped.
 - **Pinning:**
   - The upstream URL is always `baseUrl + path`.
   - The client has `Proxy: nil` and its own dialer, which refuses non-public IPs via `egress.Allowed` unless

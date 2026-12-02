@@ -15,7 +15,7 @@ description: How the Go binary splits requests between control plane and tenant 
   ask, REST and sync URLs and `/config` `appUrlTemplate` all go through them. A name in the other scheme's form,
   an org's own `<org>.<APPS_DOMAIN>`, `APPS_DOMAIN` itself and deeper names are not app hosts → 404.
 - Lookup is `apps.label` + `orgs.slug` (`apps.SiteByHost`, cached 5 s, misses cached too). Labels are unique per
-  org (`UNIQUE(org_id, label)`, migration 0009). Org slugs never change and orgs are never deleted, so hosts are
+  org (`UNIQUE(org_id, label)`, migration 0010). Org slugs never change and orgs are never deleted, so hosts are
   stable.
 - Label rules: slug syntax (`internal/slug.ValidateLabel`: 3–40, lowercase, no `--`), **no reserved list** (that
   guards names directly under `APPS_DOMAIN`, which only org slugs occupy). `config.AppHostProblem` refuses a host

@@ -16,8 +16,9 @@ type Kind string
 const (
 	// KindSecret is a static API key, PAT or bot token.
 	KindSecret Kind = "secret"
-	// KindOAuth2 is an authorization-code grant with refresh.
-	KindOAuth2 Kind = "oauth2"
+	// KindComposio is a Composio project API key; calls are pinned to
+	// Composio's API and act as a hoard-chosen user_id (composio.go).
+	KindComposio Kind = "composio"
 	// KindMCP is a remote MCP server (streamable HTTP). Not implemented yet:
 	// the schema, API and JS binding reserve it so it can land without a
 	// migration.
@@ -36,49 +37,38 @@ type AuthConfig struct {
 
 // connConfig is the non-secret config column.
 type connConfig struct {
-	Auth        *AuthConfig `json:"auth,omitempty"`
-	OAuthClient string      `json:"oauthClient,omitempty"`
-	Scopes      []string    `json:"scopes,omitempty"`
+	Auth *AuthConfig `json:"auth,omitempty"`
 }
 
 // credential is the sealed secret column.
 type credential struct {
-	Token        string `json:"token,omitempty"`
-	AccessToken  string `json:"accessToken,omitempty"`
-	RefreshToken string `json:"refreshToken,omitempty"`
-	TokenType    string `json:"tokenType,omitempty"`
-	ExpiresAt    int64  `json:"expiresAt,omitempty"`
+	Token string `json:"token,omitempty"`
 }
 
 // Connection is a stored credential as the API shows it: never the secret.
 type Connection struct {
-	ID          string      `json:"id"`
-	OrgID       string      `json:"orgId"`
-	Scope       Scope       `json:"scope"`
-	OwnerID     string      `json:"ownerId,omitempty"`
-	Name        string      `json:"name"`
-	Ref         string      `json:"ref"`
-	Kind        Kind        `json:"kind"`
-	BaseURL     string      `json:"baseUrl"`
-	Auth        *AuthConfig `json:"auth,omitempty"`
-	OAuthClient string      `json:"oauthClient,omitempty"`
-	Scopes      []string    `json:"scopes,omitempty"`
-	Status      string      `json:"status"`
-	LastError   string      `json:"lastError,omitempty"`
-	CreatedBy   string      `json:"createdBy"`
-	CreatedAt   int64       `json:"createdAt"`
-	UpdatedAt   int64       `json:"updatedAt"`
-	LastUsedAt  *int64      `json:"lastUsedAt"`
+	ID         string      `json:"id"`
+	OrgID      string      `json:"orgId"`
+	Scope      Scope       `json:"scope"`
+	OwnerID    string      `json:"ownerId,omitempty"`
+	Name       string      `json:"name"`
+	Ref        string      `json:"ref"`
+	Kind       Kind        `json:"kind"`
+	BaseURL    string      `json:"baseUrl"`
+	Auth       *AuthConfig `json:"auth,omitempty"`
+	Status     string      `json:"status"`
+	LastError  string      `json:"lastError,omitempty"`
+	CreatedBy  string      `json:"createdBy"`
+	CreatedAt  int64       `json:"createdAt"`
+	UpdatedAt  int64       `json:"updatedAt"`
+	LastUsedAt *int64      `json:"lastUsedAt"`
 
 	sealed string
 }
 
-// Connection statuses.
-const (
-	StatusReady   = "ready"
-	StatusPending = "pending" // OAuth not completed yet
-	StatusError   = "error"   // refresh failed or secret unreadable; reconnect
-)
+// StatusReady is the status of every connection: secret and composio
+// connections are usable as soon as they are stored.
+const StatusReady = "ready"
 
 const connCols = `id, org_id, owner_id, name, kind, base_url, config, secret, status, last_error, created_by, created_at, updated_at, last_used_at`
 
@@ -95,7 +85,7 @@ func scanConn(row interface{ Scan(...any) error }) (*Connection, error) {
 	}
 	var cc connConfig
 	_ = json.Unmarshal([]byte(cfg), &cc)
-	c.Auth, c.OAuthClient, c.Scopes = cc.Auth, cc.OAuthClient, cc.Scopes
+	c.Auth = cc.Auth
 	c.setRef()
 	return &c, nil
 }
@@ -110,7 +100,7 @@ func (c *Connection) setRef() {
 }
 
 func (c *Connection) configJSON() string {
-	b, _ := json.Marshal(connConfig{Auth: c.Auth, OAuthClient: c.OAuthClient, Scopes: c.Scopes})
+	b, _ := json.Marshal(connConfig{Auth: c.Auth})
 	return string(b)
 }
 
@@ -168,79 +158,6 @@ func listConns(ctx context.Context, q store.Q, orgID, ownerID string, all bool) 
 	out := []*Connection{}
 	for rows.Next() {
 		c, err := scanConn(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
-}
-
-// OAuthClient is an org's registered OAuth app, without its secret.
-type OAuthClient struct {
-	ID        string       `json:"id"`
-	OrgID     string       `json:"orgId"`
-	Name      string       `json:"name"`
-	Preset    string       `json:"preset,omitempty"`
-	AuthURL   string       `json:"authUrl"`
-	TokenURL  string       `json:"tokenUrl"`
-	BaseURL   string       `json:"baseUrl"`
-	Scopes    []string     `json:"scopes"`
-	Options   OAuthOptions `json:"options"`
-	ClientID  string       `json:"clientId"`
-	CreatedBy string       `json:"createdBy"`
-	CreatedAt int64        `json:"createdAt"`
-	UpdatedAt int64        `json:"updatedAt"`
-
-	sealedSecret string
-}
-
-const clientCols = `id, org_id, name, preset, auth_url, token_url, base_url, scopes, options, client_id, client_secret, created_by, created_at, updated_at`
-
-func scanClient(row interface{ Scan(...any) error }) (*OAuthClient, error) {
-	var c OAuthClient
-	var scopes, opts string
-	if err := row.Scan(&c.ID, &c.OrgID, &c.Name, &c.Preset, &c.AuthURL, &c.TokenURL, &c.BaseURL, &scopes, &opts,
-		&c.ClientID, &c.sealedSecret, &c.CreatedBy, &c.CreatedAt, &c.UpdatedAt); err != nil {
-		return nil, err
-	}
-	_ = json.Unmarshal([]byte(scopes), &c.Scopes)
-	_ = json.Unmarshal([]byte(opts), &c.Options)
-	if c.Scopes == nil {
-		c.Scopes = []string{}
-	}
-	return &c, nil
-}
-
-func upsertClient(ctx context.Context, q store.Q, c *OAuthClient) error {
-	scopes, _ := json.Marshal(c.Scopes)
-	opts, _ := json.Marshal(c.Options)
-	_, err := q.ExecContext(ctx, `INSERT INTO connector_oauth_clients (`+clientCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT (id) DO UPDATE SET auth_url = excluded.auth_url, token_url = excluded.token_url, base_url = excluded.base_url,
-			scopes = excluded.scopes, options = excluded.options, client_id = excluded.client_id,
-			client_secret = excluded.client_secret, updated_at = excluded.updated_at`,
-		c.ID, c.OrgID, c.Name, c.Preset, c.AuthURL, c.TokenURL, c.BaseURL, string(scopes), string(opts), c.ClientID,
-		c.sealedSecret, c.CreatedBy, c.CreatedAt, c.UpdatedAt)
-	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") {
-		return store.ErrConflict
-	}
-	return err
-}
-
-func clientByName(ctx context.Context, q store.Q, orgID, name string) (*OAuthClient, error) {
-	c, err := scanClient(q.QueryRowContext(ctx, `SELECT `+clientCols+` FROM connector_oauth_clients WHERE org_id = ? AND name = ?`, orgID, name))
-	return c, notFound(err)
-}
-
-func listClients(ctx context.Context, q store.Q, orgID string) ([]*OAuthClient, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+clientCols+` FROM connector_oauth_clients WHERE org_id = ? ORDER BY name`, orgID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := []*OAuthClient{}
-	for rows.Next() {
-		c, err := scanClient(rows)
 		if err != nil {
 			return nil, err
 		}

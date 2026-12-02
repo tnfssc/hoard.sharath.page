@@ -93,7 +93,7 @@ func newHarness(t *testing.T, driver string) *harness {
 	}
 	h := &harness{t: t, ctx: ctx, st: st, apps: appsSvc, signer: egress.NewSigner([]byte("k")), tokens: map[string]string{}}
 	h.svc = New(Options{
-		Store: st, Box: box, CallbackURL: "http://hoard.test/_hoard/api/v1/connectors/oauth/callback", Tokens: h.signer,
+		Store: st, Box: box, Tokens: h.signer,
 		AppPolicy: func(ctx context.Context, appID string) (string, json.RawMessage, error) {
 			site, err := appsSvc.SiteByID(ctx, appID)
 			if err != nil {

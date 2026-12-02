@@ -103,6 +103,7 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 		ln.Close()
 		return nil, err
 	}
+	gw.Viewers = conns
 	proxy := &egress.Proxy{Signer: signer, Internal: conns.WithInternal(gw.Internal()), OnUsage: gw.OnEgress}
 	d.loops.Go(func() {
 		if err := proxy.Serve(ln); err != nil && ctx.Err() == nil {

@@ -18,33 +18,27 @@ import { relativeTime } from "@hoard/ui/lib/format";
 import { humanError } from "@hoard/ui/lib/human-error";
 import { eq, useLiveQuery } from "@tanstack/react-db";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
 import { AppWindow, Plug } from "lucide-react";
-import { useCallback, useMemo } from "react";
+import { useMemo } from "react";
 import { toast } from "sonner";
 
 import { ConnectionsTable, useConnectionRights } from "@/components/connectors/connections-table";
 import { CreateConnectionDialog } from "@/components/connectors/create-connection-dialog";
-import { useOAuthReturn } from "@/components/connectors/use-oauth-return";
 import { DocsLink } from "@/components/docs-link";
 import { PageHeader } from "@/components/page-header";
 import { Section } from "@/components/section";
 import { ACCESS_DOCS_URL } from "@/lib/apps";
-import { parseOAuthReturn } from "@/lib/connectors";
 import { appSessionsQuery, hoard, meQuery } from "@/lib/hoard";
 import { useActiveMembership, useLive } from "@/lib/live";
 
 export const Route = createFileRoute("/app/account")({
-  validateSearch: parseOAuthReturn,
   component: Account,
 });
 
 function Account() {
   const me = useQuery(meQuery);
   const user = me.data?.user;
-  const navigate = useNavigate();
-  const clear = useCallback(() => void navigate({ to: ".", search: {}, replace: true }), [navigate]);
-  useOAuthReturn(Route.useSearch(), clear);
 
   return (
     <>

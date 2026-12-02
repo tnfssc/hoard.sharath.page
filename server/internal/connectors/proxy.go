@@ -191,65 +191,62 @@ type upstreamCall struct {
 	body    []byte
 }
 
-// do sends the call with the credential injected, refreshing and retrying
-// once when an OAuth token is rejected.
+// do sends the call with the credential injected.
 func (s *Service) do(ctx context.Context, c upstreamCall) (*http.Response, error) {
-	base, err := url.Parse(c.conn.BaseURL)
+	baseURL := c.conn.BaseURL
+	composio := c.conn.Kind == KindComposio
+	if composio {
+		baseURL = s.composioAPI() // pinned by config, whatever the row says
+	}
+	base, err := url.Parse(baseURL)
 	if err != nil {
 		return nil, err
 	}
-	cred, err := s.credential(ctx, c.conn, false)
+	cred, err := s.open(c.conn)
 	if err != nil {
 		return nil, err
 	}
 	ctx = context.WithValue(ctx, redirectKey{}, pinnedRedirects(base, c.binding))
-	for attempt := 0; ; attempt++ {
-		target := *base
-		target.Path = strings.TrimRight(base.Path, "/") + mustUnescape(c.path)
-		target.RawPath = strings.TrimRight(base.EscapedPath(), "/") + c.path
-		target.RawQuery = c.query
-		req, err := http.NewRequestWithContext(ctx, c.method, target.String(), bytes.NewReader(c.body))
-		if err != nil {
-			return nil, &callError{http.StatusBadRequest, "bad_request", "Could not build the upstream request: " + err.Error()}
-		}
-		if len(c.body) == 0 && (c.method == http.MethodGet || c.method == http.MethodHead) {
-			req.Body = nil
-		}
-		for k, vs := range c.header {
-			ck := http.CanonicalHeaderKey(k)
-			if dropRequest[ck] || strings.HasPrefix(ck, "X-Hoard-") {
-				continue
-			}
-			req.Header[ck] = vs
-		}
-		req.Header.Set("User-Agent", userAgent(req.Header.Get("User-Agent")))
-		s.injectAuth(req, c.conn, cred)
-		res, err := s.upstream.Do(req)
-		if err != nil {
-			var ce *callError
-			if errors.As(err, &ce) {
-				return nil, ce
-			}
-			if errors.Is(err, errBlockedAddr) {
-				return nil, &callError{http.StatusBadGateway, "upstream_blocked",
-					fmt.Sprintf("Connection %s points at a private or reserved address, which connectors may not reach.", c.conn.Ref)}
-			}
-			if ctx.Err() != nil {
-				return nil, &callError{http.StatusGatewayTimeout, "upstream_timeout", "The upstream API did not answer in time."}
-			}
-			return nil, &callError{http.StatusBadGateway, "upstream_unreachable",
-				fmt.Sprintf("Could not reach %s: %s", base.Host, scrubErr(err))}
-		}
-		if res.StatusCode == http.StatusUnauthorized && attempt == 0 && c.conn.Kind == KindOAuth2 && cred.RefreshToken != "" {
-			io.Copy(io.Discard, io.LimitReader(res.Body, 64<<10))
-			res.Body.Close()
-			if cred, err = s.credential(ctx, c.conn, true); err != nil {
-				return nil, err
-			}
+	target := *base
+	target.Path = strings.TrimRight(base.Path, "/") + mustUnescape(c.path)
+	target.RawPath = strings.TrimRight(base.EscapedPath(), "/") + c.path
+	target.RawQuery = c.query
+	req, err := http.NewRequestWithContext(ctx, c.method, target.String(), bytes.NewReader(c.body))
+	if err != nil {
+		return nil, &callError{http.StatusBadRequest, "bad_request", "Could not build the upstream request: " + err.Error()}
+	}
+	if len(c.body) == 0 && (c.method == http.MethodGet || c.method == http.MethodHead) {
+		req.Body = nil
+	}
+	for k, vs := range c.header {
+		ck := http.CanonicalHeaderKey(k)
+		if dropRequest[ck] || strings.HasPrefix(ck, "X-Hoard-") || (composio && composioDrop[ck]) {
 			continue
 		}
-		return res, nil
+		req.Header[ck] = vs
 	}
+	if composio && len(c.body) > 0 {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("User-Agent", userAgent(req.Header.Get("User-Agent")))
+	s.injectAuth(req, c.conn, cred)
+	res, err := s.upstream.Do(req)
+	if err != nil {
+		var ce *callError
+		if errors.As(err, &ce) {
+			return nil, ce
+		}
+		if errors.Is(err, errBlockedAddr) {
+			return nil, &callError{http.StatusBadGateway, "upstream_blocked",
+				fmt.Sprintf("Connection %s points at a private or reserved address, which connectors may not reach.", c.conn.Ref)}
+		}
+		if ctx.Err() != nil {
+			return nil, &callError{http.StatusGatewayTimeout, "upstream_timeout", "The upstream API did not answer in time."}
+		}
+		return nil, &callError{http.StatusBadGateway, "upstream_unreachable",
+			fmt.Sprintf("Could not reach %s: %s", base.Host, scrubErr(err))}
+	}
+	return res, nil
 }
 
 // userAgent drops edge-runtime's "(…; SupabaseEdgeRuntime/…; ref=…)" stamp,
@@ -278,12 +275,8 @@ func mustUnescape(p string) string {
 
 // injectAuth adds the credential to an upstream request.
 func (s *Service) injectAuth(req *http.Request, c *Connection, cred *credential) {
-	if c.Kind == KindOAuth2 {
-		typ := cred.TokenType
-		if typ == "" || strings.EqualFold(typ, "bearer") {
-			typ = "Bearer"
-		}
-		req.Header.Set("Authorization", typ+" "+cred.AccessToken)
+	if c.Kind == KindComposio {
+		req.Header.Set("X-Api-Key", cred.Token)
 		return
 	}
 	a := c.Auth
@@ -393,6 +386,25 @@ func (s *Service) call(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
+	if conn.Kind == KindComposio {
+		uid, err := s.composioUser(r, appID, deployID, b)
+		if err != nil {
+			return err
+		}
+		cc, err := vetComposio(r.Method, clean, q, body, uid)
+		if err != nil {
+			return err
+		}
+		q = cc.query
+		if cc.body != nil {
+			body = cc.body
+		}
+		if cc.account != "" {
+			if err := s.checkComposioAccount(ctx, conn, cc.account, uid); err != nil {
+				return err
+			}
+		}
+	}
 	res, err := s.do(ctx, upstreamCall{conn: conn, binding: b, method: r.Method, path: p, query: q, header: r.Header, body: body})
 	if err != nil {
 		s.meter(d, int64(len(body)))
@@ -465,14 +477,11 @@ func (s *Service) resolve(ctx context.Context, d *deploymentBindings, b *Binding
 		return nil, err
 	}
 	switch {
+	case b.As != "" && c.Kind != KindComposio:
+		return nil, &callError{http.StatusConflict, "connection_kind_mismatch",
+			fmt.Sprintf(`hoard.json gives %s "as": %q, which only composio connections take, but %s is now a %s connection. Fix hoard.json or the connection.`, b.Connection, b.As, c.Ref, c.Kind)}
 	case c.Kind == KindMCP:
 		return nil, &callError{http.StatusNotImplemented, "not_supported", "MCP connections aren't supported yet."}
-	case c.Status == StatusPending:
-		return nil, &callError{http.StatusConflict, "connection_not_ready",
-			fmt.Sprintf("Connection %s hasn't been authorized yet; its owner must finish connecting it.", c.Ref)}
-	case c.Status == StatusError:
-		return nil, &callError{http.StatusConflict, "connection_error",
-			fmt.Sprintf("Connection %s needs attention from its owner: %s", c.Ref, c.LastError)}
 	}
 	return c, nil
 }

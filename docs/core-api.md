@@ -98,6 +98,13 @@ public URL (`<label>.<org-slug>.<APPS_DOMAIN>`, empty when `APPS_DOMAIN` is unse
 Bundle errors: `400 invalid_bundle` (unsafe path, link, file/dir clash, no files), `413 too_large`,
 `400 invalid_path`, `403 quota_exceeded` (storage or app count).
 
+## Connectors
+
+`/connectors/connections[/{id}[/test]]` and `GET /apps/{id}/connectors`: stored credentials apps reach through
+`env.CONNECTORS` and `hoard.json`. Connection kinds: `secret` (API key or token, any HTTPS API) and `composio` (a
+Composio project API key; functions run Composio tools as the app or, with `"as": "viewer"`, as each signed-in
+visitor). Bodies, rules and errors: [connectors.md](connectors.md).
+
 ## Function logs
 
 Console output of an app's functions plus one record per invocation, recorded only while the app's
@@ -164,7 +171,6 @@ from the session or API key, exactly like the REST routes; nothing in the URL se
 | `usage_daily`      | member         | `appId/day` | `{appId, day, requests, staticRequests, wallMs, cpuMs, egressBytes, subrequests}`, last 31 UTC days                        |
 | `admin_apps`       | platform admin | `id`        | `apps` rows of every org (join `admin_orgs` on `orgId`)                                                                    |
 | `connections`      | member         | `id`        | connector `Connection` metadata + `ownerName`/`ownerEmail`: org ones and your own; admins also members' (never secrets)    |
-| `oauth_clients`    | member         | `id`        | the org's connector `OAuthClient`s (never the client secret)                                                               |
 
 Usage rows (`usage_daily`, `today` on apps) are announced at most once a minute per app and day (first change at
 once, the rest when the minute ends); counters themselves land every 5 s and REST reads are exact.

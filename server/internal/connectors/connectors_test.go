@@ -100,6 +100,7 @@ func TestParseManifest(t *testing.T) {
 		`{"connectors":{"x":{"connection":"org:github","allow":["GET /a/../b"]}}}`,
 		`{"connectors":{"x":{"connection":"org:github","allow":["GET /a?b=1"]}}}`,
 		`{"publicData":"yes"}`,
+		`{"connectors":{"x":{"connection":"org:composio","as":"owner"}}}`,
 	} {
 		if _, err := ParseManifest([]byte(bad)); err == nil {
 			t.Errorf("accepted %s", bad)
@@ -473,5 +474,24 @@ func TestAppConnectorsStatus(t *testing.T) {
 	}
 	if code, _ := h.api("usr_y", "GET", "/apps/app_nope/connectors", nil); code != 404 {
 		t.Fatalf("unknown app: %d", code)
+	}
+}
+
+// hoard no longer brokers OAuth: no oauth2 connections, no OAuth client or
+// callback routes, no OAuth tables.
+func TestNoOAuthBroker(t *testing.T) {
+	h := newHarness(t, db.DriverSQLite)
+	h.mustAPI("usr_a", "POST", "/connectors/connections", map[string]any{"name": "gh", "scope": "org", "kind": "oauth2"},
+		http.StatusBadRequest)
+	for _, p := range []string{"/connectors/presets", "/connectors/oauth-clients", "/connectors/oauth/callback"} {
+		if code, _ := h.api("usr_a", "GET", p, nil); code != http.StatusNotFound {
+			t.Errorf("GET %s: %d", p, code)
+		}
+	}
+	for _, tbl := range []string{"connector_oauth_clients", "connector_oauth_states"} {
+		var n int
+		if err := h.st.DB().QueryRow(`SELECT count(*) FROM sqlite_master WHERE name = ?`, tbl).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s still exists (%d, %v)", tbl, n, err)
+		}
 	}
 }

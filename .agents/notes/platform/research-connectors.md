@@ -5,6 +5,10 @@ description: Research (verified 2026-12-01) on app connectors — how Claude art
 
 # Connectors for platform apps: research and proposal
 
+> **Superseded in part (2026-12-02):** the user chose Composio for OAuth connectors and the self-built OAuth
+> broker was removed (`decision-composio-connectors.md`). Section 3's "Composio … not usable" reflected a
+> self-host-only constraint the user has since relaxed.
+
 Verified 2026-12-01 against vendor docs, specs and `gh` repo metadata. Claims marked *unverified* weren't
 confirmed from a primary source. The proposal at the end is the agent's; the user hasn't decided anything.
 

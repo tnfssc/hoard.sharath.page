@@ -20,7 +20,10 @@ description: Agent decision 2026-12-02 — hoard.json connectors schema, allow/r
   - An `*apps.UserError` aborts the deploy with a 400.
   - Connectors write one `deployment_connectors` row per deployment that declares connectors. A trigger on
     `deployments` delete removes it.
-- **Refs:** `org:<slug>` and `owner:<slug>`. `viewer:` gets an explicit "not supported yet" error.
+- **Refs:** `org:<slug>` and `owner:<slug>`. `viewer:` gets an error pointing at `"as": "viewer"`.
+- **`as`:** `"app"` | `"viewer"`, composio connections only (checked at deploy against the connection's kind,
+  and per call: `connection_kind_mismatch` if the connection was replaced by another kind). Picks Composio's
+  `user_id` (`decision-composio-connectors.md`).
 - **Allow rules:** `"METHOD /path"`, with method `*` allowed.
   - A path matches on segment boundaries; a trailing `*` makes it a raw prefix.
   - `GET` covers `HEAD`.

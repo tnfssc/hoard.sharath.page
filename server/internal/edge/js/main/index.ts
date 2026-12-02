@@ -92,6 +92,9 @@ Deno.serve(async (req: Request) => {
   // Set only when the app's function logs are on: the isolate tags console
   // lines with it (runtime.js), and the function can read it.
   const requestId = h.get("x-hoard-request-id") ?? "";
+  // Names the signed-in visitor for "as": "viewer" connectors while this
+  // request runs; runtime.js takes it off the request before user code.
+  const viewerToken = h.get("x-hoard-viewer-token") ?? "";
   let limits: { cpuSoftMs: number; cpuHardMs: number; memoryMb: number; workerTimeoutMs: number };
   try {
     limits = JSON.parse(h.get("x-hoard-limits") ?? "");
@@ -104,6 +107,7 @@ Deno.serve(async (req: Request) => {
   for (const [k, v] of h) if (!k.startsWith("x-hoard-")) headers.append(k, v);
   headers.delete("hoard-request-id");
   if (requestId) headers.set("hoard-request-id", requestId);
+  if (viewerToken) headers.set("x-hoard-viewer-token", viewerToken);
   const hasBody = req.method !== "GET" && req.method !== "HEAD";
   const inner = new Request(publicURL, { method: req.method, headers, body: hasBody ? req.body : null });
   EdgeRuntime.applySupabaseTag(req, inner);
