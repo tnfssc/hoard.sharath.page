@@ -132,6 +132,7 @@ Server settings are environment variables:
 | `HOARD_SECRET`                      | generated into `$DATA_DIR/hoard.secret`      | ≥ 32 chars; signs Access state cookies and identity JWTs                   |
 | `TRUSTED_PROXIES`                   | —                                            | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted (tunnels)      |
 | `CONNECTORS_ALLOW_PRIVATE`          | —                                            | `1` lets connectors reach private addresses; dev and tests only            |
+| `COMPOSIO_BASE_URL`                 | `https://backend.composio.dev`               | Composio API origin for `composio` connections; tests and relays only      |
 | `DEFAULT_QUOTA_STORAGE_BYTES`       | `1073741824`                                 | Per-org storage (active deployments + KV)                                  |
 | `DEFAULT_QUOTA_MAX_APPS`            | `10`                                         | Per-org app count                                                          |
 | `DEFAULT_QUOTA_FN_REQUESTS_PER_DAY` | `100000`                                     | Per-org function requests per UTC day                                      |

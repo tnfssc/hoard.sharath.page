@@ -10,6 +10,8 @@ the function's isolate. Source: `server/internal/connectors`.
 - **Connection:** a stored credential plus the API base URL it is valid for.
   - `secret`: an API key, personal access token, bot token or custom header (Linear API keys, GitHub PATs, Slack
     bot tokens, any REST API).
+  - `composio`: a [Composio](https://composio.dev) project API key. Composio holds the OAuth accounts (GitHub,
+    Slack, Gmail, …) and runs tools with them; see [Composio](#composio).
   - `oauth2`: authorization code + PKCE, with refresh, through an OAuth client that an org admin registered.
   - `mcp`: reserved for remote MCP servers. Not supported yet: creating one returns `501 not_supported`.
 - **Scope:** who a connection belongs to.
@@ -42,9 +44,10 @@ never serves it as a static file.
 | Key                 | Meaning                                                                                                                                                                                                                                                                                                                                                                                                         |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `connectors.<name>` | Binding name: a JS identifier, up to 32 bindings.                                                                                                                                                                                                                                                                                                                                                               |
-| `.connection`       | `org:<name>` or `owner:<name>` (`viewer:` is reserved, see "Not yet").                                                                                                                                                                                                                                                                                                                                          |
+| `.connection`       | `org:<name>` or `owner:<name>`. To act as each visitor, use a composio connection with `"as": "viewer"`.                                                                                                                                                                                                                                                                                                        |
 | `.allow`            | Optional rules `"METHOD /path"`. Method is `GET` `HEAD` `POST` `PUT` `PATCH` `DELETE` `OPTIONS` or `*`. A path matches itself and everything below it, on segment boundaries: `/repos` matches `/repos/a` but not `/repository`. A trailing `*` makes it a raw prefix: `/search*`. `GET` also allows `HEAD`. Without rules, every path is allowed.                                                              |
 | `.readOnly`         | Only `GET`/`HEAD`, except calls that match a rule naming their method explicitly. For example, `"POST /graphql"` keeps a read-only GraphQL binding usable; GraphQL mutations aren't detected.                                                                                                                                                                                                                   |
+| `.as`               | Composio connections only: `"app"` (default, one Composio user per app) or `"viewer"` (each signed-in visitor of a protected app). See [Composio](#composio).                                                                                                                                                                                                                                                   |
 | `publicData`        | Required (`true`) when the app has no access policy (`{"mode":"public"}`, the default) and declares connectors: anyone on the internet can read what the functions return. It is checked at deploy time **and** on every call, so switching a protected app to public later stops its connector calls until it is redeployed with the acknowledgement. Any policy mode other than `public` counts as protected. |
 
 Other top-level keys belong to other features and are ignored. Unknown keys inside a binding are rejected, to
@@ -54,7 +57,7 @@ catch typos.
 
 | Code                   | Cause                                                                                        |
 | ---------------------- | -------------------------------------------------------------------------------------------- |
-| `invalid_manifest`     | Bad JSON, bad names, bad refs or bad rules.                                                  |
+| `invalid_manifest`     | Bad JSON, bad names, bad refs or bad rules, or `as` on a non-composio connection.            |
 | `connection_not_found` | Lists the refs that don't exist. Owner refs are looked up in the deploying member's account. |
 | `public_data_required` | The app is public, declares connectors and has no `"publicData": true`.                      |
 
@@ -110,9 +113,86 @@ connection's own auth header.
 | `response_too_large`           | 502    | The response is over 10 MB (a declared length is refused; a streamed body is cut and the read fails). |
 | `request_too_large`            | 413    | The request body is over 10 MB.                                                                       |
 | `not_supported`                | 501    | MCP: `listTools()`/`callTool()` exist as a typed seam and always throw this for now.                  |
+| `viewer_required`              | 401    | Composio `"as": "viewer"` outside a signed-in visitor's request (public app, or after the response).  |
+| `not_found`                    | 404    | Composio: the connected account doesn't belong to this binding's user.                                |
+| `connection_kind_mismatch`     | 409    | `as` is set but the connection is no longer a composio connection.                                    |
+| `upstream_error`               | 502    | Composio failed while hoard checked who owns a connected account.                                     |
 
 **Metering:** each call that reaches the upstream counts as one subrequest in `usage_daily`. Bytes in both
 directions count as egress.
+
+## Composio
+
+hoard doesn't run OAuth sign-in itself. For OAuth APIs, bring a [Composio](https://composio.dev) project: Composio
+hosts the OAuth apps and stores the tokens; hoard stores only your Composio **project API key** and proxies
+functions' calls to Composio's API.
+
+Trade-off: Composio is a hosted service. Account tokens live there, not in hoard, and that part isn't
+self-hostable. On hosted hoard each org brings its own Composio key (hoard doesn't resell Composio). Plain
+`secret` connections stay the no-third-party path for API keys and bot tokens.
+
+**Setup:**
+
+1. Create a Composio project and copy its API key (Composio dashboard → project settings). Create an auth config
+   for each toolkit you need (Composio-managed or your own OAuth app) and note its id (`ac_…`).
+2. Store the key: Console → Connectors → New connection → Composio, or
+   `POST /connectors/connections {"name":"composio","scope":"org","kind":"composio","secret":"<key>"}`.
+   The base URL is pinned to `<COMPOSIO_BASE_URL>/api/v3.1` and the key is sent as `x-api-key`.
+3. Declare it in `hoard.json`:
+
+```json
+{ "connectors": { "composio": { "connection": "org:composio", "as": "viewer" } } }
+```
+
+**Who calls act as.** Composio scopes connected accounts by a `user_id`. hoard always sets it; whatever a function
+sends is replaced:
+
+| `as`            | `user_id`                         | Use                                                                |
+| --------------- | --------------------------------- | ------------------------------------------------------------------ |
+| `app` (default) | `hoard:app:<appId>`               | One shared identity per app (a team bot, an org dashboard).        |
+| `viewer`        | `hoard:app:<appId>:user:<userId>` | Each signed-in visitor of a protected app uses their own accounts. |
+
+User ids are scoped by app, so accounts a visitor connects through one app are never usable by another. A `viewer`
+binding only works while the function handles that visitor's request: the gateway hands the isolate a token for
+the request and revokes it when the response ends. Public apps have no visitors, so `viewer` calls there throw
+`viewer_required`.
+
+**Allowed endpoints** (paths relative to `/api/v3.1`; everything else throws `not_allowed`):
+
+| Call                                    | hoard does                                                                                                                                |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /tools`, `GET /tools/{slug}`       | Passes through (tool catalog).                                                                                                            |
+| `GET /toolkits`, `GET /toolkits/{slug}` | Passes through.                                                                                                                           |
+| `POST /tools/execute/{slug}`            | Sets `user_id`, drops `entity_id`. Refuses `connected_account_id`, `custom_auth_params`, `custom_connection_data`. `proxy` isn't allowed. |
+| `POST /connected_accounts/link`         | Sets `user_id`. Returns Composio's `{redirect_url, connected_account_id, …}`: send the visitor to `redirect_url` to connect.              |
+| `GET /connected_accounts`               | Forces `user_ids` to this binding's user.                                                                                                 |
+| `GET`/`DELETE /connected_accounts/{id}` | Only when Composio says the account belongs to this binding's user (`not_found` otherwise).                                               |
+
+`user_id`/`entity_id` query parameters are dropped from every call. `allow` and `readOnly` still apply on top (an
+execute is a `POST`, so a `readOnly` binding needs an explicit `"POST /tools/execute/..."` rule).
+
+```js
+export default async function (req, env) {
+  const c = env.CONNECTORS.composio;
+  const run = await c.fetch("/tools/execute/GITHUB_GET_THE_AUTHENTICATED_USER", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ arguments: {} }),
+  });
+  const out = await run.json(); // Composio's { successful, data, error }
+  if (out.successful) return Response.json(out.data);
+  // Not connected yet: hand the visitor a connect link.
+  const link = await c.fetch("/connected_accounts/link", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ auth_config_id: "ac_your_github_config", callback_url: new URL("/", req.url).href }),
+  });
+  return Response.json({ connect: (await link.json()).redirect_url }, { status: 409 });
+}
+```
+
+Not covered: Composio triggers, webhooks, MCP servers and sessions (tool router), and Composio's per-org rate limit
+(shared by every app using the key; hoard meters each call as a subrequest).
 
 ## How a call flows
 
@@ -126,6 +206,8 @@ directions count as egress.
    2. the deployment's recorded bindings
    3. the app's access policy (`publicData`)
    4. the path (normalized) and the allow rules
+   5. for composio connections: the endpoint allowlist and the `user_id` (from the viewer token for `"as":
+"viewer"`)
 4. Go resolves the connection, with ownership checks. It refreshes OAuth tokens that expire within a minute.
    On a `401` it refreshes once and retries.
 5. Go builds `baseUrl + path`, so the host can't change. Its HTTP client:
@@ -141,21 +223,21 @@ Functions still can't reach private addresses themselves: the egress proxy, `den
 Under `/_hoard/api/v1`. Auth is as in `core-api.md` (session + `X-Hoard-CSRF`, or `Authorization: Bearer hrd_…`).
 Responses never include secrets, tokens or client secrets.
 
-| Method & path                                 | Who                                 | Body → response                                                                                                                                                                                                                                                                                                                                                                         |
-| --------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /connectors/presets`                     | member                              | → `{presets, callbackUrl}` (github, slack, linear, google endpoints)                                                                                                                                                                                                                                                                                                                    |
-| `GET /connectors/oauth-clients`               | member                              | → `{oauthClients, callbackUrl}` (no secrets)                                                                                                                                                                                                                                                                                                                                            |
-| `PUT /connectors/oauth-clients/{name}`        | org admin                           | `{clientId, clientSecret, preset?, authUrl?, tokenUrl?, baseUrl?, scopes?, options?}` → `201`/`200 {oauthClient, callbackUrl}`. A name matching a preset uses that preset. On update, omitted fields (including the secret) are kept. `options`: `{scopeSeparator?, authParams?, tokenAuth?: "post"\|"basic"}`                                                                          |
-| `DELETE /connectors/oauth-clients/{name}`     | org admin                           | → `{ok}`                                                                                                                                                                                                                                                                                                                                                                                |
-| `GET /connectors/connections`                 | member                              | → `{connections}`: org connections plus your own. Admins see every member's too.                                                                                                                                                                                                                                                                                                        |
-| `POST /connectors/connections`                | member (`owner`), org admin (`org`) | see below → `201 {connection, authorizeUrl?}`                                                                                                                                                                                                                                                                                                                                           |
-| `GET /connectors/connections/{id}`            | can see                             | → `{connection}`                                                                                                                                                                                                                                                                                                                                                                        |
-| `PATCH /connectors/connections/{id}`          | manager                             | `{baseUrl?, auth?, secret?, scopes?}` → `{connection}`. A new `secret` resets the status to ready.                                                                                                                                                                                                                                                                                      |
-| `DELETE /connectors/connections/{id}`         | manager, or org admin               | → `{ok}`                                                                                                                                                                                                                                                                                                                                                                                |
-| `POST /connectors/connections/{id}/authorize` | manager                             | `{returnTo?}` → `{authorizeUrl}` (reconnect or re-consent)                                                                                                                                                                                                                                                                                                                              |
-| `POST /connectors/connections/{id}/test`      | manager                             | `{method?: GET\|HEAD\|POST, path?: "/"}` → `{ok, status?, error?, durationMs}`. Never returns the body.                                                                                                                                                                                                                                                                                 |
-| `GET /connectors/oauth/callback`              | the member who started              | Provider redirect target. Redirects to `returnTo?connection=…&status=connected\|error&error=…`, or answers with a plain-text page.                                                                                                                                                                                                                                                      |
-| `GET /apps/{id}/connectors`                   | member                              | → `{deploymentId, deployerId?, publicData, error?, bindings: [{name, connection, allow, readOnly, ok, connectionId?, status?, error?}]}`: the active deployment's bindings, resolved with the runtime's rules (ownership, departed deployer, status). `error` on the root is an app-wide failure (`public_data_not_acknowledged`); `connectionId` only when you may see the connection. |
+| Method & path                                 | Who                                 | Body → response                                                                                                                                                                                                                                                                                                                                                                              |
+| --------------------------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /connectors/presets`                     | member                              | → `{presets, callbackUrl}` (github, slack, linear, google endpoints)                                                                                                                                                                                                                                                                                                                         |
+| `GET /connectors/oauth-clients`               | member                              | → `{oauthClients, callbackUrl}` (no secrets)                                                                                                                                                                                                                                                                                                                                                 |
+| `PUT /connectors/oauth-clients/{name}`        | org admin                           | `{clientId, clientSecret, preset?, authUrl?, tokenUrl?, baseUrl?, scopes?, options?}` → `201`/`200 {oauthClient, callbackUrl}`. A name matching a preset uses that preset. On update, omitted fields (including the secret) are kept. `options`: `{scopeSeparator?, authParams?, tokenAuth?: "post"\|"basic"}`                                                                               |
+| `DELETE /connectors/oauth-clients/{name}`     | org admin                           | → `{ok}`                                                                                                                                                                                                                                                                                                                                                                                     |
+| `GET /connectors/connections`                 | member                              | → `{connections}`: org connections plus your own. Admins see every member's too.                                                                                                                                                                                                                                                                                                             |
+| `POST /connectors/connections`                | member (`owner`), org admin (`org`) | see below → `201 {connection, authorizeUrl?}`                                                                                                                                                                                                                                                                                                                                                |
+| `GET /connectors/connections/{id}`            | can see                             | → `{connection}`                                                                                                                                                                                                                                                                                                                                                                             |
+| `PATCH /connectors/connections/{id}`          | manager                             | `{baseUrl?, auth?, secret?, scopes?}` → `{connection}`. A new `secret` resets the status to ready.                                                                                                                                                                                                                                                                                           |
+| `DELETE /connectors/connections/{id}`         | manager, or org admin               | → `{ok}`                                                                                                                                                                                                                                                                                                                                                                                     |
+| `POST /connectors/connections/{id}/authorize` | manager                             | `{returnTo?}` → `{authorizeUrl}` (reconnect or re-consent)                                                                                                                                                                                                                                                                                                                                   |
+| `POST /connectors/connections/{id}/test`      | manager                             | `{method?: GET\|HEAD\|POST, path?: "/"}` → `{ok, status?, error?, durationMs}`. Never returns the body.                                                                                                                                                                                                                                                                                      |
+| `GET /connectors/oauth/callback`              | the member who started              | Provider redirect target. Redirects to `returnTo?connection=…&status=connected\|error&error=…`, or answers with a plain-text page.                                                                                                                                                                                                                                                           |
+| `GET /apps/{id}/connectors`                   | member                              | → `{deploymentId, deployerId?, publicData, error?, bindings: [{name, connection, allow, readOnly, as?, ok, connectionId?, status?, error?}]}`: the active deployment's bindings, resolved with the runtime's rules (ownership, departed deployer, status). `error` on the root is an app-wide failure (`public_data_not_acknowledged`); `connectionId` only when you may see the connection. |
 
 "Manager" means an org admin for `org` connections, or the owner for `owner` connections. Admins can delete
 members' connections but can't read or change their credentials. Members can't see each other's. Writes
@@ -169,6 +251,9 @@ Create bodies:
 {"name": "linear-main", "scope": "org", "kind": "secret", "baseUrl": "https://api.linear.app",
  "secret": "lin_api_…", "auth": {"type": "header", "header": "Authorization", "prefix": ""}}
 // auth.type: "bearer" | "header" ({header, prefix}) | "basic" ({username}; secret = password)
+
+// composio: only the project API key; baseUrl and auth are fixed (PATCH may only replace the secret)
+{"name": "composio", "scope": "org", "kind": "composio", "secret": "<Composio project API key>"}
 
 // oauth2: uses the org's OAuth client; baseUrl defaults to the client's
 {"name": "github", "scope": "owner", "kind": "oauth2", "oauthClient": "github",
@@ -212,10 +297,11 @@ Preset notes:
 
 ## Configuration
 
-| Env                        | Default                 |                                                                                                                                                                                                                                                    |
-| -------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `HOARD_SECRET`             | `DATA_DIR/hoard.secret` | At least 16 characters. Derives the encryption key. Back it up with the database.                                                                                                                                                                  |
-| `CONNECTORS_ALLOW_PRIVATE` | off                     | **Dev and tests only.** `1` lets connections use `http://` base URLs and reach loopback and private addresses (the e2e uses this for its fake upstream). In production it would let any org admin aim a credentialed proxy at hoard's own network. |
+| Env                        | Default                        |                                                                                                                                                                                                                                                    |
+| -------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `HOARD_SECRET`             | `DATA_DIR/hoard.secret`        | At least 16 characters. Derives the encryption key. Back it up with the database.                                                                                                                                                                  |
+| `CONNECTORS_ALLOW_PRIVATE` | off                            | **Dev and tests only.** `1` lets connections use `http://` base URLs and reach loopback and private addresses (the e2e uses this for its fake upstream). In production it would let any org admin aim a credentialed proxy at hoard's own network. |
+| `COMPOSIO_BASE_URL`        | `https://backend.composio.dev` | Origin every `composio` connection is pinned to (`/api/v3.1` is appended). Change it only for tests (a fake Composio) or a relay you run; a private address also needs `CONNECTORS_ALLOW_PRIVATE=1`.                                               |
 
 ## Tests
 
@@ -228,14 +314,18 @@ Preset notes:
   - the public-data rule
   - an OAuth flow against a fake provider (PKCE, state bound to the user, refresh on expiry and on 401, revoked
     refresh)
+  - Composio: the endpoint allowlist, forced `user_id` (app and viewer), viewer tokens bound to app, deployment
+    and request lifetime, other users' accounts refused (`composio_test.go`, fake Composio)
 - `scripts/e2e-connectors.sh` builds the real binary with edge-runtime, deploys a function that calls
   `env.CONNECTORS.demo.fetch("/me")` against a fake upstream on loopback, and asserts the upstream saw the
-  credential while the function never did.
+  credential while the function never did. It then points `COMPOSIO_BASE_URL` at a fake Composio and calls a
+  protected app as a signed-in visitor through the Access handshake (`as` app and viewer, connect link, refused
+  endpoints, viewer token hidden from the function).
 
 ## Not yet
 
-- **Viewer connections** (`viewer:`): each visitor's own account, with a consent page. They need Access to
-  expose viewer identity per request, and per-app origins.
+- **Consent for viewer bindings:** a visitor of a protected app is acted for without a hoard consent page;
+  Composio's connect link is the consent for each account.
 - **Remote MCP** (`kind: "mcp"`, `callTool`/`listTools`): the schema, API and JS seam are reserved.
 - **`env.AI`:** an org BYOK model key proxied the same way, with per-app budgets.
 - **Smarter limits:** per-connection rate limits, a per-invocation call cap, and GraphQL operation-type

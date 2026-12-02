@@ -95,6 +95,13 @@ public URL (`<label>.<APPS_DOMAIN>`, empty when `APPS_DOMAIN` is unset). The `ho
 Bundle errors: `400 invalid_bundle` (unsafe path, link, file/dir clash, no files), `413 too_large`,
 `400 invalid_path`, `403 quota_exceeded` (storage or app count).
 
+## Connectors
+
+`/connectors/connections[/{id}[/test]]` and `GET /apps/{id}/connectors`: stored credentials apps reach through
+`env.CONNECTORS` and `hoard.json`. Connection kinds: `secret` (API key or token, any HTTPS API) and `composio` (a
+Composio project API key; functions run Composio tools as the app or, with `"as": "viewer"`, as each signed-in
+visitor). Bodies, rules and errors: [connectors.md](connectors.md).
+
 ## Function logs
 
 Console output of an app's functions plus one record per invocation, recorded only while the app's

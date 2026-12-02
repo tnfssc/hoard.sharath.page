@@ -205,6 +205,7 @@ variable. Source of truth: `server/internal/config/` plus the few read in `cmd/h
 | `FN_WALL_TIMEOUT`          | `30s`                                                  | Wall-clock limit per invocation (1s–15m)                                                                       |
 | `EDGE_RUNTIME_BIN`         | embedded                                               | Path to an edge-runtime v1.80 binary, for builds without one embedded                                          |
 | `CONNECTORS_ALLOW_PRIVATE` | –                                                      | `1` lets connectors reach private addresses and plain http. Dev and tests only                                 |
+| `COMPOSIO_BASE_URL`        | `https://backend.composio.dev`                         | Composio API origin that `composio` connections are pinned to. Change only for tests or a relay you run        |
 
 ### Default org quotas
 

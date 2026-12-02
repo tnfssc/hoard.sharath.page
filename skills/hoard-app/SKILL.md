@@ -221,6 +221,43 @@ Public apps that declare connectors also need `"publicData": true` in `hoard.jso
 are listed in [docs/connectors.md](https://github.com/tnfssc/hoard.sharath.page/blob/develop/docs/connectors.md).
 Don't invent connection names: ask the user which connection to use.
 
+**Composio (GitHub, Slack, Gmail… through OAuth accounts).** hoard has no OAuth sign-in of its own. For OAuth APIs
+the user brings a [Composio](https://composio.dev) project: an org admin stores its API key as a `composio`
+connection, accounts are connected through Composio, and functions run Composio tools. Paths are relative to
+Composio's `/api/v3.1`; hoard adds the key and sets Composio's `user_id` itself. With `"as": "viewer"` (protected
+apps only) each signed-in visitor acts as themselves and connects their own accounts; without it the app has one
+shared identity.
+
+```json
+{ "connectors": { "composio": { "connection": "org:composio", "as": "viewer" } } }
+```
+
+```js
+export default async function (req, env) {
+  const c = env.CONNECTORS.composio;
+  const run = await c.fetch("/tools/execute/GITHUB_GET_THE_AUTHENTICATED_USER", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ arguments: {} }),
+  });
+  const out = await run.json(); // { successful, data, error }
+  if (out.successful) return Response.json(out.data);
+  // Not connected yet: send the visitor to a Composio connect link. auth_config_id ("ac_...") comes from the
+  // user's Composio dashboard; ask for it, don't guess.
+  const link = await c.fetch("/connected_accounts/link", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ auth_config_id: "ac_...", callback_url: new URL("/", req.url).href }),
+  });
+  return Response.json({ connect: (await link.json()).redirect_url }, { status: 409 });
+}
+```
+
+Allowed: `GET /tools`, `GET /tools/{slug}`, `GET /toolkits`, `GET /toolkits/{slug}`, `POST /tools/execute/{slug}`,
+`POST /connected_accounts/link`, `GET /connected_accounts`, `GET`/`DELETE /connected_accounts/{id}` (own accounts
+only). Anything else, `connected_account_id` in an execute body, or a `viewer` call outside a signed-in visitor's
+request throws `ConnectorError` (`not_allowed`, `viewer_required`).
+
 ## Worked example: todo list
 
 Copy these files as they are. They pass `hoard validate` and run on a real server.
