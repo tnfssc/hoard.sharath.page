@@ -7,7 +7,7 @@ description: Build and deploy a small web app (static HTML/CSS/JS plus JavaScrip
 
 A hoard app is a directory. Static files are served as they are; `api/**/*.js` files run as functions; each app gets
 its own key-value store (`env.KV`). You write the directory, run `hoard validate`, then `hoard deploy`. You get a URL
-like `https://todo.apps.example.com/`. Every deploy is kept, so a rollback is one command.
+like `https://todo.acme.apps.example.com/`. Every deploy is kept, so a rollback is one command.
 
 There is no build step on the server. If the user wants React/Vite/etc., build locally and deploy the output
 directory (`dist/`), with any functions copied into `dist/api/`.
@@ -73,9 +73,10 @@ todo/
 
 ### URLs
 
-The app is the whole origin of its own hostname (`<label>.<apps-domain>`), so both `/api/todos` and `api/todos`
+The app is the whole origin of its own hostname (`<label>.<org>.<apps-domain>`), so both `/api/todos` and `api/todos`
 work. `localStorage`, cookies and service workers belong to this app alone. The control plane's session cookie never
-reaches your app.
+reaches your app. Leave `Domain=` off your cookies: `Domain=<org>.<apps-domain>` would send them to every app of the
+org.
 
 ### Functions
 
@@ -83,7 +84,7 @@ Each function is an ES module whose default export handles a web-standard `Reque
 
 ```js
 export default async function (req, env, ctx) {
-  const url = new URL(req.url); // the public URL, e.g. https://todo.apps.example.com/api/todos?id=1
+  const url = new URL(req.url); // the public URL, e.g. https://todo.acme.apps.example.com/api/todos?id=1
   return Response.json({ hello: url.searchParams.get("name") ?? "world" });
 }
 ```
@@ -191,7 +192,7 @@ export default async function (req) {
 - **Testing a protected app from the shell** needs a hoard *user* sign-in (an API key can't open apps). Only do this
   with an account the user gave you for testing; otherwise ask them to check in their browser:
   ```bash
-  CTL=https://hoard.example.com; APP=https://todo.apps.example.com; JAR=$(mktemp)
+  CTL=https://hoard.example.com; APP=https://todo.acme.apps.example.com; JAR=$(mktemp)
   curl -fsS -c "$JAR" -b "$JAR" -H 'X-Hoard-CSRF: 1' -H 'content-type: application/json' \
     -d '{"email":"ana@example.com","password":"..."}' "$CTL/_hoard/api/v1/auth/sign-in" -o /dev/null
   curl -fsSL -c "$JAR" -b "$JAR" "$APP/" | head -c 200   # -L follows authorize -> callback -> page (3 redirects)
@@ -383,14 +384,15 @@ hoard deploy todo --app todo --create     # first deploy: creates the app "todo"
 - `deploy` validates again, packs the directory, uploads it and switches traffic to it in one step. It prints the
   URL and the function routes. It writes `todo/.hoard.json` (`{"app": "todo"}`, never deployed), so later deploys
   are just `hoard deploy todo`.
-- The label becomes the hostname: 3-40 characters, `a-z`, `0-9`, single hyphens, starting with a letter, unique on
-  the whole server. Without `--app`, `--create` picks a random label.
+- The label becomes the first part of the hostname, in front of the org's slug (`todo.acme.apps.example.com`): 3-40
+  characters, `a-z`, `0-9`, single hyphens, starting with a letter, unique within the org. Without `--app`,
+  `--create` picks a random label.
 
 Verify against the live app before telling the user it works. Use the URL `deploy` printed (also in `.hoard.json`
 and `hoard apps list`); don't build it yourself, the scheme, port and apps domain depend on the server:
 
 ```bash
-URL=https://todo.apps.example.com   # exactly what deploy printed, without the trailing slash
+URL=https://todo.acme.apps.example.com   # exactly what deploy printed, without the trailing slash
 curl -fsS "$URL/" | head -c 200
 curl -fsS -X POST "$URL/api/todos" -H 'content-type: application/json' -d '{"text":"try hoard"}'
 curl -fsS "$URL/api/todos"
@@ -432,7 +434,7 @@ hoard apps delete todo --yes                        # gone: files, deployments a
 | `ERROR ... [no_default_export]`                                                   | Function has no `export default`                                      | Add one; helpers must be imported by a function                                       |
 | `import_outside_app` on deploy or put, `ERROR ... [import_outside_app]`           | An import leaves the app (`../..` past the root, `/abs`, `file:`)     | Copy the file into the app and import it by relative path                             |
 | `no app "x" in this organization` (exit 5)                                        | First deploy                                                          | Add `--create`                                                                        |
-| `That label is taken. Pick another.` (exit 7)                                     | Labels are global                                                     | Choose another `--app` label                                                          |
+| `Your organization already has an app with that label.` (exit 7)                  | Labels are unique per org                                             | Choose another `--app` label                                                          |
 | `quota_exceeded` on deploy or `apps create` (exit 6)                              | Org storage or app count limit                                        | `hoard usage`; delete something or ask the admin                                      |
 | Browser: `No site is configured for this hostname.`                               | DNS/proxy sends the name to hoard, but it isn't under the apps domain | Use the URL deploy printed; the admin checks `APPS_DOMAIN`                            |
 | `No app is deployed at this address.` / `This app has no deployment yet.`         | Wrong label, deleted app, or never deployed                           | `hoard apps list`; deploy                                                             |
