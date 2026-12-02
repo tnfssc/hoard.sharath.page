@@ -71,7 +71,7 @@ ACME="$(free_port)"; ACME_MGMT="$(free_port)"; DNS="$(free_port)"; CHALL_MGMT="$
 
 # --- DNS: every name resolves to 127.0.0.1 (pebble-challtestsrv)
 "$BIN_DIR/pebble-challtestsrv" -dnsserver "127.0.0.1:$DNS" -management "127.0.0.1:$CHALL_MGMT" \
-  -http01 "" -https01 "" -tlsalpn01 "" -doh "" >"$WORK/challtestsrv.log" 2>&1 &
+  -defaultIPv6 "" -http01 "" -https01 "" -tlsalpn01 "" -doh "" >"$WORK/challtestsrv.log" 2>&1 &
 PIDS+=($!)
 wait_port "$CHALL_MGMT" || die "challtestsrv did not start"
 
@@ -121,10 +121,10 @@ grep -q "connected to relay" "$WORK/hoard.log" || die "hoard did not join the re
 for _ in $(seq 100); do grep -q "agent connected" "$WORK/relay.log" && break; sleep 0.1; done
 ok "hoard joined the relay over the control link"
 
-R=(curl -sS --cacert "$WORK/root.pem" --resolve "hoard.test:$PUB:127.0.0.1" --resolve "todo.hoard.test:$PUB:127.0.0.1")
+R=(curl -sS --cacert "$WORK/root.pem" --resolve "hoard.test:$PUB:127.0.0.1" --resolve "todo.acme.hoard.test:$PUB:127.0.0.1")
 CTL_URL="https://hoard.test:$PUB"
 API="$CTL_URL/_hoard/api/v1"
-APP="https://todo.hoard.test:$PUB"
+APP="https://todo.acme.hoard.test:$PUB"
 
 # The first handshake for a name triggers issuance. Retry while Pebble validates.
 for _ in $(seq 60); do "${R[@]}" -o /dev/null "$CTL_URL/healthz" 2>/dev/null && break; sleep 0.5; done
@@ -177,7 +177,7 @@ fi
 "${K[@]}" -X PUT "$API/apps/$APP_ID/access" -d '{"mode":"org"}' >/dev/null
 loc="$("${R[@]}" -o /dev/null -w '%{redirect_url}' "$APP/notes")"
 case "$loc" in
-  "$CTL_URL/_hoard/access/authorize?host=todo.hoard.test&state="*) ok "private app redirects anonymous visitors to the Access handshake" ;;
+  "$CTL_URL/_hoard/access/authorize?host=todo.acme.hoard.test&state="*) ok "private app redirects anonymous visitors to the Access handshake" ;;
   *) die "access redirect: $loc" ;;
 esac
 
