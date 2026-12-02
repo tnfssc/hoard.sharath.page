@@ -120,6 +120,11 @@ export function createHoardClient(options: ClientOptions = {}) {
         request<Me>("POST", "/auth/sign-up", body),
       signIn: (body: { email: string; password: string }) => request<Me>("POST", "/auth/sign-in", body),
       signOut: () => request<{ ok: true }>("POST", "/auth/sign-out"),
+      /** Always `{ok: true}` for a valid address; needs mail on the server (404 `mail_disabled` otherwise). */
+      forgotPassword: (email: string) => request<{ ok: true }>("POST", "/auth/password/forgot", { email }),
+      /** Sets the new password and signs the user out everywhere. Does not sign in. */
+      resetPassword: (body: { token: string; password: string }) =>
+        request<{ ok: true }>("POST", "/auth/password/reset", body),
     },
     setActiveOrg: (orgId: string) => request<Me>("PUT", "/me/active-org", { orgId }),
     orgs: {
@@ -134,8 +139,9 @@ export function createHoardClient(options: ClientOptions = {}) {
       setRole: (userId: string, role: Role) => request<TxResult>("PATCH", `/org/members/${enc(userId)}`, { role }),
       removeMember: (userId: string) => request<TxResult>("DELETE", `/org/members/${enc(userId)}`),
       invitations: () => request<{ invitations: Invitation[] }>("GET", "/org/invitations"),
+      /** `emailed` is true when SMTP sent the link; the link is returned either way. */
       invite: (body: { email: string; role: Role }) =>
-        request<{ invitation: Invitation } & TxResult>("POST", "/org/invitations", body),
+        request<{ invitation: Invitation; emailed: boolean } & TxResult>("POST", "/org/invitations", body),
       revokeInvitation: (id: string) => request<TxResult>("DELETE", `/org/invitations/${enc(id)}`),
       apiKeys: () => request<{ apiKeys: ApiKey[] }>("GET", "/org/api-keys"),
       createApiKey: (name: string) =>
@@ -225,6 +231,16 @@ export function createHoardClient(options: ClientOptions = {}) {
       users: () => request<{ users: AdminUser[] }>("GET", "/admin/users"),
       updateUser: (id: string, body: { banned?: boolean; banReason?: string; platformAdmin?: boolean }) =>
         request<{ ok: true } & TxResult>("PATCH", `/admin/users/${enc(id)}`, body),
+      /**
+       * A reset link for a user. deliver "email" mails it (no url back);
+       * "link" returns `url` for the admin to hand over. Default: email when mail is on.
+       */
+      issuePasswordReset: (id: string, deliver?: "email" | "link") =>
+        request<{ emailed: boolean; expiresAt: number; url?: string }>(
+          "POST",
+          `/admin/users/${enc(id)}/password-reset`,
+          deliver ? { deliver } : undefined,
+        ),
       orgs: () => request<{ orgs: AdminOrg[]; defaults: QuotaLimits }>("GET", "/admin/orgs"),
       setQuota: (orgId: string, overrides: QuotaOverrides) =>
         request<{ limits: QuotaLimits; overrides: QuotaOverrides } & TxResult>(
