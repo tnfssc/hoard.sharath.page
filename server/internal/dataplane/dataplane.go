@@ -49,7 +49,7 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 	}
 	signer := egress.NewSigner(key)
 	gw := &gateway.Gateway{Cfg: cfg, Signer: signer}
-	svc, err := apps.NewService(st, filepath.Join(cfg.DataDir, "apps"), cfg.QuotaDefaults, cfg.ReservedApp)
+	svc, err := apps.NewService(st, filepath.Join(cfg.DataDir, "apps"), cfg.QuotaDefaults, cfg.AppHostProblem)
 	if err != nil {
 		return nil, err
 	}

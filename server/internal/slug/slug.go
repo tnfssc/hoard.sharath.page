@@ -1,5 +1,6 @@
 // Package slug validates and derives the short names orgs and apps use in
-// hostnames (<app-label>.<org-slug>.<APPS_DOMAIN>). Rules match DNS labels
+// hostnames (<app-label>.<org-slug>.<APPS_DOMAIN>, or <app-label>--<org-slug>
+// with the flat scheme). Rules match DNS labels
 // (well under the 63-character limit) so both become hostname labels without
 // translation. The TypeScript copy in packages/sdk shares testdata/cases.json
 // with this package.
@@ -30,7 +31,8 @@ var (
 )
 
 // Validate returns nil when s is a usable org slug: a valid label that is not
-// reserved. Org slugs are DNS labels directly under APPS_DOMAIN.
+// reserved. With nested hosts, org slugs are DNS labels directly under
+// APPS_DOMAIN.
 func Validate(s string) error {
 	if err := ValidateLabel(s); err != nil {
 		return err
@@ -42,7 +44,7 @@ func Validate(s string) error {
 }
 
 // ValidateLabel returns nil when s is a usable app label. App labels sit
-// under their org's slug (<label>.<org>.<APPS_DOMAIN>), so they can't collide
+// next to their org's slug (<label>.<org> or <label>--<org>), so they can't collide
 // with control-plane names and skip the reserved list.
 func ValidateLabel(s string) error {
 	if len(s) < MinLen || len(s) > MaxLen {

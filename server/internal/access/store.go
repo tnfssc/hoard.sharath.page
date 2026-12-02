@@ -18,7 +18,7 @@ type AppSession struct {
 	ExpiresAt int64  `json:"expiresAt"`
 	IP        string `json:"ip"`
 	UserAgent string `json:"userAgent"`
-	// Filled for listings: the app's host (<label>.<org>.<APPS_DOMAIN>) and
+	// Filled for listings: the app's host (config.AppHost) and
 	// name; empty when the app was deleted.
 	AppHost string `json:"appHost,omitempty"`
 	AppName string `json:"appName,omitempty"`

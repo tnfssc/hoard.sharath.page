@@ -129,6 +129,19 @@ func TestOrgSlugSharingControlDomain(t *testing.T) {
 	}
 }
 
+// In the flat scheme orgs have no DNS name of their own, so "panel" is a fine
+// slug there, and the template joins label and org in one label.
+func TestFlatSchemeConfig(t *testing.T) {
+	srv := newTestServer(t, db.DriverSQLite, map[string]string{"BASE_URL": "http://panel.hoard.test", "APPS_DOMAIN": "hoard.test",
+		"HOSTNAME_SCHEME": "flat"})
+	c := newClient(t, srv)
+	if tmpl := c.must(200, "GET", "/config", nil)["appUrlTemplate"]; tmpl != "http://{label}--{org}.hoard.test/" {
+		t.Fatalf("appUrlTemplate: %v", tmpl)
+	}
+	c.must(201, "POST", "/auth/sign-up", map[string]string{"name": "A", "email": "a@x.io", "password": "password1"})
+	c.must(201, "POST", "/orgs", map[string]string{"name": "Panel"})
+}
+
 func platformFlow(t *testing.T, driver string) {
 	srv := newTestServer(t, driver, map[string]string{"BASE_URL": "http://hoard.test"})
 	alice := newClient(t, srv)

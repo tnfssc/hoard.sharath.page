@@ -9,6 +9,7 @@
 #
 #   scripts/e2e-dataplane.sh            # build + run
 #   KEEP=1 scripts/e2e-dataplane.sh     # leave the work dir for inspection
+#   HOSTNAME_SCHEME=flat scripts/e2e-dataplane.sh   # apps at <app>--<org>.hoard.localhost
 #   HOARD_BIN=dist/hoard-linux-amd64 scripts/e2e-dataplane.sh   # test a built binary
 #   HOARD_IMAGE=hoard:test scripts/e2e-dataplane.sh             # test a Docker image
 #
@@ -58,8 +59,13 @@ fi
 
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 APPS_DOMAIN=hoard.localhost
-OD="e2e-org.$APPS_DOMAIN"  # apps live at <app>.<org>.<APPS_DOMAIN>; the org created below is e2e-org
-HOARD_ENV=(PORT="$PORT" ADDR="127.0.0.1:$PORT" BASE_URL="http://localhost:$PORT" APPS_DOMAIN="$APPS_DOMAIN" FN_WALL_TIMEOUT=10s)
+SCHEME="${HOSTNAME_SCHEME:-nested}"
+# App host of <label> in the org created below (e2e-org), per hostname scheme.
+ah() { case "$SCHEME" in flat) echo "$1--e2e-org.$APPS_DOMAIN" ;; *) echo "$1.e2e-org.$APPS_DOMAIN" ;; esac; }
+# Names under APPS_DOMAIN that must not be apps: the other scheme's form, other orgs, deeper names.
+if [ "$SCHEME" = flat ]; then NOT_APPS=("e2e.e2e-org.$APPS_DOMAIN" "e2e-e2e-org.$APPS_DOMAIN" "e2e--other-org.$APPS_DOMAIN" "x.e2e--e2e-org.$APPS_DOMAIN")
+else NOT_APPS=("e2e--e2e-org.$APPS_DOMAIN" "e2e-org.$APPS_DOMAIN" "e2e.other-org.$APPS_DOMAIN" "x.e2e.e2e-org.$APPS_DOMAIN"); fi
+HOARD_ENV=(PORT="$PORT" ADDR="127.0.0.1:$PORT" BASE_URL="http://localhost:$PORT" APPS_DOMAIN="$APPS_DOMAIN" HOSTNAME_SCHEME="$SCHEME" FN_WALL_TIMEOUT=10s)
 if [ -n "${HOARD_IMAGE:-}" ]; then
   CONTAINER="hoard-e2e-$$"
   denv=()
@@ -176,7 +182,7 @@ tar -czf "$WORK/app.tar.gz" -C "$WORK" app
 # --- create app + deploy
 APP_JSON="$("${API[@]}" -X POST "$CTL/apps" -H 'Content-Type: application/json' -d '{"label":"e2e","name":"E2E app"}')"
 APP_ID="$(echo "$APP_JSON" | jq -r .app.id)"
-[ "$(echo "$APP_JSON" | jq -r .app.url)" = "http://e2e.$OD:$PORT/" ] || die "app url: $APP_JSON"
+[ "$(echo "$APP_JSON" | jq -r .app.url)" = "http://$(ah e2e):$PORT/" ] || die "app url: $APP_JSON"
 DEP1="$("${API[@]}" -X POST "$CTL/apps/$APP_ID/deployments" --data-binary @"$WORK/app.tar.gz" | jq -r .deployment.id)"
 case "$DEP1" in dep_*) ;; *) die "deploy: $DEP1" ;; esac
 ok "created app $APP_ID (label e2e), deployed $DEP1"
@@ -184,8 +190,8 @@ dup="$("${API[@]}" -o /dev/null -w '%{http_code}' -X POST "$CTL/apps" -H 'Conten
 [ "$dup" = 409 ] || die "duplicate label should be 409, got $dup"
 ok "duplicate label rejected (409)"
 
-APP=(curl -sS --resolve "e2e.$OD:$PORT:127.0.0.1")
-U="http://e2e.$OD:$PORT"
+APP=(curl -sS --resolve "$(ah e2e):$PORT:127.0.0.1")
+U="http://$(ah e2e):$PORT"
 
 # --- static
 body="$("${APP[@]}" "$U/")"
@@ -196,23 +202,23 @@ etag="$(echo "$hdrs" | grep -i '^etag:' | cut -d' ' -f2 | tr -d '\r')"
 [ -n "$etag" ] || die "no etag"
 code="$("${APP[@]}" -o /dev/null -w '%{http_code}' -H "If-None-Match: $etag" "$U/")"
 [ "$code" = 304 ] || die "etag revalidation gave $code"
-ok "static index.html served on e2e.$OD with no-cache + ETag (304 on revalidation)"
+ok "static index.html served on $(ah e2e) with no-cache + ETag (304 on revalidation)"
 code="$("${APP[@]}" -o /dev/null -w '%{http_code}' "$U/api/hello.js")"
 [ "$code" = 404 ] || die "api source should be 404, got $code"
 code="$("${APP[@]}" -o /dev/null -w '%{http_code}' "$U/../../etc/passwd" --path-as-is)"
 [ "$code" = 404 ] || [ "$code" = 400 ] || die "traversal gave $code"
-code="$(curl -sS -o /dev/null -w '%{http_code}' --resolve "nope.$OD:$PORT:127.0.0.1" "http://nope.$OD:$PORT/")"
+code="$(curl -sS -o /dev/null -w '%{http_code}' --resolve "$(ah nope):$PORT:127.0.0.1" "http://$(ah nope):$PORT/")"
 [ "$code" = 404 ] || die "unknown app host gave $code"
 code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Host: unknown.example" "http://127.0.0.1:$PORT/")"
 [ "$code" = 404 ] || die "unknown host gave $code"
 # Only <app>.<org>.<APPS_DOMAIN> is an app: not the flat label, the org's own name or another org.
-for h in "e2e.$APPS_DOMAIN" "$OD" "e2e.other-org.$APPS_DOMAIN" "x.e2e.$OD"; do
+for h in "${NOT_APPS[@]}"; do
   code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Host: $h:$PORT" "http://127.0.0.1:$PORT/")"
   [ "$code" = 404 ] || die "$h gave $code"
 done
 ok "api/ sources hidden, traversal, unknown hosts and non-app names under APPS_DOMAIN 404"
 # On-demand TLS check (what Caddy's ask calls, by IP): app hosts yes, anything else no.
-for pair in "e2e.$OD=200" "nope.$OD=404" "e2e.$APPS_DOMAIN=404" "$OD=404"; do
+for pair in "$(ah e2e)=200" "$(ah nope)=404" "${NOT_APPS[0]}=404" "${NOT_APPS[1]}=404"; do
   code="$(curl -sS -o /dev/null -w '%{http_code}' "http://127.0.0.1:$PORT/_hoard/tls/ask?domain=${pair%=*}")"
   [ "$code" = "${pair#*=}" ] || die "tls ask ${pair%=*} gave $code"
 done
@@ -350,8 +356,8 @@ case "$DEP_A" in dep_*) ;; *) die "deploy app A: $DEP_A" ;; esac
 A_DIR="$DATA/apps/$APP_A/deploys/$DEP_A"
 [ -f "$A_DIR/api/secret.js" ] || die "app A layout changed: $A_DIR"
 APP_B="$(newapp e2e-b)"
-B=(curl -sS --resolve "e2e-b.$OD:$PORT:127.0.0.1")
-UB="http://e2e-b.$OD:$PORT"
+B=(curl -sS --resolve "$(ah e2e-b):$PORT:127.0.0.1")
+UB="http://$(ah e2e-b):$PORT"
 
 # Deploy-time: the server refuses imports that leave the app, whatever the client.
 for spec in "../../../../$APP_A/deploys/$DEP_A/api/secret.js" "$A_DIR/lib/cfg.json" "/etc/os-release" "file://$A_DIR/api/secret.js" "./%2e%2e/%2e%2e/%2e%2e/%2e%2e/$APP_A/deploys/$DEP_A/api/secret.js"; do

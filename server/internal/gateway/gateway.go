@@ -60,9 +60,10 @@ func hostname(hostport string) string {
 	return strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
 }
 
-// Router sends app hosts (<label>.<org>.<APPS_DOMAIN>) to the data plane and
+// Router sends app hosts (config.ParseAppHost: <label>.<org>.<APPS_DOMAIN>, or
+// <label>--<org>.<APPS_DOMAIN> with HOSTNAME_SCHEME=flat) to the data plane and
 // the control host (or a bare IP, for direct access by address) to control.
-// Unknown names, including an org's own <org>.<APPS_DOMAIN>, get 404.
+// Unknown names, including names of the other scheme, get 404.
 func (g *Gateway) Router(control http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := hostname(r.Host)

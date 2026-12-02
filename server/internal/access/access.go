@@ -28,7 +28,7 @@ import (
 type App struct {
 	ID    string
 	OrgID string
-	// OrgSlug and Label make the app's host: <Label>.<OrgSlug>.<APPS_DOMAIN>.
+	// OrgSlug and Label make the app's host (config.AppHost).
 	OrgSlug string
 	Label   string
 	Name    string
@@ -58,7 +58,7 @@ type Options struct {
 	Store  *store.Store
 	Core   *api.Server
 	Secret []byte
-	// LookupHost finds the app served at <label>.<org>.<APPS_DOMAIN>;
+	// LookupHost finds the app with label in org (from config.ParseAppHost);
 	// store.ErrNotFound if none.
 	LookupHost func(ctx context.Context, label, org string) (App, error)
 }

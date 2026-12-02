@@ -35,8 +35,9 @@ type Service struct {
 	st       *store.Store
 	layout   Layout
 	defaults quota.Limits
-	// reserved returns true for app hosts that would be the control plane's.
-	reserved func(label, org string) bool
+	// hostProblem says why an app's host is unusable (config.AppHostProblem:
+	// the control plane's name, too long), or "".
+	hostProblem func(label, org string) string
 
 	locksMu sync.Mutex
 	locks   map[string]*sync.Mutex
@@ -65,14 +66,14 @@ type DeployHook func(ctx context.Context, tx store.Tx, d DeployCheck) error
 func (s *Service) OnDeploy(h DeployHook) { s.hooks = append(s.hooks, h) }
 
 // NewService creates the service; root is DATA_DIR/apps.
-func NewService(st *store.Store, root string, defaults quota.Limits, reserved func(label, org string) bool) (*Service, error) {
+func NewService(st *store.Store, root string, defaults quota.Limits, hostProblem func(label, org string) string) (*Service, error) {
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return nil, err
 	}
-	if reserved == nil {
-		reserved = func(string, string) bool { return false }
+	if hostProblem == nil {
+		hostProblem = func(string, string) string { return "" }
 	}
-	return &Service{st: st, layout: Layout{Root: root}, defaults: defaults, reserved: reserved,
+	return &Service{st: st, layout: Layout{Root: root}, defaults: defaults, hostProblem: hostProblem,
 		locks: map[string]*sync.Mutex{}, cache: newCache(), now: time.Now}, nil
 }
 
@@ -116,13 +117,13 @@ func userErr(code, format string, args ...any) error {
 }
 
 // ValidateLabel checks a requested app label, the first label of the app's
-// host <label>.<org>.<APPS_DOMAIN>.
+// host (config.AppHost: <label>.<org>.<APPS_DOMAIN> or <label>--<org>...).
 func (s *Service) ValidateLabel(label, org string) error {
 	if err := slug.ValidateLabel(label); err != nil {
 		return userErr("invalid_label", "Label: %s.", err.Error())
 	}
-	if s.reserved(label, org) {
-		return userErr("invalid_label", "Label: that name is reserved.")
+	if p := s.hostProblem(label, org); p != "" {
+		return userErr("invalid_label", "Label: %s.", p)
 	}
 	return nil
 }

@@ -29,7 +29,7 @@ type cacheEntry struct {
 
 type cache struct {
 	mu sync.Mutex
-	// byHost is keyed "<label>.<org>", the app host minus APPS_DOMAIN.
+	// byHost is keyed "<label>.<org>" whatever the hostname scheme.
 	byHost map[string]cacheEntry
 	byID   map[string]cacheEntry
 }
@@ -81,7 +81,8 @@ func (s *Service) site(a *App) *Site {
 	return st
 }
 
-// SiteByHost resolves the app served at <label>.<org>.<APPS_DOMAIN>.
+// SiteByHost resolves the app with label in the org with slug org (the two
+// parts of its host, see config.ParseAppHost).
 // store.ErrNotFound if unknown.
 func (s *Service) SiteByHost(ctx context.Context, label, org string) (*Site, error) {
 	key := hostKey(label, org)

@@ -160,7 +160,12 @@ func fixture(t *testing.T, driver string, limits quota.Limits) (*Service, *store
 	if _, err := st.Write(ctx, func(tx store.Tx) error { return store.CreateOrg(ctx, tx, org, "usr_1", "mem_1", 1) }); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(st, filepath.Join(dir, "apps"), limits, func(l, o string) bool { return l == "control" && o == "acme" })
+	svc, err := NewService(st, filepath.Join(dir, "apps"), limits, func(l, o string) string {
+		if l == "control" && o == "acme" {
+			return "that name is reserved"
+		}
+		return ""
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

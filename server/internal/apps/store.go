@@ -27,7 +27,7 @@ type App struct {
 	UpdatedAt   int64  `json:"updatedAt"`
 	URL         string `json:"url,omitempty"`
 	// OrgSlug is the owning org's slug, the second label of the app host
-	// (<label>.<org>.<APPS_DOMAIN>). Read from orgs, not stored on the app.
+	// (config.AppHost). Read from orgs, not stored on the app.
 	OrgSlug string `json:"-"`
 }
 
@@ -89,7 +89,7 @@ func appInOrg(ctx context.Context, q store.Q, orgID, id string) (*App, error) {
 	return a, notFound(err)
 }
 
-// appByHost finds the app served at <label>.<org>.<APPS_DOMAIN>.
+// appByHost finds the app with label in the org with slug org.
 func appByHost(ctx context.Context, q store.Q, label, org string) (*App, error) {
 	a, err := scanApp(q.QueryRowContext(ctx, selectApps+`WHERE orgs.slug = ? AND apps.label = ?`, org, label))
 	return a, notFound(err)

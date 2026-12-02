@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # End-to-end check of the access gateway: builds hoard (with the edge-runtime
 # when its blob is present), starts it on a temp DATA_DIR with the control
-# plane at hoard.localhost and apps at <app>.<org>.hoard.localhost, then drives the
+# plane at hoard.localhost and apps at <app>.<org>.hoard.localhost (or the flat
+# <app>--<org>.hoard.localhost), then drives the
 # handshake with curl cookie jars:
 #   anonymous → authorize → sign-in; A (org member) completes the flow and the
 #   function sees the identity header; B (outsider) gets the deny page; A's
@@ -10,6 +11,7 @@
 #
 #   scripts/e2e-access.sh            # build + run
 #   KEEP=1 scripts/e2e-access.sh     # leave the work dir (and print its path)
+#   HOSTNAME_SCHEME=flat scripts/e2e-access.sh   # apps at todo--acme.hoard.localhost
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -44,8 +46,14 @@ echo "functions: $FUNCTIONS"
 
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 CTL_HOST=hoard.localhost
-APP_HOST=todo.acme.hoard.localhost  # <app>.<org>.<APPS_DOMAIN>
-env -i PATH="$PATH" HOME="$WORK" PORT="$PORT" ADDR="127.0.0.1:$PORT" DATA_DIR="$DATA" \
+SCHEME="${HOSTNAME_SCHEME:-nested}"
+case "$SCHEME" in
+  nested) APP_HOST=todo.acme.hoard.localhost ;;  # <app>.<org>.<APPS_DOMAIN>
+  flat) APP_HOST=todo--acme.hoard.localhost ;;   # <app>--<org>.<APPS_DOMAIN>
+  *) die "HOSTNAME_SCHEME must be nested or flat" ;;
+esac
+echo "hostname scheme: $SCHEME ($APP_HOST)"
+env -i PATH="$PATH" HOME="$WORK" PORT="$PORT" ADDR="127.0.0.1:$PORT" DATA_DIR="$DATA" HOSTNAME_SCHEME="$SCHEME" \
   BASE_URL="http://$CTL_HOST:$PORT" APPS_DOMAIN=hoard.localhost FN_WALL_TIMEOUT=10s \
   "$WORK/hoard" serve >"$WORK/hoard.log" 2>&1 &
 HOARD_PID=$!
