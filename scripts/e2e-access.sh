@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end check of the access gateway: builds hoard (with the edge-runtime
 # when its blob is present), starts it on a temp DATA_DIR with the control
-# plane at hoard.localhost and apps at *.hoard.localhost, then drives the
+# plane at hoard.localhost and apps at <app>.<org>.hoard.localhost, then drives the
 # handshake with curl cookie jars:
 #   anonymous → authorize → sign-in; A (org member) completes the flow and the
 #   function sees the identity header; B (outsider) gets the deny page; A's
@@ -44,7 +44,7 @@ echo "functions: $FUNCTIONS"
 
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 CTL_HOST=hoard.localhost
-APP_HOST=todo.hoard.localhost
+APP_HOST=todo.acme.hoard.localhost  # <app>.<org>.<APPS_DOMAIN>
 env -i PATH="$PATH" HOME="$WORK" PORT="$PORT" ADDR="127.0.0.1:$PORT" DATA_DIR="$DATA" \
   BASE_URL="http://$CTL_HOST:$PORT" APPS_DOMAIN=hoard.localhost FN_WALL_TIMEOUT=10s \
   "$WORK/hoard" serve >"$WORK/hoard.log" 2>&1 &
@@ -136,7 +136,7 @@ else
 fi
 
 sessions="$(sess "$JAR_A" "$API/access/sessions")"
-[ "$(echo "$sessions" | jq -r '.sessions | length')" = 1 ] && [ "$(echo "$sessions" | jq -r '.sessions[0].appLabel')" = todo ] ||
+[ "$(echo "$sessions" | jq -r '.sessions | length')" = 1 ] && [ "$(echo "$sessions" | jq -r '.sessions[0].appHost')" = "$APP_HOST" ] ||
   die "sessions list: $sessions"
 ok "GET /access/sessions lists A's app session"
 

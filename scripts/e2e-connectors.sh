@@ -150,8 +150,8 @@ DEP="$(curl -sS -H "Authorization: Bearer $KEY" -X POST "$CTL/apps/$APP_ID/deplo
 case "$(echo "$DEP" | jq -r .deployment.id)" in dep_*) ;; *) die "deploy: $DEP" ;; esac
 ok "deployed app with hoard.json binding demo → org:demo"
 
-APP=(curl -sS --resolve "conn.$APPS_DOMAIN:$PORT:127.0.0.1")
-U="http://conn.$APPS_DOMAIN:$PORT"
+APP=(curl -sS --resolve "conn.e2e-org.$APPS_DOMAIN:$PORT:127.0.0.1")  # <app>.<org>.<APPS_DOMAIN>
+U="http://conn.e2e-org.$APPS_DOMAIN:$PORT"
 out="$("${APP[@]}" "$U/api/me")"
 echo "$out" | jq -e . >/dev/null || die "function: $out"
 [ "$(echo "$out" | jq -r .status)" = 200 ] || die "status: $out"

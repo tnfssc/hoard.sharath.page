@@ -58,6 +58,7 @@ fi
 
 PORT="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
 APPS_DOMAIN=hoard.localhost
+OD="e2e-org.$APPS_DOMAIN"  # apps live at <app>.<org>.<APPS_DOMAIN>; the org created below is e2e-org
 HOARD_ENV=(PORT="$PORT" ADDR="127.0.0.1:$PORT" BASE_URL="http://localhost:$PORT" APPS_DOMAIN="$APPS_DOMAIN" FN_WALL_TIMEOUT=10s)
 if [ -n "${HOARD_IMAGE:-}" ]; then
   CONTAINER="hoard-e2e-$$"
@@ -139,9 +140,9 @@ export default async function () {
     tryIt("fetch 127.0.0.1", async () => { const r = await fetch("http://127.0.0.1:" + PORT_PLACEHOLDER + "/healthz"); if (r.status === 403) throw new Error("proxy 403 " + (await r.text())); return r.status; }),
     tryIt("fetch [::ffff:127.0.0.1]", async () => { const r = await fetch("http://[::ffff:127.0.0.1]:" + PORT_PLACEHOLDER + "/healthz"); if (r.status === 403) throw new Error("proxy 403"); return r.status; }),
     tryIt("fetch metadata", async () => { const r = await fetch("http://169.254.169.254/latest/meta-data/"); if (r.status === 403) throw new Error("proxy 403"); return r.status; }),
-    tryIt("fetch name->loopback", async () => { const r = await fetch("http://e2e.hoard.localhost:" + PORT_PLACEHOLDER + "/"); if (r.status === 403) throw new Error("proxy 403"); return r.status; }),
+    tryIt("fetch name->loopback", async () => { const r = await fetch("http://e2e.e2e-org.hoard.localhost:" + PORT_PLACEHOLDER + "/"); if (r.status === 403) throw new Error("proxy 403"); return r.status; }),
     tryIt("https 10.0.0.1", async () => (await fetch("https://10.0.0.1/")).status),
-    tryIt("Deno.connect", async () => { const c = await Deno.connect({ hostname: "e2e.hoard.localhost", port: PORT_PLACEHOLDER }); c.close(); return "connected"; }),
+    tryIt("Deno.connect", async () => { const c = await Deno.connect({ hostname: "e2e.e2e-org.hoard.localhost", port: PORT_PLACEHOLDER }); c.close(); return "connected"; }),
     tryIt("Deno.createHttpClient", async () => { const c = Deno.createHttpClient({}); return typeof c; }),
   ]));
   return Response.json(results);
@@ -175,7 +176,7 @@ tar -czf "$WORK/app.tar.gz" -C "$WORK" app
 # --- create app + deploy
 APP_JSON="$("${API[@]}" -X POST "$CTL/apps" -H 'Content-Type: application/json' -d '{"label":"e2e","name":"E2E app"}')"
 APP_ID="$(echo "$APP_JSON" | jq -r .app.id)"
-[ "$(echo "$APP_JSON" | jq -r .app.url)" = "http://e2e.$APPS_DOMAIN:$PORT/" ] || die "app url: $APP_JSON"
+[ "$(echo "$APP_JSON" | jq -r .app.url)" = "http://e2e.$OD:$PORT/" ] || die "app url: $APP_JSON"
 DEP1="$("${API[@]}" -X POST "$CTL/apps/$APP_ID/deployments" --data-binary @"$WORK/app.tar.gz" | jq -r .deployment.id)"
 case "$DEP1" in dep_*) ;; *) die "deploy: $DEP1" ;; esac
 ok "created app $APP_ID (label e2e), deployed $DEP1"
@@ -183,8 +184,8 @@ dup="$("${API[@]}" -o /dev/null -w '%{http_code}' -X POST "$CTL/apps" -H 'Conten
 [ "$dup" = 409 ] || die "duplicate label should be 409, got $dup"
 ok "duplicate label rejected (409)"
 
-APP=(curl -sS --resolve "e2e.$APPS_DOMAIN:$PORT:127.0.0.1")
-U="http://e2e.$APPS_DOMAIN:$PORT"
+APP=(curl -sS --resolve "e2e.$OD:$PORT:127.0.0.1")
+U="http://e2e.$OD:$PORT"
 
 # --- static
 body="$("${APP[@]}" "$U/")"
@@ -195,16 +196,21 @@ etag="$(echo "$hdrs" | grep -i '^etag:' | cut -d' ' -f2 | tr -d '\r')"
 [ -n "$etag" ] || die "no etag"
 code="$("${APP[@]}" -o /dev/null -w '%{http_code}' -H "If-None-Match: $etag" "$U/")"
 [ "$code" = 304 ] || die "etag revalidation gave $code"
-ok "static index.html served on e2e.$APPS_DOMAIN with no-cache + ETag (304 on revalidation)"
+ok "static index.html served on e2e.$OD with no-cache + ETag (304 on revalidation)"
 code="$("${APP[@]}" -o /dev/null -w '%{http_code}' "$U/api/hello.js")"
 [ "$code" = 404 ] || die "api source should be 404, got $code"
 code="$("${APP[@]}" -o /dev/null -w '%{http_code}' "$U/../../etc/passwd" --path-as-is)"
 [ "$code" = 404 ] || [ "$code" = 400 ] || die "traversal gave $code"
-code="$(curl -sS -o /dev/null -w '%{http_code}' --resolve "nope.$APPS_DOMAIN:$PORT:127.0.0.1" "http://nope.$APPS_DOMAIN:$PORT/")"
+code="$(curl -sS -o /dev/null -w '%{http_code}' --resolve "nope.$OD:$PORT:127.0.0.1" "http://nope.$OD:$PORT/")"
 [ "$code" = 404 ] || die "unknown app host gave $code"
 code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Host: unknown.example" "http://127.0.0.1:$PORT/")"
 [ "$code" = 404 ] || die "unknown host gave $code"
-ok "api/ sources hidden, traversal and unknown hosts 404"
+# Only <app>.<org>.<APPS_DOMAIN> is an app: not the flat label, the org's own name or another org.
+for h in "e2e.$APPS_DOMAIN" "$OD" "e2e.other-org.$APPS_DOMAIN" "x.e2e.$OD"; do
+  code="$(curl -sS -o /dev/null -w '%{http_code}' -H "Host: $h:$PORT" "http://127.0.0.1:$PORT/")"
+  [ "$code" = 404 ] || die "$h gave $code"
+done
+ok "api/ sources hidden, traversal, unknown hosts and non-app names under APPS_DOMAIN 404"
 
 # --- functions
 t0=$(date +%s%N)
@@ -338,8 +344,8 @@ case "$DEP_A" in dep_*) ;; *) die "deploy app A: $DEP_A" ;; esac
 A_DIR="$DATA/apps/$APP_A/deploys/$DEP_A"
 [ -f "$A_DIR/api/secret.js" ] || die "app A layout changed: $A_DIR"
 APP_B="$(newapp e2e-b)"
-B=(curl -sS --resolve "e2e-b.$APPS_DOMAIN:$PORT:127.0.0.1")
-UB="http://e2e-b.$APPS_DOMAIN:$PORT"
+B=(curl -sS --resolve "e2e-b.$OD:$PORT:127.0.0.1")
+UB="http://e2e-b.$OD:$PORT"
 
 # Deploy-time: the server refuses imports that leave the app, whatever the client.
 for spec in "../../../../$APP_A/deploys/$DEP_A/api/secret.js" "$A_DIR/lib/cfg.json" "/etc/os-release" "file://$A_DIR/api/secret.js" "./%2e%2e/%2e%2e/%2e%2e/%2e%2e/$APP_A/deploys/$DEP_A/api/secret.js"; do
