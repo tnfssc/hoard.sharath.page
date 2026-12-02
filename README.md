@@ -37,7 +37,7 @@ pnpm build                               # panels -> embedded -> dist/hoard
 ```
 
 Open http://localhost:3000 and create an account: **the first account becomes the platform admin.** Apps are served
-at `http://<label>.hoard.localhost:3000/` (browsers and curl resolve `*.localhost` to your machine).
+at `http://<label>.<org>.hoard.localhost:3000/` (browsers and curl resolve `*.localhost` to your machine).
 
 Without `-tags edgeruntime` the binary still serves the panels and static apps, but functions answer
 `503 functions_unavailable` (or set `EDGE_RUNTIME_BIN` to an edge-runtime v1.80.0 binary). Functions need Linux
@@ -61,7 +61,8 @@ Hoard needs two kinds of hostnames: the control plane (console, admin, API) and 
 
 ```sh
 BASE_URL=https://hoard.example.com      # control plane
-APPS_DOMAIN=example-apps.com            # apps at https://<label>.example-apps.com/
+APPS_DOMAIN=example-apps.com            # apps at https://<label>.<org>.example-apps.com/
+HOSTNAME_SCHEME=flat                    # free plan: https://<label>--<org>.example-apps.com/
 ```
 
 `~/.cloudflared/config.yml`:
@@ -80,9 +81,15 @@ ingress:
 DNS: proxied CNAMEs `hoard` and `*` pointing at `<tunnel-id>.cfargotunnel.com` (`cloudflared tunnel route dns
 <tunnel> hoard.example.com`, and the wildcard in the dashboard). Things to know:
 
-- Cloudflare's free certificate covers one level of subdomain, so put apps directly under a zone (`*.example-apps.com`
-  or `*.example.com`), not `*.apps.example.com`, unless you pay for Advanced Certificate Manager.
-- A separate registrable domain for apps (as above) keeps tenant apps from sharing a site with the console.
+- **Free plan: set `HOSTNAME_SCHEME=flat`.** Apps then live one level below the zone (`todo--acme.example-apps.com`),
+  which Cloudflare's free certificate covers; nothing to do per org.
+- **Default nested hosts** (`todo.acme.example-apps.com`) are two levels deep: they need Advanced Certificate Manager
+  ($10/month per zone) and one certificate order per org (`*.<org>.example-apps.com`). Steps:
+  [docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md#3-certificates-for-org-hostnames).
+- Without Cloudflare, put Caddy with on-demand TLS in front (either scheme, no per-org work):
+  [docs/deploy.md](docs/deploy.md#tls).
+- Console and apps may share a domain (`hoard.example.com` + `*.acme.example.com`); a separate apps domain keeps
+  tenant apps from sharing a site with the console.
 - Cloudflare limits request bodies to 100 MB on Free/Pro; hoard's upload limit matches.
 
 ## Deploy an app
@@ -122,7 +129,8 @@ Server settings are environment variables:
 | `PORT` / `ADDR`                     | `3000` / `:$PORT`                            | Listen address                                                             |
 | `BASE_URL`                          | `http://localhost:$PORT`                     | Public URL of the control plane: links, cookie security (https → Secure)   |
 | `CONTROL_HOST`                      | `BASE_URL`'s host                            | Hostname that serves console, admin and API                                |
-| `APPS_DOMAIN`                       | `hoard.localhost` for a localhost `BASE_URL` | Apps are served at `<label>.<APPS_DOMAIN>`; empty turns app hosting off    |
+| `APPS_DOMAIN`                       | `hoard.localhost` for a localhost `BASE_URL` | Apps are served at `<label>.<org>.<APPS_DOMAIN>`; empty turns hosting off |
+| `HOSTNAME_SCHEME` | `nested` | `nested` or `flat` (`<label>--<org>.<APPS_DOMAIN>`, one level: free Cloudflare certificate) |
 | `DATA_DIR`                          | `./data` (`/data` in Docker)                 | Database, app files, runtime cache                                         |
 | `DATABASE_URL`                      | `file:$DATA_DIR/hoard.db`                    | Local database file                                                        |
 | `DB_DRIVER`                         | `turso`                                      | `turso` (Turso engine) or `sqlite` (modernc, pure Go); same file format    |

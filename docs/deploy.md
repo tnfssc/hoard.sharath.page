@@ -2,8 +2,7 @@
 
 hoard is one binary. It serves the console, the admin panel, the core API, tenant apps and their functions, and it
 keeps everything in one data directory. The Docker image only wraps that binary. hoard speaks plain HTTP, so put
-something that terminates TLS in front of it. The recommended setup is a Cloudflare Tunnel
-([cloudflare-tunnel.md](cloudflare-tunnel.md)); Caddy or another reverse proxy also works.
+something that terminates TLS in front of it: a Cloudflare Tunnel or Caddy on the same host ([TLS](#tls)).
 
 ## What you need
 
@@ -131,6 +130,87 @@ docker compose --profile tunnel up -d   # also runs cloudflared, see cloudflare-
 - A bind-mounted data dir must be writable by uid 65532 (`chown -R 65532:65532 ./data`), or run with
   `--user` set to the directory's owner.
 
+## TLS
+
+hoard serves the control plane at `BASE_URL`'s host and apps under `APPS_DOMAIN`, with the app's label and its org's
+slug in the hostname. `HOSTNAME_SCHEME` picks the layout:
+
+| `HOSTNAME_SCHEME`  | App host                      | Certificates needed                                                        |
+| ------------------ | ----------------------------- | -------------------------------------------------------------------------- |
+| `nested` (default) | `todo.acme.example-apps.com`  | `*.<org>.<APPS_DOMAIN>` per org (a wildcard covers one level), or per host |
+| `flat`             | `todo--acme.example-apps.com` | one `*.<APPS_DOMAIN>` for everything                                       |
+
+Flat exists so a free-plan Cloudflare Tunnel works: one level below a zone apex is what Cloudflare's free certificate
+covers. Flat joins label and slug with `--` (never part of either), and the pair must fit one 63-character DNS label.
+Pick a scheme before users create apps; switching changes every app URL.
+
+The console and the apps may share a registrable domain (`hoard.example.com` with `APPS_DOMAIN=example.com`); with
+nested hosts, hoard then refuses org slugs that would be the control host's own name. A separate apps domain keeps
+tenant JavaScript on another site and is still the safer choice.
+
+Supported TLS paths:
+
+|            | Cloudflare Tunnel, flat                      | Cloudflare Tunnel, nested                                                     | Caddy with on-demand TLS (either scheme)                            |
+| ---------- | -------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Open ports | none                                         | none                                                                          | 80 and 443 on the host                                              |
+| Cost       | free (Universal SSL)                         | $10/month per apps zone (Advanced Certificate Manager)                        | free (Let's Encrypt)                                                |
+| New org    | nothing                                      | order one certificate for `*.<org>.<APPS_DOMAIN>` (manual/API)                | nothing                                                             |
+| New app    | nothing                                      | nothing                                                                       | first visit gets a certificate (a second or two)                    |
+| Limits     | `APPS_DOMAIN` must be a zone apex            | certificate packs per zone (unverified for non-Enterprise)                    | Let's Encrypt: 50 new certificates per registered domain per 7 days |
+| Guide      | [cloudflare-tunnel.md](cloudflare-tunnel.md) | [cloudflare-tunnel.md](cloudflare-tunnel.md#3-certificates-for-org-hostnames) | below                                                               |
+
+### Caddy with on-demand TLS
+
+Caddy runs next to hoard, gets a certificate for each hostname on its first TLS handshake (HTTP-01 or TLS-ALPN-01,
+so no DNS API), and asks hoard first. hoard's `GET /_hoard/tls/ask?domain=<host>` answers 200 for the control host
+and for hosts of existing apps, 404 for anything else, so random SNI or someone else's DNS pointed at the server
+can't spend your Let's Encrypt limits. Apps get a certificate before their first deploy.
+
+```caddyfile
+{
+	email you@example.com
+	on_demand_tls {
+		ask http://127.0.0.1:3000/_hoard/tls/ask
+	}
+}
+
+https:// {
+	tls {
+		on_demand
+	}
+	reverse_proxy 127.0.0.1:3000
+}
+```
+
+```ini
+BASE_URL=https://hoard.example.com
+APPS_DOMAIN=example-apps.com
+ADDR=127.0.0.1:3000
+TRUSTED_PROXIES=127.0.0.1,::1
+```
+
+- DNS: `hoard.example.com` and a wildcard `*.example-apps.com` (A/AAAA to the server, not proxied by a CDN). A
+  DNS wildcard matches every depth, so nested `todo.acme.example-apps.com` resolves with no per-org record.
+- The ask URL uses `127.0.0.1`: hoard serves requests addressed to a bare IP as the control plane. Caddy passes the
+  original `Host` and sets `X-Forwarded-Proto`, which hoard believes from `TRUSTED_PROXIES`.
+- Checked on 2026-12-02 with Caddy 2.11 (`local_certs` instead of Let's Encrypt): the control host and
+  `todo.acme.hoard.localhost` got certificates on demand (SAN = exact host), an unknown app host got none.
+- **Rate limits.** Every app host is its own certificate, and Let's Encrypt allows 50 new certificates per
+  registered domain per 7 days, refilled gradually; renewals don't count. That is roughly 7 new apps a day across
+  all orgs. If you need more, give Caddy a DNS provider module (an `xcaddy` build with a
+  [caddy-dns](https://github.com/caddy-dns) plugin) and wildcard site blocks: with flat hosts one
+  `*.example-apps.com` certificate serves every app; with nested hosts it takes a `*.<org>.example-apps.com` block
+  per org, so the Caddyfile changes when an org is created.
+- hoard itself doesn't listen on 443 or speak ACME; Caddy is the TLS terminator. With Docker, run `caddy:2` with
+  host networking next to hoard's loopback port. The ask request must reach hoard by IP address (or with
+  `CONTROL_HOST` as its Host): hoard answers 404 to unknown names such as a compose service name.
+
+### Any other proxy
+
+Anything that terminates TLS and forwards the original `Host` works. Give it certificates for `BASE_URL`'s host and
+the app hosts (flat: `*.<APPS_DOMAIN>`; nested: `*.<org>.<APPS_DOMAIN>` for every org), and list its address in
+`TRUSTED_PROXIES`.
+
 ## Data directory and backups
 
 Everything lives in `DATA_DIR` (`/data` in the image):
@@ -198,7 +278,8 @@ variable. Source of truth: `server/internal/config/` plus the few read in `cmd/h
 
 | Variable                   | Default                                                | Meaning                                                                                                        |
 | -------------------------- | ------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `APPS_DOMAIN`              | `hoard.localhost` for a localhost `BASE_URL`, else off | Apps are served at `<label>.<APPS_DOMAIN>`. Empty turns app hosting off                                        |
+| `APPS_DOMAIN`              | `hoard.localhost` for a localhost `BASE_URL`, else off | Parent of app hosts (see `HOSTNAME_SCHEME`). Empty turns app hosting off                                       |
+| `HOSTNAME_SCHEME`          | `nested`                                               | `nested`: apps at `<label>.<org>.<APPS_DOMAIN>`; `flat`: `<label>--<org>.<APPS_DOMAIN>` ([TLS](#tls))          |
 | `CONTROL_HOST`             | `BASE_URL`'s hostname                                  | Hostname of the console and API. Other hosts that aren't apps get 404 (bare IPs reach the console)             |
 | `FN_SANDBOX`               | `required`                                             | `required`: no functions without the Landlock network sandbox. `optional`: run them without it, with a warning |
 | `FN_MEMORY_MB`             | `128`                                                  | Heap cap per function isolate (16–4096)                                                                        |
