@@ -11,7 +11,6 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -24,6 +23,7 @@ import (
 	"hoard.sharath.page/server/internal/config"
 	"hoard.sharath.page/server/internal/dataplane"
 	"hoard.sharath.page/server/internal/db"
+	"hoard.sharath.page/server/internal/relay"
 	"hoard.sharath.page/server/internal/store"
 	"hoard.sharath.page/server/internal/sysapps"
 )
@@ -42,13 +42,15 @@ func main() {
 		err = serve()
 	case "healthcheck":
 		err = healthcheck()
+	case "relay":
+		err = relayCmd()
 	case "version", "--version", "-v":
 		fmt.Println(version)
 	default:
 		if isClientCommand(cmd) {
 			os.Exit(runClient(os.Args[1:]))
 		}
-		err = fmt.Errorf("unknown command %q (want serve, healthcheck, version, or a client command: hoard help)", cmd)
+		err = fmt.Errorf("unknown command %q (want serve, healthcheck, relay, version, or a client command: hoard help)", cmd)
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "hoard:", err)
@@ -62,6 +64,13 @@ func healthcheck() error {
 		return err
 	}
 	addr := cfg.Addr
+	if cfg.TLS.ACME() {
+		// Plain HTTP listener answers /healthz; HTTPS needs SNI to hand out a cert.
+		if cfg.TLS.HTTPAddr == "" {
+			return fmt.Errorf("healthcheck with TLS_MODE=acme needs HTTP_ADDR")
+		}
+		addr = cfg.TLS.HTTPAddr
+	}
 	if strings.HasPrefix(addr, ":") {
 		addr = "127.0.0.1" + addr
 	}
@@ -81,6 +90,18 @@ func serve() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return run(ctx, os.Getenv, nil)
+}
+
+// relayCmd is `hoard relay`: the public TLS passthrough on a VPS. It needs
+// only its own config, no database or data directory beyond the cert cache.
+func relayCmd() error {
+	cfg, err := config.LoadRelay(os.Getenv)
+	if err != nil {
+		return fmt.Errorf("invalid relay configuration:\n%w", err)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return relay.Run(ctx, cfg, slog.Default())
 }
 
 // run serves until ctx ends or the listener fails, then shuts down in
@@ -151,7 +172,7 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 	// Live sync streams never end on their own; close them as shutdown starts.
 	srv.RegisterOnShutdown(core.Sync().Close)
 
-	ln, err := net.Listen("tcp", cfg.Addr)
+	tr, err := openTransport(cfg, srv, dp.Gateway, core.Healthz)
 	if err != nil {
 		return err
 	}
@@ -162,13 +183,19 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 	}()
 	loops.Go(func() { janitor(bg, st) })
 	loops.Go(func() { core.Sync().Run(bg) })
+	if tr.agent != nil {
+		loops.Go(func() { tr.agent.Run(bg) })
+	}
 
-	errc := make(chan error, 1)
-	go func() { errc <- srv.Serve(ln) }()
-	slog.Info("hoard listening", "addr", ln.Addr().String(), "base_url", cfg.BaseURL.String(), "db", driver,
-		"version", version, "dev_console", console.Dev(), "dev_admin", admin.Dev())
+	errc := make(chan error, len(tr.serve))
+	for _, serve := range tr.serve {
+		go func() { errc <- serve() }()
+	}
+	slog.Info("hoard listening", "addr", tr.addr, "base_url", cfg.BaseURL.String(), "db", driver,
+		"tls", cfg.TLS.Mode, "relay", cfg.TLS.Relay(), "version", version, "dev_console", console.Dev(),
+		"dev_admin", admin.Dev())
 	if ready != nil {
-		ready(ln.Addr().String())
+		ready(tr.addr)
 	}
 
 	select {

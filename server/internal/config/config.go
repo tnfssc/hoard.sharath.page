@@ -37,6 +37,7 @@ type Config struct {
 	DataPlane
 	Connectors Connectors
 	Mail       Mail
+	TLS        TLS
 }
 
 // Secure reports whether cookies must carry the Secure attribute.
@@ -115,5 +116,8 @@ func Load(getenv func(string) string) (Config, error) {
 	mailCfg, mailErrs := loadMail(get)
 	cfg.Mail = mailCfg
 	errs = append(errs, mailErrs...)
+	tlsCfg, tlsErrs := loadTLS(get, cfg.DataDir, cfg.BaseURL)
+	cfg.TLS = tlsCfg
+	errs = append(errs, tlsErrs...)
 	return cfg, errors.Join(errs...)
 }

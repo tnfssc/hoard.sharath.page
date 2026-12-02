@@ -63,19 +63,15 @@ func hostname(hostport string) string {
 // Router sends app hosts to the data plane and the control host (or a bare
 // IP, for direct access by address) to control. Unknown names get 404.
 func (g *Gateway) Router(control http.Handler) http.Handler {
-	suffix := "." + g.Cfg.AppsDomain
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host := hostname(r.Host)
 		if host == g.Cfg.ControlHost {
 			control.ServeHTTP(w, r)
 			return
 		}
-		if g.Cfg.AppsDomain != "" && strings.HasSuffix(host, suffix) {
-			label := strings.TrimSuffix(host, suffix)
-			if label != "" && !strings.Contains(label, ".") {
-				g.serveApp(w, r, label)
-				return
-			}
+		if label, ok := g.appLabel(host); ok {
+			g.serveApp(w, r, label)
+			return
 		}
 		if _, err := netip.ParseAddr(host); err == nil {
 			control.ServeHTTP(w, r)
@@ -87,6 +83,31 @@ func (g *Gateway) Router(control http.Handler) http.Handler {
 		}
 		plain(w, http.StatusNotFound, "No site is configured for this hostname.")
 	})
+}
+
+// appLabel returns the app label of a lowercased host under AppsDomain.
+func (g *Gateway) appLabel(host string) (string, bool) {
+	suffix := "." + g.Cfg.AppsDomain
+	if g.Cfg.AppsDomain == "" || !strings.HasSuffix(host, suffix) {
+		return "", false
+	}
+	label := strings.TrimSuffix(host, suffix)
+	return label, label != "" && !strings.Contains(label, ".")
+}
+
+// ServesHost reports whether hoard serves host: the control host, or an
+// existing app. TLS issuance asks this, so only served names get certificates.
+func (g *Gateway) ServesHost(ctx context.Context, host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	if host == g.Cfg.ControlHost {
+		return true
+	}
+	label, ok := g.appLabel(host)
+	if !ok || g.Apps == nil {
+		return false
+	}
+	_, err := g.Apps.SiteByLabel(ctx, label)
+	return err == nil
 }
 
 // URLFor is the public URL of an app.
