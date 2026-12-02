@@ -73,10 +73,10 @@ todo/
 
 ### URLs
 
-The app is the whole origin of its own hostname (`<label>.<org>.<apps-domain>`), so both `/api/todos` and `api/todos`
-work. `localStorage`, cookies and service workers belong to this app alone. The control plane's session cookie never
-reaches your app. Leave `Domain=` off your cookies: `Domain=<org>.<apps-domain>` would send them to every app of the
-org.
+The app is the whole origin of its own hostname (`<label>.<org>.<apps-domain>`, or `<label>--<org>.<apps-domain>` on
+servers set to flat hostnames), so both `/api/todos` and `api/todos` work. `localStorage`, cookies and service
+workers belong to this app alone. The control plane's session cookie never reaches your app. Leave `Domain=` off your
+cookies: a parent domain would send them to other apps.
 
 ### Functions
 
@@ -384,9 +384,10 @@ hoard deploy todo --app todo --create     # first deploy: creates the app "todo"
 - `deploy` validates again, packs the directory, uploads it and switches traffic to it in one step. It prints the
   URL and the function routes. It writes `todo/.hoard.json` (`{"app": "todo"}`, never deployed), so later deploys
   are just `hoard deploy todo`.
-- The label becomes the first part of the hostname, in front of the org's slug (`todo.acme.apps.example.com`): 3-40
-  characters, `a-z`, `0-9`, single hyphens, starting with a letter, unique within the org. Without `--app`,
-  `--create` picks a random label.
+- The label becomes the first part of the hostname, in front of the org's slug (`todo.acme.apps.example.com`, or
+  `todo--acme.apps.example.com` on flat-hostname servers): 3-40 characters, `a-z`, `0-9`, single hyphens, starting
+  with a letter, unique within the org. Flat servers also refuse a label too long to fit one DNS label with the org
+  slug (the error says the limit). Without `--app`, `--create` picks a random label.
 
 Verify against the live app before telling the user it works. Use the URL `deploy` printed (also in `.hoard.json`
 and `hoard apps list`); don't build it yourself, the scheme, port and apps domain depend on the server:
