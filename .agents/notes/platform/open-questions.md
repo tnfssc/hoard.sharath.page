@@ -202,5 +202,4 @@ Each has the default the agent went with, so work could continue.
     no separate startup limit; a warm-up request now absorbs it (`fix-cold-start-cpu.md`), but a slow or busy
     host (CI, arm64) can still kill the warm-up. Options: raise the default `cpuMsPerRequest` (e.g. 50 ms), or
     patch edge-runtime's per-request strategy and ship our own build. Default as built: 10 ms + warm-up.
-    **Resolved 2026-12-02:** default raised to 50 ms; 10 ms stays a per-org override. Migration 0009 moves rows
-    at 10 to 50 (`decision-cpu-50ms.md`).
+    **Resolved 2026-12-02:** default raised to 50 ms; 10 ms stays a per-org override (`decision-cpu-50ms.md`).
