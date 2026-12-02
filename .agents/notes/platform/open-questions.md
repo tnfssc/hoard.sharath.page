@@ -222,3 +222,7 @@ Each has the default the agent went with, so work could continue.
     the Cloudflare API with a "certificate pending" state in the console?
 79. **Org slugs vs existing names in a shared zone** (`www`, `mail`, … beyond the reserved list) when apps share
     the panel's domain. Default: documented only. Let operators extend the reserved list?
+80. **Composio identities are per app, not per org.** `user_id` is `hoard:app:<appId>` (or `…:user:<userId>` for viewers), so a visitor reconnects their accounts for each app. Default as built (`decision-composio-connectors.md`). Share one identity across an org's apps?
+81. **No hoard consent page before Composio connect links.** Composio's own connect page is the consent. Default as built.
+82. **Functions can't pick `connected_account_id`.** Someone with two accounts on one service can't choose between them. Default: refused (stops a function acting on another user's account). Allow it with an ownership check?
+83. **No per-app cap on Composio calls.** Composio rate-limits per org key; hoard only counts calls. Default: count only. Add a per-app quota?
