@@ -26,11 +26,13 @@ import (
 
 // App is what a checker needs to decide.
 type App struct {
-	ID     string
-	OrgID  string
-	Label  string
-	Name   string
-	Policy json.RawMessage // as stored, e.g. {"mode":"public"}
+	ID    string
+	OrgID string
+	// OrgSlug and Label make the app's host (config.AppHost).
+	OrgSlug string
+	Label   string
+	Name    string
+	Policy  json.RawMessage // as stored, e.g. {"mode":"public"}
 }
 
 // Checker decides whether r may reach app. When it returns false it must have
@@ -56,10 +58,9 @@ type Options struct {
 	Store  *store.Store
 	Core   *api.Server
 	Secret []byte
-	// LookupLabel finds an app by its host label; store.ErrNotFound if none.
-	LookupLabel func(ctx context.Context, label string) (App, error)
-	// AppURL is an app's public base URL ("https://todo.apps.example.com/").
-	AppURL func(label string) string
+	// LookupHost finds the app with label in org (from config.ParseAppHost);
+	// store.ErrNotFound if none.
+	LookupHost func(ctx context.Context, label, org string) (App, error)
 }
 
 // Service is the access gateway: Check for app hosts, ControlHandler for the
@@ -69,8 +70,7 @@ type Service struct {
 	st     *store.Store
 	core   *api.Server
 	keys   *keys
-	lookup func(ctx context.Context, label string) (App, error)
-	appURL func(label string) string
+	lookup func(ctx context.Context, label, org string) (App, error)
 	codes  *codeStore
 	cache  *sessionCache
 	now    func() time.Time
@@ -81,7 +81,7 @@ func New(o Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{cfg: o.Cfg, st: o.Store, core: o.Core, keys: k, lookup: o.LookupLabel, appURL: o.AppURL,
+	s := &Service{cfg: o.Cfg, st: o.Store, core: o.Core, keys: k, lookup: o.LookupHost,
 		codes: newCodeStore(), cache: newSessionCache(), now: time.Now}
 	o.Core.OnRevokeUser(func(ctx context.Context, tx store.Tx, userID string) error {
 		return RevokeUser(ctx, tx, userID)
@@ -168,4 +168,4 @@ func (s *Service) clientIP(r *http.Request) string {
 	return peer
 }
 
-func (s *Service) appHost(label string) string { return label + "." + s.cfg.AppsDomain }
+func (s *Service) appHost(app App) string { return s.cfg.AppHost(app.Label, app.OrgSlug) }

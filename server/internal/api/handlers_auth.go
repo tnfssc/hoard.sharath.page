@@ -39,8 +39,9 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) error {
 		// Sign-in offers "Forgot password" and invites are emailed only when true.
 		"mailEnabled": s.mailer.Enabled(),
 		"baseUrl":     s.cfg.BaseURL.String(),
-		// e.g. "http://{label}.hoard.localhost:3000/"; "" when app hosting is off.
-		"appUrlTemplate": s.cfg.AppURL("{label}"),
+		// e.g. "http://{label}.{org}.hoard.localhost:3000/"; "" when app hosting
+		// is off.
+		"appUrlTemplate": s.cfg.AppURL("{label}", "{org}"),
 	})
 }
 

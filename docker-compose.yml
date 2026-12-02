@@ -22,9 +22,12 @@ services:
       # Public URL of the control plane (console, admin, API), e.g.
       # https://hoard.example.com. https turns on Secure cookies and HSTS.
       BASE_URL: ${BASE_URL:-http://localhost:3000}
-      # Parent domain of app hosts: <label>.<APPS_DOMAIN>. Empty with a
+      # Parent domain of app hosts: <label>.<org>.<APPS_DOMAIN>. Empty with a
       # non-localhost BASE_URL turns app hosting off. Tunnel: example-apps.com.
       APPS_DOMAIN: ${APPS_DOMAIN:-}
+      # nested: <label>.<org>.<APPS_DOMAIN> (certificate per org); flat:
+      # <label>--<org>.<APPS_DOMAIN> (one wildcard; free Cloudflare plan).
+      HOSTNAME_SCHEME: ${HOSTNAME_SCHEME:-nested}
       # Peers whose X-Forwarded-Proto / CF-Connecting-IP are believed. With the
       # tunnel profile cloudflared shares hoard's network namespace and
       # connects from loopback: 127.0.0.1,::1.

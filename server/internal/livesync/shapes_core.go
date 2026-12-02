@@ -18,8 +18,9 @@ type Env struct {
 	IsAdminEmail  func(email string) bool
 	QuotaDefaults quota.Limits
 	Now           func() time.Time
-	// AppURL is an app's public URL from its label ("" when app hosting is off).
-	AppURL func(label string) string
+	// AppURL is an app's public URL from its label and org slug ("" when app
+	// hosting is off).
+	AppURL func(label, org string) string
 }
 
 // CoreShapes are the control-plane shapes; AppShapes holds the data plane's.

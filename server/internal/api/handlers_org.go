@@ -57,6 +57,11 @@ func (s *Server) createOrg(w http.ResponseWriter, r *http.Request) error {
 	if err := slug.Validate(b.Slug); err != nil {
 		return &apiError{http.StatusBadRequest, "invalid_slug", "Slug: " + err.Error() + "."}
 	}
+	// With nested hosts the slug is a DNS label under APPS_DOMAIN (apps at
+	// <label>.<slug>.<APPS_DOMAIN>); it must not own the control host.
+	if s.cfg.ReservedOrg(b.Slug) {
+		return &apiError{http.StatusBadRequest, "invalid_slug", "Slug: " + slug.ErrReserved.Error() + "."}
+	}
 	ctx := r.Context()
 	now := s.now().UnixMilli()
 	org := &store.Org{ID: auth.NewID("org"), Slug: b.Slug, Name: b.Name}

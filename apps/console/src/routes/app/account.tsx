@@ -236,7 +236,7 @@ function SessionRow({ session: s, linkable }: { session: AppSession; linkable: b
     onError: (err) => toast.error(humanError(err, "Could not sign out of the app.")),
     onSettled: () => queryClient.invalidateQueries({ queryKey: appSessionsQuery.queryKey }),
   });
-  const name = s.appName || s.appLabel || "Deleted app";
+  const name = s.appName || s.appHost || "Deleted app";
 
   return (
     <TableRow>
@@ -252,7 +252,7 @@ function SessionRow({ session: s, linkable }: { session: AppSession; linkable: b
         ) : (
           <div className="truncate font-medium">{name}</div>
         )}
-        {s.appLabel ? <div className="truncate font-mono text-xs text-muted-foreground">{s.appLabel}</div> : null}
+        {s.appHost ? <div className="truncate font-mono text-xs text-muted-foreground">{s.appHost}</div> : null}
       </TableCell>
       <TableCell>
         <div title={s.userAgent}>{device(s.userAgent)}</div>

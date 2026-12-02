@@ -166,12 +166,11 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 	}
 	core := api.New(cfg, st)
 	hs := &harness{t: t, st: st, apps: map[string]*App{}, cpTok: map[string]string{}}
-	hs.apps["todo"] = &App{ID: "app_todo", OrgID: "org_1", Label: "todo", Policy: json.RawMessage(`{"mode":"org"}`)}
-	hs.apps["other"] = &App{ID: "app_other", OrgID: "org_1", Label: "other", Policy: json.RawMessage(`{"mode":"org"}`)}
+	hs.apps["todo"] = &App{ID: "app_todo", OrgID: "org_1", OrgSlug: "acme", Label: "todo", Policy: json.RawMessage(`{"mode":"org"}`)}
+	hs.apps["other"] = &App{ID: "app_other", OrgID: "org_1", OrgSlug: "acme", Label: "other", Policy: json.RawMessage(`{"mode":"org"}`)}
 	svc, err := New(Options{Cfg: cfg, Store: st, Core: core, Secret: []byte(strings.Repeat("s", 32)),
-		AppURL: func(l string) string { return "http://" + l + ".hoard.localhost:3000/" },
-		LookupLabel: func(_ context.Context, l string) (App, error) {
-			if a, ok := hs.apps[l]; ok {
+		LookupHost: func(_ context.Context, l, o string) (App, error) {
+			if a, ok := hs.apps[l]; ok && o == a.OrgSlug {
 				return *a, nil
 			}
 			return App{}, store.ErrNotFound
@@ -192,7 +191,7 @@ func newHarness(t *testing.T, env map[string]string) *harness {
 			}
 			return
 		}
-		a := hs.apps[strings.TrimSuffix(host, ".hoard.localhost")]
+		a := hs.apps[strings.TrimSuffix(host, ".acme.hoard.localhost")]
 		if !svc.Check(w, r, *a) {
 			return
 		}
@@ -291,7 +290,7 @@ func (b *browser) follow(start string) (*httptest.ResponseRecorder, []string) {
 	return nil, nil
 }
 
-const appURL = "http://todo.hoard.localhost:3000/notes?x=1"
+const appURL = "http://todo.acme.hoard.localhost:3000/notes?x=1"
 
 func TestHandshake(t *testing.T) {
 	hs := newHarness(t, nil)
@@ -306,7 +305,7 @@ func TestHandshake(t *testing.T) {
 	if w.Code != 200 && w.Code != 404 { // the harness has no console; we stop at /sign-in
 		t.Fatalf("anon chain end: %d", w.Code)
 	}
-	w = anon.do("GET", "http://hoard.localhost:3000"+AuthorizePath+"?host=todo.hoard.localhost&state="+auth.NewToken())
+	w = anon.do("GET", "http://hoard.localhost:3000"+AuthorizePath+"?host=todo.acme.hoard.localhost&state="+auth.NewToken())
 	loc := w.Header().Get("Location")
 	if w.Code != 302 || !strings.HasPrefix(loc, "/sign-in?redirect=%2F_hoard%2Faccess%2Fauthorize%3F") {
 		t.Fatalf("no session → sign-in: %d %s", w.Code, loc)
@@ -318,7 +317,7 @@ func TestHandshake(t *testing.T) {
 	if w.Code != 200 || !strings.HasPrefix(w.Body.String(), "app:ana@acme.com:") || seen[len(seen)-1] != appURL {
 		t.Fatalf("A: %d %q via %v", w.Code, w.Body.String(), seen)
 	}
-	if _, ok := a.jar["todo.hoard.localhost"]["hoard_app"]; !ok {
+	if _, ok := a.jar["todo.acme.hoard.localhost"]["hoard_app"]; !ok {
 		t.Fatalf("no app cookie: %v", a.jar)
 	}
 	if _, ok := a.jar["hoard.localhost"]["hoard_app"]; ok {
@@ -327,7 +326,7 @@ func TestHandshake(t *testing.T) {
 	verifyAssertion(t, hs, strings.SplitN(w.Body.String(), ":", 3)[2], "usr_a", "app_todo")
 
 	// The app session is per host: another app needs its own handshake.
-	if w := a.do("GET", "http://other.hoard.localhost:3000/"); w.Code != 302 {
+	if w := a.do("GET", "http://other.acme.hoard.localhost:3000/"); w.Code != 302 {
 		t.Fatalf("other app without session: %d", w.Code)
 	}
 
@@ -395,7 +394,7 @@ func TestCallbackGuards(t *testing.T) {
 	a := hs.browser("usr_a")
 	cb := authorizeFor(t, a)
 	victim := hs.browser("usr_b")
-	if w := victim.do("GET", cb); w.Code != 400 || len(victim.jar["todo.hoard.localhost"]) != 0 {
+	if w := victim.do("GET", cb); w.Code != 400 || len(victim.jar["todo.acme.hoard.localhost"]) != 0 {
 		t.Fatalf("callback without state cookie: %d %v", w.Code, victim.jar)
 	}
 
@@ -405,19 +404,19 @@ func TestCallbackGuards(t *testing.T) {
 	cb2 := authorizeFor(t, a)
 	u1, _ := url.Parse(cb1)
 	u2, _ := url.Parse(cb2)
-	mixed := "http://todo.hoard.localhost:3000/.hoard/callback?code=" + url.QueryEscape(u1.Query().Get("code")) +
+	mixed := "http://todo.acme.hoard.localhost:3000/.hoard/callback?code=" + url.QueryEscape(u1.Query().Get("code")) +
 		"&state=" + url.QueryEscape(u2.Query().Get("state"))
 	if w := a.do("GET", mixed); w.Code != 400 {
 		t.Fatalf("mixed state/code: %d", w.Code)
 	}
-	if _, ok := a.jar["todo.hoard.localhost"]["hoard_app"]; ok {
+	if _, ok := a.jar["todo.acme.hoard.localhost"]["hoard_app"]; ok {
 		t.Fatal("session created from mismatched state")
 	}
 
 	// A code minted for one host is useless on another.
 	a = hs.browser("usr_a")
 	cb = authorizeFor(t, a)
-	other := strings.Replace(cb, "todo.hoard.localhost", "other.hoard.localhost", 1)
+	other := strings.Replace(cb, "todo.acme.hoard.localhost", "other.acme.hoard.localhost", 1)
 	if w := a.do("GET", other); w.Code != 400 {
 		t.Fatalf("code on other host: %d", w.Code)
 	}
@@ -426,23 +425,27 @@ func TestCallbackGuards(t *testing.T) {
 	a = hs.browser("usr_a")
 	cb = authorizeFor(t, a)
 	stateCookies := map[string]string{}
-	for k, v := range a.jar["todo.hoard.localhost"] {
+	for k, v := range a.jar["todo.acme.hoard.localhost"] {
 		stateCookies[k] = v
 	}
 	if w := a.do("GET", cb); w.Code != 302 {
 		t.Fatalf("first callback: %d", w.Code)
 	}
 	for k, v := range stateCookies {
-		a.set("todo.hoard.localhost", k, v)
+		a.set("todo.acme.hoard.localhost", k, v)
 	}
 	if w := a.do("GET", cb); w.Code != 400 {
 		t.Fatalf("replayed callback: %d", w.Code)
 	}
 
-	// Unknown hosts never get a code.
-	w := a.do("GET", "http://hoard.localhost:3000"+AuthorizePath+"?host=evil.example&state="+auth.NewToken())
-	if w.Code != 400 {
-		t.Fatalf("unknown host: %d", w.Code)
+	// Unknown hosts never get a code: foreign names, the flat <label>.<APPS_DOMAIN>
+	// form, the right label under another org, the org's own name, deeper names.
+	for _, host := range []string{"evil.example", "todo.hoard.localhost", "todo.beta.hoard.localhost",
+		"acme.hoard.localhost", "x.todo.acme.hoard.localhost"} {
+		w := a.do("GET", "http://hoard.localhost:3000"+AuthorizePath+"?host="+host+"&state="+auth.NewToken())
+		if w.Code != 400 {
+			t.Fatalf("unknown host %s: %d", host, w.Code)
+		}
 	}
 }
 
@@ -451,7 +454,7 @@ func TestNonNavigation(t *testing.T) {
 	b := hs.browser("")
 	b.hdr["Sec-Fetch-Mode"] = "cors"
 	w := b.do("GET", appURL)
-	if w.Code != 401 || !strings.Contains(w.Body.String(), "access_required") || len(b.jar["todo.hoard.localhost"]) != 0 {
+	if w.Code != 401 || !strings.Contains(w.Body.String(), "access_required") || len(b.jar["todo.acme.hoard.localhost"]) != 0 {
 		t.Fatalf("fetch: %d %s", w.Code, w.Body.String())
 	}
 	if w := hs.browser("").do("POST", appURL); w.Code != 401 {
@@ -463,10 +466,10 @@ func TestReservedPaths(t *testing.T) {
 	hs := newHarness(t, nil)
 	hs.apps["todo"].Policy = PublicPolicy
 	b := hs.browser("")
-	if w := b.do("GET", "http://todo.hoard.localhost:3000/.hoard/whatever"); w.Code != 404 || strings.HasPrefix(w.Body.String(), "app:") {
+	if w := b.do("GET", "http://todo.acme.hoard.localhost:3000/.hoard/whatever"); w.Code != 404 || strings.HasPrefix(w.Body.String(), "app:") {
 		t.Fatalf("reserved path reached app: %d", w.Code)
 	}
-	if w := b.do("GET", "http://todo.hoard.localhost:3000/.hoard/certs"); w.Code != 200 || !strings.Contains(w.Body.String(), "Ed25519") {
+	if w := b.do("GET", "http://todo.acme.hoard.localhost:3000/.hoard/certs"); w.Code != 200 || !strings.Contains(w.Body.String(), "Ed25519") {
 		t.Fatalf("certs: %d", w.Code)
 	}
 }
@@ -511,7 +514,7 @@ func TestRevocation(t *testing.T) {
 	hs.apps["todo"].Policy = json.RawMessage(`{"mode":"allowlist","emails":["bob@partner.io"],"orgMembers":true}`)
 	b := hs.browser("usr_b")
 	signedIn(b)
-	w = b.do("GET", "http://todo.hoard.localhost:3000/.hoard/logout")
+	w = b.do("GET", "http://todo.acme.hoard.localhost:3000/.hoard/logout")
 	if w.Code != 303 || !strings.HasPrefix(w.Header().Get("Location"), "http://hoard.localhost:3000"+SignedOutPath) {
 		t.Fatalf("logout: %d %s", w.Code, w.Header().Get("Location"))
 	}
@@ -548,8 +551,13 @@ func TestRevocation(t *testing.T) {
 	// Revoking one session through the API.
 	hs.apps["todo"].Policy = json.RawMessage(`{"mode":"allowlist","emails":["ana@acme.com"]}`)
 	signedIn(a)
-	list, _ := listUserAppSessions(ctx, hs.st.DB(), "usr_a", time.Now().UnixMilli())
-	if len(list) != 1 || list[0].AppLabel != "" && list[0].AppID != "app_todo" {
+	hs.st.Write(ctx, func(tx store.Tx) error {
+		_, err := tx.ExecContext(ctx, `INSERT INTO apps (id, org_id, label, name, created_by, created_at, updated_at)
+			VALUES ('app_todo', 'org_1', 'todo', 'Todo', 'usr_a', 1, 1)`)
+		return err
+	})
+	list, _ := hs.svc.userSessions(ctx, "usr_a")
+	if len(list) != 1 || list[0].AppID != "app_todo" || list[0].AppHost != "todo.acme.hoard.localhost" || list[0].AppName != "Todo" {
 		t.Fatalf("sessions: %+v", list)
 	}
 	hs.st.Write(ctx, func(tx store.Tx) error { return deleteUserAppSession(ctx, tx, "usr_a", list[0].ID) })
@@ -576,7 +584,7 @@ func TestSecureCookiesBehindTrustedProxy(t *testing.T) {
 	b.peer = "10.0.0.1:5555"
 	b.do("GET", appURL)
 	var names []string
-	for n := range b.jar["todo.hoard.localhost"] {
+	for n := range b.jar["todo.acme.hoard.localhost"] {
 		names = append(names, n)
 	}
 	if len(names) != 1 || !strings.HasPrefix(names[0], "__Host-hoard_state_") {
@@ -587,7 +595,7 @@ func TestSecureCookiesBehindTrustedProxy(t *testing.T) {
 	u.hdr["X-Forwarded-Proto"] = "https"
 	u.peer = "10.0.0.2:5555"
 	u.do("GET", appURL)
-	for n := range u.jar["todo.hoard.localhost"] {
+	for n := range u.jar["todo.acme.hoard.localhost"] {
 		if strings.HasPrefix(n, "__Host-") {
 			t.Fatalf("untrusted X-Forwarded-Proto honoured: %s", n)
 		}

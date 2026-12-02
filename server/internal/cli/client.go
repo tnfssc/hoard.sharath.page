@@ -129,7 +129,7 @@ func mapAPIError(e *apiErr) error {
 		ce.hint = "check the app with hoard apps list (and deployments with hoard deployments <app>)"
 	case "label_taken":
 		ce.code = ExitConflict
-		ce.hint = "labels are unique on the whole server; pick another label"
+		ce.hint = "your organization already has an app with that label; pick another"
 	case "invalid_label":
 		ce.code = ExitUsage
 		ce.hint = "labels are 3-40 chars of a-z, 0-9 and single hyphens, starting with a letter"

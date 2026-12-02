@@ -10,6 +10,10 @@ Verified 2026-12-01/02. **T** = tested here, **R** = read in the linked primary 
 
 ## Recommendation
 
+> **Superseded for hostnames (2026-12-02):** the user chose nested `<app>.<org>.<APPS_DOMAIN>` by default, with a
+> flat `<app>--<org>` option for free-plan Cloudflare (`decision-nested-org-hostnames.md`). Labels are per org,
+> not global. The cost analysis below still holds; updated sources in `research-cloudflare-nested-tls.md`.
+
 - **Hostnames: flat, one level.** App host = `<label>.<APPS_DOMAIN>`, with label `<app>-<org>` or a random slug,
   unique in the DB. The gateway looks up the whole label and never parses it. Reserve control-plane names.
   Don't put `--` at positions 3–4 (reserved for IDNA-style labels; believed rejected by LE, unverified). Max 63 chars.

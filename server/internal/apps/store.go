@@ -26,6 +26,9 @@ type App struct {
 	CreatedAt   int64  `json:"createdAt"`
 	UpdatedAt   int64  `json:"updatedAt"`
 	URL         string `json:"url,omitempty"`
+	// OrgSlug is the owning org's slug, the second label of the app host
+	// (config.AppHost). Read from orgs, not stored on the app.
+	OrgSlug string `json:"-"`
 }
 
 // Deployment JSON matches the `deployments` rows in the change log.
@@ -43,13 +46,17 @@ type Deployment struct {
 	Active    bool   `json:"active"`
 }
 
-const appCols = `id, org_id, label, name, access_policy, active_deployment_id, kv_bytes, logs_enabled, created_by, created_at, updated_at`
+// selectApps reads apps with their org's slug; append a WHERE clause on
+// apps.* (or orgs.slug).
+const selectApps = `SELECT apps.id, apps.org_id, apps.label, apps.name, apps.access_policy, apps.active_deployment_id,
+	apps.kv_bytes, apps.logs_enabled, apps.created_by, apps.created_at, apps.updated_at, COALESCE(orgs.slug, '')
+	FROM apps LEFT JOIN orgs ON orgs.id = apps.org_id `
 
 func scanApp(row interface{ Scan(...any) error }) (*App, error) {
 	var a App
 	var policy string
 	var active sql.NullString
-	if err := row.Scan(&a.ID, &a.OrgID, &a.Label, &a.Name, &policy, &active, &a.KVBytes, &a.LogsEnabled, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt); err != nil {
+	if err := row.Scan(&a.ID, &a.OrgID, &a.Label, &a.Name, &policy, &active, &a.KVBytes, &a.LogsEnabled, &a.CreatedBy, &a.CreatedAt, &a.UpdatedAt, &a.OrgSlug); err != nil {
 		return nil, err
 	}
 	a.AccessPolicy = json.RawMessage(policy)
@@ -78,22 +85,23 @@ func insertApp(ctx context.Context, q store.Q, a *App) error {
 // appInOrg loads an app only if it belongs to orgID, so a caller can never
 // reach another tenant's app by guessing its id.
 func appInOrg(ctx context.Context, q store.Q, orgID, id string) (*App, error) {
-	a, err := scanApp(q.QueryRowContext(ctx, `SELECT `+appCols+` FROM apps WHERE id = ? AND org_id = ?`, id, orgID))
+	a, err := scanApp(q.QueryRowContext(ctx, selectApps+`WHERE apps.id = ? AND apps.org_id = ?`, id, orgID))
 	return a, notFound(err)
 }
 
-func appByLabel(ctx context.Context, q store.Q, label string) (*App, error) {
-	a, err := scanApp(q.QueryRowContext(ctx, `SELECT `+appCols+` FROM apps WHERE label = ?`, label))
+// appByHost finds the app with label in the org with slug org.
+func appByHost(ctx context.Context, q store.Q, label, org string) (*App, error) {
+	a, err := scanApp(q.QueryRowContext(ctx, selectApps+`WHERE orgs.slug = ? AND apps.label = ?`, org, label))
 	return a, notFound(err)
 }
 
 func appByID(ctx context.Context, q store.Q, id string) (*App, error) {
-	a, err := scanApp(q.QueryRowContext(ctx, `SELECT `+appCols+` FROM apps WHERE id = ?`, id))
+	a, err := scanApp(q.QueryRowContext(ctx, selectApps+`WHERE apps.id = ?`, id))
 	return a, notFound(err)
 }
 
 func listApps(ctx context.Context, q store.Q, orgID string) ([]*App, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+appCols+` FROM apps WHERE org_id = ? ORDER BY created_at DESC`, orgID)
+	rows, err := q.QueryContext(ctx, selectApps+`WHERE apps.org_id = ? ORDER BY apps.created_at DESC`, orgID)
 	if err != nil {
 		return nil, err
 	}

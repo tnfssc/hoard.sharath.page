@@ -63,7 +63,7 @@ func (s *Service) attach(r *http.Request, app App, id Identity) {
 	now := s.now()
 	r.Header.Set(HeaderAssertion, s.keys.sign(Claims{
 		Iss: s.cfg.BaseURL.String(), Aud: app.ID, Sub: id.UserID, Email: id.Email, Org: app.OrgID,
-		App: app.ID, Host: s.appHost(app.Label), Role: id.OrgRole,
+		App: app.ID, Host: s.appHost(app), Role: id.OrgRole,
 		Iat: now.Unix(), Exp: now.Add(AssertionTTL).Unix(),
 	}))
 	r.Header.Set(HeaderEmail, id.Email)
@@ -115,7 +115,7 @@ func (s *Service) challenge(w http.ResponseWriter, r *http.Request, app App, sec
 		Name: cookieName(stateCookie+state[:12], sec), Value: val, Path: "/", MaxAge: int(stateTTL.Seconds()),
 		HttpOnly: true, Secure: sec, SameSite: http.SameSiteLaxMode,
 	})
-	q := url.Values{"host": {s.appHost(app.Label)}, "state": {state}}
+	q := url.Values{"host": {s.appHost(app)}, "state": {state}}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, s.cfg.BaseURL.String()+AuthorizePath+"?"+q.Encode(), http.StatusFound)
 }
@@ -223,7 +223,7 @@ func (s *Service) appLogout(w http.ResponseWriter, r *http.Request, app App) {
 	http.SetCookie(w, &http.Cookie{Name: cookieName(appCookie, sec), Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: sec, SameSite: http.SameSiteLaxMode})
 	w.Header().Set("Cache-Control", "no-store")
-	q := url.Values{"host": {s.appHost(app.Label)}}
+	q := url.Values{"host": {s.appHost(app)}}
 	http.Redirect(w, r, s.cfg.BaseURL.String()+SignedOutPath+"?"+q.Encode(), http.StatusSeeOther)
 }
 
