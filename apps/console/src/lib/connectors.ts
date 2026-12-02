@@ -39,6 +39,7 @@ export function headerProblem(header: string): string | null {
 export function authSummary(c: Pick<Connection, "kind" | "auth" | "oauthClient">): string {
   if (c.kind === "oauth2") return c.oauthClient ? `OAuth via ${c.oauthClient}` : "OAuth";
   if (c.kind === "mcp") return "MCP";
+  if (c.kind === "composio") return "Composio API key";
   const a: ConnectionAuth | undefined = c.auth;
   if (!a || a.type === "bearer") return "Bearer token";
   if (a.type === "header") return `${a.header} header`;

@@ -156,7 +156,7 @@ function ConnectionRow({
               {manage && c.kind === "oauth2" && c.status === "ready" ? (
                 <DropdownMenuItem onSelect={() => connect.mutate(c.id)}>Reconnect</DropdownMenuItem>
               ) : null}
-              {manage && c.kind === "secret" ? (
+              {manage && (c.kind === "secret" || c.kind === "composio") ? (
                 <DropdownMenuItem onSelect={() => setOpen("secret")}>Replace secret</DropdownMenuItem>
               ) : null}
               {remove ? (
@@ -177,7 +177,7 @@ function ConnectionRow({
               open={open === "test"}
               onOpenChange={(o) => setOpen(o ? "test" : null)}
             />
-            {c.kind === "secret" ? (
+            {c.kind === "secret" || c.kind === "composio" ? (
               <ReplaceSecretDialog
                 connection={c}
                 open={open === "secret"}

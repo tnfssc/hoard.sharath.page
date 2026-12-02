@@ -254,7 +254,7 @@ export interface AppSession {
 // Connectors (docs/connectors.md). No response ever carries a secret.
 
 export type ConnectionScope = "org" | "owner";
-export type ConnectionKind = "secret" | "oauth2" | "mcp";
+export type ConnectionKind = "secret" | "oauth2" | "mcp" | "composio";
 export type ConnectionStatus = "ready" | "pending" | "error";
 
 /** How a secret connection attaches its credential upstream. */
@@ -334,6 +334,13 @@ export type CreateConnectionBody =
   | {
       name: string;
       scope: ConnectionScope;
+      /** A Composio project API key; hoard pins the URL and header. */
+      kind: "composio";
+      secret: string;
+    }
+  | {
+      name: string;
+      scope: ConnectionScope;
       kind: "oauth2";
       oauthClient: string;
       baseUrl?: string;
@@ -373,6 +380,8 @@ export interface BindingStatus {
   connection: string;
   allow: string[];
   readOnly: boolean;
+  /** Composio bindings: who calls act as (one identity per app, or the signed-in visitor). */
+  as?: "app" | "viewer";
   /** A call through this binding would reach the upstream. */
   ok: boolean;
   /** Only when the caller may see the connection. */

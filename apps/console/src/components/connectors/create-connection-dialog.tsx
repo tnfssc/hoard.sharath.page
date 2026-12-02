@@ -35,7 +35,7 @@ import { baseUrlProblem, headerProblem, nameProblem, providerLabel, splitScopes 
 import { hoard } from "@/lib/hoard";
 import { useLive } from "@/lib/live";
 
-type Kind = "secret" | "oauth2";
+type Kind = "secret" | "oauth2" | "composio";
 type AuthType = ConnectionAuth["type"];
 
 /**
@@ -65,9 +65,15 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
 
   const problems = {
     name: nameProblem(name),
-    baseUrl: kind === "secret" ? baseUrlProblem(baseUrl) : baseUrl ? baseUrlProblem(baseUrl) : null,
+    baseUrl:
+      kind === "secret" ? baseUrlProblem(baseUrl) : kind === "oauth2" && baseUrl ? baseUrlProblem(baseUrl) : null,
     header: kind === "secret" && authType === "header" ? headerProblem(header) : null,
-    secret: kind === "secret" && secret === "" ? "Paste the API key or token." : null,
+    secret:
+      kind === "secret" && secret === ""
+        ? "Paste the API key or token."
+        : kind === "composio" && secret === ""
+          ? "Paste the Composio project API key."
+          : null,
     client: kind === "oauth2" && !client ? "Pick an OAuth app." : null,
   };
   const invalid = Object.values(problems).some(Boolean);
@@ -75,6 +81,11 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
 
   const create = useMutation({
     mutationFn: async () => {
+      if (kind === "composio") {
+        const res = await hoard.connectors.createConnection({ name, scope, kind, secret });
+        await connections.utils.awaitTxId(res.txid);
+        return res;
+      }
       if (kind === "secret") {
         const auth: ConnectionAuth =
           authType === "header"
@@ -173,6 +184,12 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
               <Input readOnly value={snippet} className="font-mono text-xs" aria-label="hoard.json binding" />
               <CopyButton text={snippet} />
             </div>
+            {kind === "composio" ? (
+              <p className="text-sm text-muted-foreground">
+                Calls act as one Composio user per app. Add <code>"as": "viewer"</code> to act as each signed-in visitor
+                of a protected app instead; visitors connect their own accounts through Composio connect links.
+              </p>
+            ) : null}
           </div>
         ) : (
           <form
@@ -201,6 +218,18 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
                     <span className="grid gap-0.5">
                       <span className="font-medium">API key or token</span>
                       <span className="text-xs text-muted-foreground">Paste a key, PAT or bot token.</span>
+                    </span>
+                  </Label>
+                  <Label
+                    htmlFor="conn-kind-composio"
+                    className="flex items-start gap-3 rounded-md border p-3 font-normal"
+                  >
+                    <RadioGroupItem value="composio" id="conn-kind-composio" className="mt-0.5" />
+                    <span className="grid gap-0.5">
+                      <span className="font-medium">Composio</span>
+                      <span className="text-xs text-muted-foreground">
+                        GitHub, Slack, Gmail… through your Composio project.
+                      </span>
                     </span>
                   </Label>
                   <Label
@@ -249,7 +278,7 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
                 <Input
                   id="conn-name"
                   value={name}
-                  placeholder={kind === "oauth2" ? "github" : "linear-main"}
+                  placeholder={kind === "oauth2" ? "github" : kind === "composio" ? "composio" : "linear-main"}
                   spellCheck={false}
                   autoComplete="off"
                   aria-invalid={touched && !!problems.name}
@@ -262,23 +291,43 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
                 )}
               </Field>
 
-              <Field data-invalid={touched && !!problems.baseUrl}>
-                <FieldLabel htmlFor="conn-base">API base URL{kind === "oauth2" ? " (optional)" : ""}</FieldLabel>
-                <Input
-                  id="conn-base"
-                  value={baseUrl}
-                  type="url"
-                  spellCheck={false}
-                  placeholder={
-                    kind === "oauth2" ? (client?.baseUrl ?? "https://api.github.com") : "https://api.linear.app"
-                  }
-                  aria-invalid={touched && !!problems.baseUrl}
-                  onChange={(e) => setBaseUrl(e.target.value)}
-                />
-                {err(problems.baseUrl) ?? (
-                  <FieldDescription>Calls can only go to paths under this URL.</FieldDescription>
-                )}
-              </Field>
+              {kind === "composio" ? (
+                <Field data-invalid={touched && !!problems.secret}>
+                  <FieldLabel htmlFor="conn-composio-key">Composio API key</FieldLabel>
+                  <Input
+                    id="conn-composio-key"
+                    type="password"
+                    autoComplete="off"
+                    value={secret}
+                    aria-invalid={touched && !!problems.secret}
+                    onChange={(e) => setSecret(e.target.value)}
+                  />
+                  {err(problems.secret) ?? (
+                    <FieldDescription>
+                      The project API key from the Composio dashboard. Stored encrypted; functions call Composio through
+                      hoard and never see it.
+                    </FieldDescription>
+                  )}
+                </Field>
+              ) : (
+                <Field data-invalid={touched && !!problems.baseUrl}>
+                  <FieldLabel htmlFor="conn-base">API base URL{kind === "oauth2" ? " (optional)" : ""}</FieldLabel>
+                  <Input
+                    id="conn-base"
+                    value={baseUrl}
+                    type="url"
+                    spellCheck={false}
+                    placeholder={
+                      kind === "oauth2" ? (client?.baseUrl ?? "https://api.github.com") : "https://api.linear.app"
+                    }
+                    aria-invalid={touched && !!problems.baseUrl}
+                    onChange={(e) => setBaseUrl(e.target.value)}
+                  />
+                  {err(problems.baseUrl) ?? (
+                    <FieldDescription>Calls can only go to paths under this URL.</FieldDescription>
+                  )}
+                </Field>
+              )}
 
               {kind === "secret" ? (
                 <>
@@ -345,7 +394,7 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
                     )}
                   </Field>
                 </>
-              ) : (
+              ) : kind === "oauth2" ? (
                 <Field>
                   <FieldLabel htmlFor="conn-scopes">Scopes (optional)</FieldLabel>
                   <Input
@@ -357,7 +406,7 @@ export function CreateConnectionDialog({ scope }: { scope: ConnectionScope }) {
                   />
                   <FieldDescription>Leave empty for the OAuth app's defaults.</FieldDescription>
                 </Field>
-              )}
+              ) : null}
             </FieldGroup>
           </form>
         )}

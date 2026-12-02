@@ -98,7 +98,11 @@ export function AppConnectors({ app }: { app: AppRow }) {
 }
 
 function BindingRow({ binding: b }: { binding: BindingStatus }) {
-  const rules = [b.readOnly ? "read-only" : null, b.allow.length ? b.allow.join(", ") : "any path"]
+  const rules = [
+    b.as === "viewer" ? "as each visitor" : b.as === "app" ? "as the app" : null,
+    b.readOnly ? "read-only" : null,
+    b.allow.length ? b.allow.join(", ") : "any path",
+  ]
     .filter(Boolean)
     .join(" · ");
   return (

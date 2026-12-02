@@ -32,6 +32,7 @@ describe("connector form checks", () => {
     expect(authSummary({ kind: "secret", auth: { type: "header", header: "X-Api-Key" } })).toBe("X-Api-Key header");
     expect(authSummary({ kind: "secret", auth: { type: "basic", username: "ana" } })).toBe("Basic auth as ana");
     expect(authSummary({ kind: "oauth2", oauthClient: "github" })).toBe("OAuth via github");
+    expect(authSummary({ kind: "composio" })).toBe("Composio API key");
   });
 
   it("splits scopes and reads the OAuth return query", () => {

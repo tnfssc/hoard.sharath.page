@@ -35,7 +35,8 @@ export function TestConnectionDialog({
   onOpenChange: (open: boolean) => void;
 }) {
   const [method, setMethod] = useState<Method>("GET");
-  const [path, setPath] = useState("/");
+  // Composio answers 404 at its API root; this needs a valid project key.
+  const [path, setPath] = useState(connection.kind === "composio" ? "/auth_configs?limit=1" : "/");
   const test = useMutation({
     mutationFn: () => hoard.connectors.test(connection.id, { method, path: path.trim() || "/" }),
   });
