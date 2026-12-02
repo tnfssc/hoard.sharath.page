@@ -57,6 +57,12 @@ Data lives in the `data` volume (`/data/hoard.db`, app files, runtime cache). Th
 
 Step by step (dashboard or config file, DNS, Access, limits): [docs/cloudflare-tunnel.md](docs/cloudflare-tunnel.md).
 
+### Without Cloudflare
+
+hoard can serve HTTPS itself (`TLS_MODE=acme`, certificates from Let's Encrypt): [docs/deploy.md](docs/deploy.md#direct-https-tls_modeacme).
+A home machine without open ports can be reached through `hoard relay` on a cheap public VPS, which passes TLS
+through without reading it: [docs/relay.md](docs/relay.md).
+
 Hoard needs two kinds of hostnames: the control plane (console, admin, API) and a wildcard for apps.
 
 ```sh

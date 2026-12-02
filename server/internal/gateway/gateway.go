@@ -105,22 +105,35 @@ const TLSAskPath = "/_hoard/tls/ask"
 // a stranger's DNS pointed at the server would spend the CA's rate limits.
 // Apps get their certificate before their first deploy.
 func (g *Gateway) TLSAsk(w http.ResponseWriter, r *http.Request) {
-	host := hostname(r.URL.Query().Get("domain"))
-	ok := host != "" && host == g.Cfg.ControlHost
-	if label, org, isApp := g.Cfg.ParseAppHost(host); !ok && isApp {
-		_, err := g.Apps.SiteByHost(r.Context(), label, org)
-		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			slog.Error("tls ask", "host", host, "err", err)
-			plain(w, http.StatusInternalServerError, "Something went wrong.")
-			return
-		}
-		ok = err == nil
+	ok, err := g.ServesHost(r.Context(), hostname(r.URL.Query().Get("domain")))
+	if err != nil {
+		slog.Error("tls ask", "err", err)
+		plain(w, http.StatusInternalServerError, "Something went wrong.")
+		return
 	}
 	if !ok {
 		plain(w, http.StatusNotFound, "No certificate for this name.")
 		return
 	}
 	plain(w, http.StatusOK, "ok")
+}
+
+// ServesHost reports whether hoard serves host: the control host, or an
+// existing app. TLSAsk and the ACME HostPolicy both ask this, so only served
+// names ever get certificates.
+func (g *Gateway) ServesHost(ctx context.Context, host string) (bool, error) {
+	if host != "" && host == g.Cfg.ControlHost {
+		return true, nil
+	}
+	label, org, isApp := g.Cfg.ParseAppHost(host)
+	if !isApp {
+		return false, nil
+	}
+	_, err := g.Apps.SiteByHost(ctx, label, org)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func plain(w http.ResponseWriter, status int, msg string) {

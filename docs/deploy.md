@@ -2,7 +2,8 @@
 
 hoard is one binary. It serves the console, the admin panel, the core API, tenant apps and their functions, and it
 keeps everything in one data directory. The Docker image only wraps that binary. hoard speaks plain HTTP, so put
-something that terminates TLS in front of it: a Cloudflare Tunnel or Caddy on the same host ([TLS](#tls)).
+something that terminates TLS in front of it: a Cloudflare Tunnel or Caddy on the same host ([TLS](#tls)). Or let
+hoard terminate TLS itself with `TLS_MODE=acme` ([below](#direct-https-tls_modeacme)).
 
 ## What you need
 
@@ -251,6 +252,38 @@ first.
 
 A new release may embed a newer function runtime; the old one under `DATA_DIR/runtime/` is removed after the new one
 is unpacked. Release notes call out configuration changes.
+
+## Direct HTTPS (`TLS_MODE=acme`)
+
+Without a proxy in front, hoard can terminate TLS itself. Certificates come from an ACME CA (Let's Encrypt by
+default), one per hostname, issued on first use. Set:
+
+```ini
+BASE_URL=https://hoard.example.com
+TLS_MODE=acme
+ACME_EMAIL=you@example.com          # optional, for expiry notices
+```
+
+hoard then listens on `HTTPS_ADDR` (`:443`) and `HTTP_ADDR` (`:80`, which answers ACME HTTP-01 and redirects
+everything else to https). `ADDR` is not used in this mode. Needs ports 80 and 443 reachable from the internet,
+DNS for the control host and each app host pointing at the box, and the directory at `DATA_DIR/certs` kept between
+restarts (it holds the account key; losing it means new issuance, which counts against rate limits).
+
+- Certificates are issued only for names hoard serves (the control host, existing apps). Other names are refused
+  before the CA is contacted.
+- Validation is TLS-ALPN-01 on port 443, so ports 80 and 443 must not be blocked by a proxy at the edge.
+- `ACME_CA=staging` uses Let's Encrypt staging (untrusted certificates, separate rate limits) for trying things out.
+  Any `https://` directory URL works for a private CA.
+- Cloudflare proxy (orange cloud) breaks TLS-ALPN-01. Use a tunnel, or the relay.
+- No home-network port forwarding? Use the relay: [relay.md](relay.md).
+
+| Variable     | Default            | Meaning                                                                                      |
+| ------------ | ------------------ | -------------------------------------------------------------------------------------------- |
+| `TLS_MODE`   | `off`              | `off`: plain HTTP on `ADDR` (proxy terminates TLS). `acme`: hoard serves HTTPS               |
+| `ACME_EMAIL` | –                  | Contact address for the CA account                                                           |
+| `ACME_CA`    | Let's Encrypt prod | `prod`, `staging`, or an `https://` directory URL                                            |
+| `HTTPS_ADDR` | `:443`             | Direct HTTPS listener; `off` only with `RELAY_URL`                                           |
+| `HTTP_ADDR`  | `:80`              | Port 80 listener for HTTP-01 and redirects; `off` disables. Healthchecks use it in this mode |
 
 ## Configuration
 
