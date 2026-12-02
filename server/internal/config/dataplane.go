@@ -13,8 +13,8 @@ import (
 // runtime and per-invocation limits that are platform-wide (CPU per request is
 // an org quota, see quota.Limits).
 type DataPlane struct {
-	// AppsDomain is the parent of every app host: an app with label "todo" is
-	// served at todo.<AppsDomain>. Empty disables app hosting.
+	// AppsDomain is the parent of every org's app hosts: app "todo" of org
+	// "acme" is served at todo.acme.<AppsDomain>. Empty disables app hosting.
 	AppsDomain string
 	// ControlHost is the hostname (no port) of the control plane: console,
 	// admin and the core API. Requests for other non-app hosts get 404.
@@ -74,18 +74,84 @@ func parseProxies(raw string) ([]netip.Prefix, error) {
 	return out, nil
 }
 
-// AppURL is the public URL of the app with this label, using BASE_URL's
-// scheme and port, e.g. http://todo.hoard.localhost:3000/. Empty when app
-// hosting is off.
-func (c Config) AppURL(label string) string {
-	if c.AppsDomain == "" {
+// AppHost is the hostname of app label in the org with slug org:
+// <label>.<org>.<AppsDomain>. Empty when app hosting is off.
+func (d DataPlane) AppHost(label, org string) string {
+	if d.AppsDomain == "" {
 		return ""
 	}
-	host := label + "." + c.AppsDomain
+	return label + "." + org + "." + d.AppsDomain
+}
+
+// ParseAppHost splits an app host (lowercase, no port) into its app label and
+// org slug. Any other name is not an app host: AppsDomain itself, an org's
+// own name (<org>.<AppsDomain>) and anything deeper than an app.
+func (d DataPlane) ParseAppHost(host string) (label, org string, ok bool) {
+	if d.AppsDomain == "" {
+		return "", "", false
+	}
+	rest, found := strings.CutSuffix(host, "."+d.AppsDomain)
+	if !found {
+		return "", "", false
+	}
+	label, org, found = strings.Cut(rest, ".")
+	if !found || label == "" || org == "" || strings.Contains(org, ".") {
+		return "", "", false
+	}
+	return label, org, true
+}
+
+// ReservedOrg reports whether an org with this slug would own the control
+// host or a name above it (<org>.<AppsDomain> is the control host or one of
+// its parents). Its apps would then be shadowed by the control plane or sit
+// next to it under the org's name, able to set cookies the control plane
+// receives.
+func (d DataPlane) ReservedOrg(org string) bool {
+	if d.AppsDomain == "" || d.ControlHost == "" {
+		return false
+	}
+	h := org + "." + d.AppsDomain
+	return d.ControlHost == h || strings.HasSuffix(d.ControlHost, "."+h)
+}
+
+// ReservedApp reports whether an app host would be the control host.
+func (d DataPlane) ReservedApp(label, org string) bool {
+	return d.AppsDomain != "" && d.AppHost(label, org) == d.ControlHost
+}
+
+// AppURL is the public URL of an app, using BASE_URL's scheme and port, e.g.
+// http://todo.acme.hoard.localhost:3000/. Empty when app hosting is off.
+func (c Config) AppURL(label, org string) string {
+	host := c.AppHost(label, org)
+	if host == "" {
+		return ""
+	}
 	if p := c.BaseURL.Port(); p != "" {
 		host = net.JoinHostPort(host, p)
 	}
 	return c.BaseURL.Scheme + "://" + host + "/"
+}
+
+// maxAppsDomain leaves room for "<label>.<org>." in a 253-byte hostname with
+// both labels at their longest (slug.MaxLen, 40).
+const maxAppsDomain = 253 - 2*(40+1)
+
+// validAppsDomain checks DNS label syntax and length.
+func validAppsDomain(d string) bool {
+	if len(d) > maxAppsDomain || !strings.Contains(d, ".") && d != "localhost" {
+		return false
+	}
+	for _, l := range strings.Split(d, ".") {
+		if l == "" || len(l) > 63 || l[0] == '-' || l[len(l)-1] == '-' {
+			return false
+		}
+		for _, c := range l {
+			if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func loadDataPlane(get func(key, def string) string, cfg *Config) []error {
@@ -100,8 +166,8 @@ func loadDataPlane(get func(key, def string) string, cfg *Config) []error {
 		ControlHost:    strings.TrimSuffix(strings.ToLower(get("CONTROL_HOST", host)), "."),
 		EdgeRuntimeBin: get("EDGE_RUNTIME_BIN", ""),
 	}
-	if d.AppsDomain != "" && (strings.ContainsAny(d.AppsDomain, ":/ ") || !strings.Contains(d.AppsDomain, ".") && d.AppsDomain != "localhost") {
-		errs = append(errs, fmt.Errorf("APPS_DOMAIN must be a domain like apps.example.com, got %q", d.AppsDomain))
+	if d.AppsDomain != "" && !validAppsDomain(d.AppsDomain) {
+		errs = append(errs, fmt.Errorf("APPS_DOMAIN must be a domain like apps.example.com, at most %d characters, got %q", maxAppsDomain, d.AppsDomain))
 	}
 	if strings.ContainsAny(d.ControlHost, ":/ ") {
 		errs = append(errs, fmt.Errorf("CONTROL_HOST must be a hostname without port, got %q", d.ControlHost))

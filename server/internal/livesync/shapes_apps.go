@@ -76,8 +76,10 @@ type appRow struct {
 
 const appRowSQL = `SELECT a.id, a.org_id, a.label, a.name, a.access_policy, a.active_deployment_id, a.kv_bytes, a.logs_enabled,
 	a.created_by, a.created_at, a.updated_at, d.created_at, d.size, d.file_count,
-	COALESCE(u.requests, 0), COALESCE(u.static_requests, 0), COALESCE(u.cpu_ms, 0), COALESCE(u.egress_bytes, 0)
+	COALESCE(u.requests, 0), COALESCE(u.static_requests, 0), COALESCE(u.cpu_ms, 0), COALESCE(u.egress_bytes, 0),
+	COALESCE(o.slug, '')
 	FROM apps a
+	LEFT JOIN orgs o ON o.id = a.org_id
 	LEFT JOIN deployments d ON d.id = a.active_deployment_id
 	LEFT JOIN usage_daily u ON u.org_id = a.org_id AND u.app_id = a.id AND u.day = ?
 	WHERE `
@@ -87,9 +89,10 @@ func (env Env) scanApp(rows *sql.Rows) (Row, error) {
 	var policy string
 	var active sql.NullString
 	var depAt, depSize, depFiles sql.NullInt64
+	var org string
 	err := rows.Scan(&a.ID, &a.OrgID, &a.Label, &a.Name, &policy, &active, &a.KVBytes, &a.LogsEnabled, &a.CreatedBy, &a.CreatedAt,
 		&a.UpdatedAt, &depAt, &depSize, &depFiles,
-		&a.Today.Requests, &a.Today.StaticRequests, &a.Today.CPUMs, &a.Today.EgressBytes)
+		&a.Today.Requests, &a.Today.StaticRequests, &a.Today.CPUMs, &a.Today.EgressBytes, &org)
 	a.AccessPolicy = json.RawMessage(policy)
 	if active.Valid {
 		a.ActiveDeploymentID = &active.String
@@ -98,7 +101,7 @@ func (env Env) scanApp(rows *sql.Rows) (Row, error) {
 		}
 	}
 	if env.AppURL != nil {
-		a.URL = env.AppURL(a.Label)
+		a.URL = env.AppURL(a.Label, org)
 	}
 	return Row{a.ID, a}, err
 }

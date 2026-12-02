@@ -35,8 +35,8 @@ type Service struct {
 	st       *store.Store
 	layout   Layout
 	defaults quota.Limits
-	// reserved returns true for labels that would shadow the control plane.
-	reserved func(label string) bool
+	// reserved returns true for app hosts that would be the control plane's.
+	reserved func(label, org string) bool
 
 	locksMu sync.Mutex
 	locks   map[string]*sync.Mutex
@@ -65,12 +65,12 @@ type DeployHook func(ctx context.Context, tx store.Tx, d DeployCheck) error
 func (s *Service) OnDeploy(h DeployHook) { s.hooks = append(s.hooks, h) }
 
 // NewService creates the service; root is DATA_DIR/apps.
-func NewService(st *store.Store, root string, defaults quota.Limits, reserved func(string) bool) (*Service, error) {
+func NewService(st *store.Store, root string, defaults quota.Limits, reserved func(label, org string) bool) (*Service, error) {
 	if err := os.MkdirAll(root, 0o750); err != nil {
 		return nil, err
 	}
 	if reserved == nil {
-		reserved = func(string) bool { return false }
+		reserved = func(string, string) bool { return false }
 	}
 	return &Service{st: st, layout: Layout{Root: root}, defaults: defaults, reserved: reserved,
 		locks: map[string]*sync.Mutex{}, cache: newCache(), now: time.Now}, nil
@@ -115,12 +115,13 @@ func userErr(code, format string, args ...any) error {
 	return &UserError{Code: code, Msg: fmt.Sprintf(format, args...)}
 }
 
-// ValidateLabel checks a requested hostname label.
-func (s *Service) ValidateLabel(label string) error {
-	if err := slug.Validate(label); err != nil {
+// ValidateLabel checks a requested app label, the first label of the app's
+// host <label>.<org>.<APPS_DOMAIN>.
+func (s *Service) ValidateLabel(label, org string) error {
+	if err := slug.ValidateLabel(label); err != nil {
 		return userErr("invalid_label", "Label: %s.", err.Error())
 	}
-	if s.reserved(label) {
+	if s.reserved(label, org) {
 		return userErr("invalid_label", "Label: that name is reserved.")
 	}
 	return nil
@@ -142,11 +143,16 @@ func RandomLabel() string {
 	return string(out)
 }
 
-// Create inserts a new app without a deployment. Empty label picks a random one.
+// Create inserts a new app without a deployment. Empty label picks a random
+// one. Labels are unique within the org.
 func (s *Service) Create(ctx context.Context, orgID, userID, label, name string) (*App, int64, error) {
+	org, err := store.OrgByID(ctx, s.st.DB(), orgID)
+	if err != nil {
+		return nil, 0, err
+	}
 	random := label == ""
 	if !random {
-		if err := s.ValidateLabel(label); err != nil {
+		if err := s.ValidateLabel(label, org.Slug); err != nil {
 			return nil, 0, err
 		}
 	}
@@ -155,7 +161,7 @@ func (s *Service) Create(ctx context.Context, orgID, userID, label, name string)
 		if random {
 			label = RandomLabel()
 		}
-		a := &App{ID: auth.NewID("app"), OrgID: orgID, Label: label, Name: name,
+		a := &App{ID: auth.NewID("app"), OrgID: orgID, OrgSlug: org.Slug, Label: label, Name: name,
 			CreatedBy: userID, CreatedAt: now, UpdatedAt: now}
 		if a.Name == "" {
 			a.Name = label
@@ -185,7 +191,7 @@ func (s *Service) Create(ctx context.Context, orgID, userID, label, name string)
 			if random && attempt < 5 {
 				continue
 			}
-			return nil, 0, userErr("label_taken", "That label is taken. Pick another.")
+			return nil, 0, userErr("label_taken", "Your organization already has an app with that label. Pick another.")
 		}
 		if err != nil {
 			return nil, 0, err

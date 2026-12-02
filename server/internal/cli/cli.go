@@ -59,7 +59,8 @@ Apps:
                                                    function logs (console + one line per request)
   hoard logs <app> --enable|--disable              turn recording on or off (off by default)
 
-<app> is an app label (todo) or id (app_...). deploy remembers the app in
+<app> is an app label (todo, served at todo.<org-slug>.<apps-domain>) or id
+(app_...). Labels are unique within the key's org. deploy remembers the app in
 <dir>/.hoard.json (a dotfile, never deployed).
 
 Flags: --json prints one JSON document on stdout (errors too) for scripts.

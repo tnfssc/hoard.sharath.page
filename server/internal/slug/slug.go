@@ -1,7 +1,8 @@
-// Package slug validates and derives the short names orgs (and later apps)
-// use in hostnames. Rules match DNS labels so a slug can become
-// <slug>.<base-domain> without translation. The TypeScript copy in
-// packages/sdk shares testdata/cases.json with this package.
+// Package slug validates and derives the short names orgs and apps use in
+// hostnames (<app-label>.<org-slug>.<APPS_DOMAIN>). Rules match DNS labels
+// (well under the 63-character limit) so both become hostname labels without
+// translation. The TypeScript copy in packages/sdk shares testdata/cases.json
+// with this package.
 package slug
 
 import (
@@ -14,7 +15,8 @@ const (
 	MaxLen = 40
 )
 
-// reserved slugs collide with control-plane hostnames or paths.
+// reserved org slugs collide with control-plane hostnames or paths, or would
+// give an org a misleading name directly under APPS_DOMAIN.
 var reserved = map[string]bool{
 	"admin": true, "api": true, "app": true, "apps": true, "console": true,
 	"hoard": true, "www": true, "static": true, "assets": true, "auth": true,
@@ -22,13 +24,27 @@ var reserved = map[string]bool{
 }
 
 var (
-	ErrLength   = errors.New("slug must be 3 to 40 characters")
-	ErrChars    = errors.New("slug may only contain lowercase letters, digits and single hyphens, and must start with a letter")
-	ErrReserved = errors.New("slug is reserved")
+	ErrLength   = errors.New("use 3 to 40 characters")
+	ErrChars    = errors.New("use only lowercase letters, digits and single hyphens, starting with a letter")
+	ErrReserved = errors.New("that name is reserved")
 )
 
-// Validate returns nil when s is a usable slug.
+// Validate returns nil when s is a usable org slug: a valid label that is not
+// reserved. Org slugs are DNS labels directly under APPS_DOMAIN.
 func Validate(s string) error {
+	if err := ValidateLabel(s); err != nil {
+		return err
+	}
+	if reserved[s] {
+		return ErrReserved
+	}
+	return nil
+}
+
+// ValidateLabel returns nil when s is a usable app label. App labels sit
+// under their org's slug (<label>.<org>.<APPS_DOMAIN>), so they can't collide
+// with control-plane names and skip the reserved list.
+func ValidateLabel(s string) error {
 	if len(s) < MinLen || len(s) > MaxLen {
 		return ErrLength
 	}
@@ -39,9 +55,6 @@ func Validate(s string) error {
 		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-') {
 			return ErrChars
 		}
-	}
-	if reserved[s] {
-		return ErrReserved
 	}
 	return nil
 }

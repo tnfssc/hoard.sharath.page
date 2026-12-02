@@ -17,11 +17,13 @@
     "ac--me",
     "ac_me",
     "ac me",
+    "ac.me",
     "admin",
     "www",
     "abcdefghijabcdefghijabcdefghijabcdefghijk",
     "acmé"
   ],
+  "labelOnly": ["admin", "www", "api", "hoard"],
   "fromName": [
     { "name": "Acme Labs", "slug": "acme-labs" },
     { "name": "  Hello,   World!! ", "slug": "hello-world" },

@@ -131,7 +131,7 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 	}
 
 	// Control-plane routes. The data plane's host router sits in front:
-	// <label>.<APPS_DOMAIN> goes to tenant apps, CONTROL_HOST here.
+	// <label>.<org>.<APPS_DOMAIN> goes to tenant apps, CONTROL_HOST here.
 	mux := http.NewServeMux()
 	apiHandler := core.Handler()
 	mux.Handle(api.Prefix+"/", apiHandler)

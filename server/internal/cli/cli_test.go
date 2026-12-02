@@ -155,7 +155,7 @@ func (h *harness) must(want int, args ...string) map[string]any {
 // appGet fetches a path from an app host through the gateway.
 func (h *harness) appGet(label, path string) (int, string) {
 	req, _ := http.NewRequest("GET", h.srv.URL+path, nil)
-	req.Host = label + ".apps.test"
+	req.Host = label + ".acme.apps.test"
 	res, err := http.DefaultClient.Do(req)
 	if err != nil {
 		h.t.Fatal(err)
@@ -217,7 +217,7 @@ func TestCLIAgainstServer(t *testing.T) {
 	h.must(ExitNotFound, "deploy", app, "--app", "todo")
 
 	dep := h.must(0, "deploy", app, "--app", "todo", "--create", "--json")
-	if dep["url"] != "http://todo.apps.test:3999/" || dep["created"] != true {
+	if dep["url"] != "http://todo.acme.apps.test:3999/" || dep["created"] != true {
 		t.Fatalf("deploy: %v", dep)
 	}
 	if fns := dep["functions"].([]any); len(fns) != 1 || fns[0] != "/api/todos" {

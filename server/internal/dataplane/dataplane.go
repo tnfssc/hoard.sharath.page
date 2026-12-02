@@ -49,7 +49,7 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 	}
 	signer := egress.NewSigner(key)
 	gw := &gateway.Gateway{Cfg: cfg, Signer: signer}
-	svc, err := apps.NewService(st, filepath.Join(cfg.DataDir, "apps"), cfg.QuotaDefaults, gw.ReservedLabel)
+	svc, err := apps.NewService(st, filepath.Join(cfg.DataDir, "apps"), cfg.QuotaDefaults, cfg.ReservedApp)
 	if err != nil {
 		return nil, err
 	}
@@ -58,14 +58,13 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 		return nil, err
 	}
 	acc, err := access.New(access.Options{
-		Cfg: cfg, Store: st, Core: core, Secret: secret, AppURL: gw.URLFor,
-		LookupLabel: func(ctx context.Context, label string) (access.App, error) {
-			site, err := svc.SiteByLabel(ctx, label)
+		Cfg: cfg, Store: st, Core: core, Secret: secret,
+		LookupHost: func(ctx context.Context, label, org string) (access.App, error) {
+			site, err := svc.SiteByHost(ctx, label, org)
 			if err != nil {
 				return access.App{}, err
 			}
-			a := site.App
-			return access.App{ID: a.ID, OrgID: a.OrgID, Label: a.Label, Name: a.Name, Policy: a.AccessPolicy}, nil
+			return gateway.AccessApp(site.App), nil
 		},
 	})
 	if err != nil {
@@ -111,7 +110,7 @@ func Setup(ctx context.Context, cfg config.Config, st *store.Store, core *api.Se
 		}
 	})
 
-	core.Mount(apps.NewAPI(svc, gw.URLFor).Routes()...)
+	core.Mount(apps.NewAPI(svc, cfg.AppURL).Routes()...)
 	core.Mount(meter.Routes()...)
 	core.Mount(acc.Routes()...)
 	core.Mount(logs.Routes(core.Resolve)...)

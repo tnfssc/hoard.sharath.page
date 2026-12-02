@@ -1,6 +1,7 @@
 package access
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -10,6 +11,17 @@ import (
 	"hoard.sharath.page/server/internal/auth"
 	"hoard.sharath.page/server/internal/store"
 )
+
+// userSessions lists the user's live app sessions with each app's host.
+func (s *Service) userSessions(ctx context.Context, userID string) ([]AppSession, error) {
+	list, err := listUserAppSessions(ctx, s.st.DB(), userID, s.now().UnixMilli())
+	for i := range list {
+		if list[i].appLabel != "" && list[i].orgSlug != "" {
+			list[i].AppHost = s.cfg.AppHost(list[i].appLabel, list[i].orgSlug)
+		}
+	}
+	return list, err
+}
 
 // Routes are the core-API routes of the access gateway. Per-app policies are
 // set through PUT /apps/{id}/access (apps package, validated by
@@ -48,7 +60,7 @@ func (s *Service) listSessions(w http.ResponseWriter, r *http.Request) error {
 	if err := auth.RequireUser(p); err != nil {
 		return err
 	}
-	list, err := listUserAppSessions(r.Context(), s.st.DB(), p.UserID, s.now().UnixMilli())
+	list, err := s.userSessions(r.Context(), p.UserID)
 	if err != nil {
 		return err
 	}

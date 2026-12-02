@@ -160,7 +160,7 @@ func fixture(t *testing.T, driver string, limits quota.Limits) (*Service, *store
 	if _, err := st.Write(ctx, func(tx store.Tx) error { return store.CreateOrg(ctx, tx, org, "usr_1", "mem_1", 1) }); err != nil {
 		t.Fatal(err)
 	}
-	svc, err := NewService(st, filepath.Join(dir, "apps"), limits, func(l string) bool { return l == "control" })
+	svc, err := NewService(st, filepath.Join(dir, "apps"), limits, func(l, o string) bool { return l == "control" && o == "acme" })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,12 +312,31 @@ func TestServiceLifecycle(t *testing.T) {
 			}
 
 			// Host lookup.
-			site, err := svc.SiteByLabel(ctx, "todo")
+			site, err := svc.SiteByHost(ctx, "todo", "acme")
 			if err != nil || site.App.ID != a.ID || !strings.HasSuffix(site.DeployDir, d1.Deployment.ID) {
 				t.Fatalf("site: %+v %v", site, err)
 			}
-			if _, err := svc.SiteByLabel(ctx, "nope"); !errors.Is(err, store.ErrNotFound) {
+			if _, err := svc.SiteByHost(ctx, "nope", "acme"); !errors.Is(err, store.ErrNotFound) {
 				t.Fatal("unknown label")
+			}
+			// Labels are per org: another org may use "todo" (and "control",
+			// reserved only under acme here), and its host resolves to its app.
+			beta := &store.Org{ID: "org_2", Slug: "beta", Name: "Beta"}
+			if _, err := st.Write(ctx, func(tx store.Tx) error { return store.CreateOrg(ctx, tx, beta, "usr_1", "mem_2", 1) }); err != nil {
+				t.Fatal(err)
+			}
+			b, _, err := svc.Create(ctx, beta.ID, "usr_1", "todo", "")
+			if err != nil || b.OrgSlug != "beta" {
+				t.Fatalf("same label in another org: %+v %v", b, err)
+			}
+			if _, _, err := svc.Create(ctx, beta.ID, "usr_1", "control", ""); err != nil {
+				t.Fatalf("label reserved under another org: %v", err)
+			}
+			if site, err := svc.SiteByHost(ctx, "todo", "beta"); err != nil || site.App.ID != b.ID {
+				t.Fatalf("beta site: %+v %v", site, err)
+			}
+			if site, err := svc.SiteByHost(ctx, "todo", "acme"); err != nil || site.App.ID != a.ID || site.App.OrgSlug != "acme" {
+				t.Fatalf("acme site after beta create: %+v %v", site, err)
 			}
 
 			// Change log carries apps and deployments for the sync feed.
@@ -333,7 +352,7 @@ func TestServiceLifecycle(t *testing.T) {
 			if _, err := os.Stat(svc.layout.AppDir(a.ID)); !os.IsNotExist(err) {
 				t.Fatal("app dir kept")
 			}
-			if _, err := svc.SiteByLabel(ctx, "todo"); !errors.Is(err, store.ErrNotFound) {
+			if _, err := svc.SiteByHost(ctx, "todo", "acme"); !errors.Is(err, store.ErrNotFound) {
 				t.Fatal("deleted app still resolves")
 			}
 			u, _ = store.GetUsage(ctx, st.DB(), org)

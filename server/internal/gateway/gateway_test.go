@@ -67,7 +67,7 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	gw := &Gateway{Cfg: cfg, Access: access.AllowAll{}, Signer: egress.NewSigner([]byte("k"))}
-	svc, err := apps.NewService(st, filepath.Join(dir, "apps"), quota.BuiltinDefaults, gw.ReservedLabel)
+	svc, err := apps.NewService(st, filepath.Join(dir, "apps"), quota.BuiltinDefaults, cfg.ReservedApp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,23 +116,26 @@ func TestRouting(t *testing.T) {
 	if w := e.get(t, "evil.example", "/healthz"); w.Body.String() != "control" {
 		t.Fatalf("healthz on unknown host: %q", w.Body.String())
 	}
-	if w := e.get(t, "nope.hoard.localhost:3000", "/"); w.Code != 404 {
-		t.Fatalf("unknown app: %d", w.Code)
+	// Apps live at <label>.<org>.<APPS_DOMAIN>; nothing else under APPS_DOMAIN
+	// is an app: not the flat <label>.<APPS_DOMAIN>, not the org's own name,
+	// not deeper names, not the label under another org.
+	for _, host := range []string{"nope.acme.hoard.localhost:3000", "todo.hoard.localhost:3000", "acme.hoard.localhost",
+		"a.todo.acme.hoard.localhost", "todo.beta.hoard.localhost", ".acme.hoard.localhost"} {
+		if w := e.get(t, host, "/"); w.Code != 404 || w.Body.String() == "control" {
+			t.Fatalf("%s: %d %q", host, w.Code, w.Body.String())
+		}
 	}
-	if w := e.get(t, "a.todo.hoard.localhost", "/"); w.Code != 404 {
-		t.Fatalf("nested label: %d", w.Code)
-	}
-	if w := e.get(t, "TODO.hoard.localhost.:3000", "/"); !strings.Contains(w.Body.String(), "home") {
+	if w := e.get(t, "TODO.Acme.hoard.localhost.:3000", "/"); !strings.Contains(w.Body.String(), "home") {
 		t.Fatalf("case/trailing dot: %d %q", w.Code, w.Body.String())
 	}
-	if e.gw.URLFor("todo") != "http://todo.hoard.localhost:3000/" {
-		t.Fatal(e.gw.URLFor("todo"))
+	if u := e.gw.Cfg.AppURL("todo", "acme"); u != "http://todo.acme.hoard.localhost:3000/" {
+		t.Fatal(u)
 	}
 }
 
 func TestStatic(t *testing.T) {
 	e := setup(t)
-	host := "todo.hoard.localhost:3000"
+	host := "todo.acme.hoard.localhost:3000"
 	w := e.get(t, host, "/")
 	if w.Code != 200 || w.Body.String() != "<h1>home</h1>" || w.Header().Get("Cache-Control") != "no-cache" ||
 		!strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
@@ -173,7 +176,7 @@ func TestStatic(t *testing.T) {
 
 func TestFunctionsWithoutRuntime(t *testing.T) {
 	e := setup(t)
-	w := e.get(t, "todo.hoard.localhost:3000", "/api/hello")
+	w := e.get(t, "todo.acme.hoard.localhost:3000", "/api/hello")
 	var body struct {
 		Error struct{ Code, Message string }
 	}
@@ -181,7 +184,7 @@ func TestFunctionsWithoutRuntime(t *testing.T) {
 	if w.Code != 503 || body.Error.Code != "functions_unavailable" || !strings.Contains(body.Error.Message, "EDGE_RUNTIME_BIN") {
 		t.Fatalf("no runtime: %d %s", w.Code, w.Body.String())
 	}
-	if w := e.get(t, "todo.hoard.localhost:3000", "/api/missing"); w.Code != 404 {
+	if w := e.get(t, "todo.acme.hoard.localhost:3000", "/api/missing"); w.Code != 404 {
 		t.Fatalf("missing function: %d", w.Code)
 	}
 }
@@ -200,7 +203,7 @@ func TestFunctionLogs(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.gw.Logs = logs
-	host := "todo.hoard.localhost:3000"
+	host := "todo.acme.hoard.localhost:3000"
 	if w := e.get(t, host, "/api/hello"); w.Header().Get("Hoard-Request-Id") != "" {
 		t.Fatal("request id while logs are off")
 	}
