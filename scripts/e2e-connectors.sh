@@ -78,7 +78,7 @@ ok "fake upstream on 127.0.0.1:$UP_PORT (pid $UP_PID)"
 PORT="$(freeport)"
 APPS_DOMAIN=hoard.localhost
 env -i PATH="$PATH" HOME="$WORK" PORT="$PORT" ADDR="127.0.0.1:$PORT" DATA_DIR="$DATA" \
-  BASE_URL="http://localhost:$PORT" APPS_DOMAIN="$APPS_DOMAIN" FN_WALL_TIMEOUT=10s CONNECTORS_ALLOW_PRIVATE=1 DEFAULT_QUOTA_CPU_MS_PER_REQUEST=200 DB_DRIVER="${DB_DRIVER:-turso}" \
+  BASE_URL="http://localhost:$PORT" APPS_DOMAIN="$APPS_DOMAIN" FN_WALL_TIMEOUT=10s CONNECTORS_ALLOW_PRIVATE=1 DEFAULT_QUOTA_CPU_MS_PER_REQUEST=200 DB_DRIVER="${DB_DRIVER:-sqlite}" \
   "$WORK/hoard" serve >"$WORK/hoard.log" 2>&1 &
 HOARD_PID=$!
 for _ in $(seq 100); do curl -sf "http://127.0.0.1:$PORT/healthz" >/dev/null && break; sleep 0.1; done

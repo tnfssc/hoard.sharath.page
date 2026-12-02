@@ -144,7 +144,7 @@ await env.KV.put(`clicks:${code}`, String(n));
 
 | Limit                       | Value                                                    | When exceeded                           |
 | --------------------------- | -------------------------------------------------------- | --------------------------------------- |
-| CPU per request             | org quota, default **10 ms** (waiting on fetch/KV is free) | 503 `limit_exceeded`                   |
+| CPU per request             | org quota, default **50 ms** (waiting on fetch/KV is free) | 503 `limit_exceeded`                   |
 | Memory per isolate          | 128 MB (server setting)                                  | 503 `limit_exceeded`                    |
 | Wall time per request       | 30 s (server setting)                                    | 504 `wall_timeout`                      |
 | Function requests per day   | org quota, default 100,000 (UTC day; static files free)  | 429 `quota_exceeded` until 00:00 UTC    |
@@ -154,7 +154,7 @@ await env.KV.put(`clicks:${code}`, String(n));
 | KV                          | key 1-128 bytes, value up to 1 MiB, 10,000 keys per app  | `KV.put` throws                         |
 | Rollback history            | last 10 deployments besides the active one               | older ones are pruned                   |
 
-`hoard usage` shows the org's real limits and today's counters. 10 ms of CPU is plenty for JSON APIs over KV, not for
+`hoard usage` shows the org's real limits and today's counters. 50 ms of CPU is plenty for JSON APIs over KV, not for
 image processing or big loops.
 
 ### Access and visitor identity

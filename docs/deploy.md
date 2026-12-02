@@ -141,7 +141,7 @@ Everything lives in `DATA_DIR` (`/data` in the image):
 | `hoard.secret`             | Server secret (unless `HOARD_SECRET` is set). Seals connector credentials and signs Access tokens. Losing it breaks every stored connector secret | yes     |
 | `apps/`                    | Deployed files of every app                                                                                                                       | yes     |
 | `runtime/`                 | Unpacked function runtime (~130 MB) and its scratch files; recreated on demand                                                                    | no      |
-| `.cache/`                  | Unpacked Turso engine library; recreated on start                                                                                                 | no      |
+| `.cache/`                  | Unpacked Turso engine library (`DB_DRIVER=turso` only); recreated on start                                                                        | no      |
 
 The simplest consistent backup is to stop hoard, copy the directory, and start it again (a few seconds of
 downtime):
@@ -187,7 +187,7 @@ variable. Source of truth: `server/internal/config/` plus the few read in `cmd/h
 | `DATA_DIR`            | `./data` (`/data` in image) | Data directory, see above                                                                                   |
 | `DATABASE_URL`        | `file:$DATA_DIR/hoard.db`   | Only local `file:` URLs work                                                                                |
 | `DATABASE_AUTH_TOKEN` | –                           | Reserved for remote Turso; unused                                                                           |
-| `DB_DRIVER`           | `turso`                     | `turso` (tursogo) or `sqlite` (pure-Go modernc). Same file format                                           |
+| `DB_DRIVER`           | `sqlite`                    | `sqlite` (pure-Go modernc) or `turso` (tursogo). Same file format                                           |
 | `HOARD_SECRET`        | generated `hoard.secret`    | Server secret, at least 32 characters (`openssl rand -hex 32`). Changing it breaks sealed connector secrets |
 | `ADMIN_EMAILS`        | –                           | Comma-separated emails that are always platform admins                                                      |
 | `SIGNUP_MODE`         | `open`                      | `open` or `invite`. The first account is always allowed and becomes admin                                   |
@@ -215,12 +215,12 @@ New orgs get these; admins change them per org in the admin panel.
 | `DEFAULT_QUOTA_STORAGE_BYTES`       | `1073741824` (1 GiB) |
 | `DEFAULT_QUOTA_MAX_APPS`            | `10`                 |
 | `DEFAULT_QUOTA_FN_REQUESTS_PER_DAY` | `100000`             |
-| `DEFAULT_QUOTA_CPU_MS_PER_REQUEST`  | `10`                 |
+| `DEFAULT_QUOTA_CPU_MS_PER_REQUEST`  | `50`                 |
 
 ### Development only
 
 `HOARD_DEV_CONSOLE_URL` and `HOARD_DEV_ADMIN_URL` proxy the panels to Vite dev servers (`pnpm dev` sets them).
-`TURSO_GO_CACHE_DIR` moves the unpacked Turso library (default `DATA_DIR/.cache/turso`).
+`TURSO_GO_CACHE_DIR` moves the unpacked Turso library (default `DATA_DIR/.cache/turso`, `DB_DRIVER=turso` only).
 
 ## Limits worth knowing
 

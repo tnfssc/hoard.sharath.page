@@ -50,7 +50,8 @@ description: Verified 2026-12-02 — first request to a fresh function worker go
 ## Not done: separate startup CPU budget (Cloudflare-style)
 
 - `FN_STARTUP_CPU_MS` can't be honoured with stock v1.80.0, because one hard limit covers the worker's whole life.
-- The runtime's own boot is about 10 ms against a 10 ms default. A slower or loaded host (arm64, CI) could
+- The runtime's own boot is about 10 ms against a 10 ms default (default raised to 50 ms on 2026-12-02,
+  decision-cpu-50ms.md). A slower or loaded host (arm64, CI) could
   still kill the warm-up, and so every request to that function. Top-level code heavier than the per-request
   limit always fails.
 - Real fix options:

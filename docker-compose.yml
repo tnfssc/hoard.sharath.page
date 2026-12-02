@@ -34,7 +34,7 @@ services:
       # open | invite. The first account is always allowed and becomes admin:
       # sign up before exposing the URL, or use invite + ADMIN_EMAILS.
       SIGNUP_MODE: ${SIGNUP_MODE:-open}
-      # turso (default) | sqlite (pure Go, same file format).
+      # sqlite (default, pure Go) | turso (tursogo, same file format).
       DB_DRIVER: ${DB_DRIVER:-}
       # required (default): functions refuse to run without the Landlock
       # network sandbox (Linux 6.7+). optional: run them unconfined instead.

@@ -125,7 +125,7 @@ Server settings are environment variables:
 | `APPS_DOMAIN`                       | `hoard.localhost` for a localhost `BASE_URL` | Apps are served at `<label>.<APPS_DOMAIN>`; empty turns app hosting off    |
 | `DATA_DIR`                          | `./data` (`/data` in Docker)                 | Database, app files, runtime cache                                         |
 | `DATABASE_URL`                      | `file:$DATA_DIR/hoard.db`                    | Local database file                                                        |
-| `DB_DRIVER`                         | `turso`                                      | `turso` (Turso engine) or `sqlite` (modernc, pure Go); same file format    |
+| `DB_DRIVER`                         | `sqlite`                                     | `sqlite` (modernc, pure Go) or `turso` (Turso engine); same file format    |
 | `ADMIN_EMAILS`                      | —                                            | Comma-separated emails that are always platform admins                     |
 | `SIGNUP_MODE`                       | `open`                                       | `open`, or `invite` (only with an invitation link; first account allowed)  |
 | `SESSION_TTL`                       | `720h`                                       | Console session lifetime (sliding), at least `1h`                          |
@@ -135,7 +135,7 @@ Server settings are environment variables:
 | `DEFAULT_QUOTA_STORAGE_BYTES`       | `1073741824`                                 | Per-org storage (active deployments + KV)                                  |
 | `DEFAULT_QUOTA_MAX_APPS`            | `10`                                         | Per-org app count                                                          |
 | `DEFAULT_QUOTA_FN_REQUESTS_PER_DAY` | `100000`                                     | Per-org function requests per UTC day                                      |
-| `DEFAULT_QUOTA_CPU_MS_PER_REQUEST`  | `10`                                         | Per-request CPU limit for functions                                        |
+| `DEFAULT_QUOTA_CPU_MS_PER_REQUEST`  | `50`                                         | Per-request CPU limit for functions                                        |
 | `FN_MEMORY_MB`                      | `128`                                        | Memory per function isolate (16–4096)                                      |
 | `FN_WALL_TIMEOUT`                   | `30s`                                        | Wall-clock limit per function request (1s–15m)                             |
 | `EDGE_RUNTIME_BIN`                  | embedded copy                                | Path to an edge-runtime binary to use instead                              |

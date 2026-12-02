@@ -1,6 +1,6 @@
 ---
 name: db-drivers
-description: Finding/decision 2026-12-02 — tursogo is the default driver with modernc.org/sqlite as DB_DRIVER=sqlite fallback; both pass the full test suite; schema has no FOREIGN KEYs; image must be distroless/cc on a Debian builder.
+description: Finding/decision 2026-12-02 — modernc.org/sqlite is the default driver (DB_DRIVER=sqlite, decision-sqlite-default.md), tursogo is DB_DRIVER=turso; both pass the full test suite; schema has no FOREIGN KEYs; image must be distroless/cc on a Debian builder.
 ---
 
 # Database drivers
@@ -8,8 +8,8 @@ description: Finding/decision 2026-12-02 — tursogo is the default driver with 
 **Status:** coordinator guidance + agent findings 2026-12-02.
 **Code:** `server/internal/db/db.go`, `server/internal/db/migrations/`, `Dockerfile`
 
-- `db.Open(driver, url, dataDir)`: `turso` (default, `turso.tech/database/tursogo` v0.8.4) or `sqlite`
-  (`modernc.org/sqlite`, WAL, busy_timeout, `_txlock=immediate`). Same SQL, same file format. Selected with
+- `db.Open(driver, url, dataDir)`: `sqlite` (default since 2026-12-02, `modernc.org/sqlite`, WAL, busy_timeout,
+  `_txlock=immediate`) or `turso` (`turso.tech/database/tursogo` v0.8.4). Same SQL, same file format. Selected with
   `DB_DRIVER`. Only `file:` URLs; remote Turso isn't wired (see open questions).
 - Both drivers run `internal/db` (migrations + triggers) and the full `internal/api` flow test. Verified with
   tursogo: triggers, `json_object`, `AUTOINCREMENT`, `AFTER UPDATE OF col`, `ON CONFLICT DO UPDATE`.

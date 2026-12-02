@@ -98,7 +98,7 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 
 	driver := getenv("DB_DRIVER")
 	if driver == "" {
-		driver = db.DriverTurso
+		driver = db.DriverSQLite
 	}
 	conn, err := db.Open(bg, driver, cfg.DatabaseURL, cfg.DataDir)
 	if err != nil {

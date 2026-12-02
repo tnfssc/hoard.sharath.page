@@ -44,6 +44,9 @@ func TestParsesValues(t *testing.T) {
 	if cfg.QuotaDefaults.MaxApps != 3 || cfg.SignupMode != SignupInvite || cfg.DatabaseURL != "libsql://db.turso.io" {
 		t.Fatalf("bad parse: %+v", cfg)
 	}
+	if cfg.QuotaDefaults.CPUMsPerRequest != 50 {
+		t.Fatalf("default CPU per request = %d, want 50", cfg.QuotaDefaults.CPUMsPerRequest)
+	}
 }
 
 func TestRejectsBadValues(t *testing.T) {

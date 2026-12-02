@@ -139,6 +139,8 @@ Each has the default the agent went with, so work could continue.
     pinning purego v0.11.3 (`db-shutdown-crash.md`). It still shows turso's risk as a default: a native `.so`
     extracted at runtime, an old purego, and a pre-1.0 driver. Recommendation: default `DB_DRIVER=sqlite`
     (modernc) and keep `turso` opt-in until tursogo 1.0. Default as built: still `turso` (not switched).
+    **Resolved 2026-12-02:** default is now `sqlite` (modernc); `DB_DRIVER=turso` stays opt-in and in the
+    test matrix (`decision-sqlite-default.md`).
 50. **Relative imports escape the app** (security): a function can import another app's modules and any readable
     `.json` on the host via `../` paths, and boot errors leak host paths. The CLI/validator refuse escaping imports,
     but the server doesn't. **Fixed 2026-12-02**: per-entry import map plus a deploy-time check, and errors
@@ -200,3 +202,5 @@ Each has the default the agent went with, so work could continue.
     no separate startup limit; a warm-up request now absorbs it (`fix-cold-start-cpu.md`), but a slow or busy
     host (CI, arm64) can still kill the warm-up. Options: raise the default `cpuMsPerRequest` (e.g. 50 ms), or
     patch edge-runtime's per-request strategy and ship our own build. Default as built: 10 ms + warm-up.
+    **Resolved 2026-12-02:** default raised to 50 ms; 10 ms stays a per-org override. Migration 0009 moves rows
+    at 10 to 50 (`decision-cpu-50ms.md`).

@@ -47,7 +47,7 @@ program. Bisected: v0.10.2 crashes, v0.11.0 and later don't.
 
 ## Recommendation
 
-Make `sqlite` (modernc) the default and keep `turso` opt-in until tursogo reaches 1.0. The crash came from
+Done 2026-12-02: `sqlite` (modernc) is the default and `turso` is opt-in until tursogo reaches 1.0 (decision-sqlite-default.md). The crash came from
 tursogo's dependency stack, not the engine, but turso has other costs. It extracts a native `.so` at runtime.
 It depends on an old purego. Every `database/sql` connection opens its own `TursoDatabase` on the same file.
 It is pre-1.0 (v0.8.4 is the latest stable). modernc passes the same suite with none of these. See
