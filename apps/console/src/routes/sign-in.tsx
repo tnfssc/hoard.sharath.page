@@ -3,24 +3,29 @@ import { Button } from "@hoard/ui/components/ui/button";
 import { Field, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
 import { Input } from "@hoard/ui/components/ui/input";
 import { humanError } from "@hoard/ui/lib/human-error";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { AuthShell } from "@/components/auth-shell";
-import { hoard, principalChanged } from "@/lib/hoard";
+import { configQuery, hoard, principalChanged } from "@/lib/hoard";
 import { postAuthTarget } from "@/lib/navigation";
 
 export const Route = createFileRoute("/sign-in")({
-  validateSearch: (search: Record<string, unknown>): { redirect?: string } =>
-    typeof search.redirect === "string" ? { redirect: search.redirect } : {},
+  validateSearch: (search: Record<string, unknown>): { redirect?: string; reset?: boolean } => {
+    const out: { redirect?: string; reset?: boolean } = {};
+    if (typeof search.redirect === "string") out.redirect = search.redirect;
+    if (search.reset === true || search.reset === "true") out.reset = true;
+    return out;
+  },
   component: SignIn,
 });
 
 function SignIn() {
-  const { redirect } = Route.useSearch();
+  const { redirect, reset } = Route.useSearch();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
+  const config = useQuery(configQuery);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
 
@@ -58,6 +63,11 @@ function SignIn() {
         }}
       >
         <FieldGroup>
+          {reset ? (
+            <Alert>
+              <AlertDescription>Password updated. Sign in with your new password.</AlertDescription>
+            </Alert>
+          ) : null}
           {signIn.isError ? (
             <Alert variant="destructive">
               <AlertDescription>{humanError(signIn.error)}</AlertDescription>
@@ -84,6 +94,15 @@ function SignIn() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
+            {config.data?.mailEnabled ? (
+              <Link
+                to="/forgot-password"
+                search={{ redirect }}
+                className="justify-self-end text-sm text-muted-foreground underline-offset-4 hover:underline"
+              >
+                Forgot password?
+              </Link>
+            ) : null}
           </Field>
           <Button type="submit" disabled={signIn.isPending}>
             {signIn.isPending ? "Signing in…" : "Sign in"}
