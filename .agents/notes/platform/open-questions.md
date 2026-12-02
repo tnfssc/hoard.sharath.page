@@ -46,6 +46,7 @@ Each has the default the agent went with, so work could continue.
     scoped keys (read-only, deploy-only) later?
 14. **Open sign-up by default.** `SIGNUP_MODE=open`, first account becomes platform admin. A self-hoster who
     exposes the URL before signing up loses that race to anyone. Default: open; switch the default to `invite`?
+    **Resolved 2026-12-02:** keep `open` default; `SIGNUP_MODE=invite` (already built) is the single-tenant path.
 15. **No email.** Invites are links shown in the console; no verification or password-reset emails. Default:
     no mail. Add optional SMTP (password reset is what users will miss first)?
 16. **Panels on their own hostnames.** Panels call `/_hoard/api/v1` same-origin. On separate hostnames they'd
@@ -169,6 +170,7 @@ Each has the default the agent went with, so work could continue.
 62. **Functions fail closed without Landlock.** Default: `FN_SANDBOX=required`; on kernels < 6.7 (Debian 12,
     Ubuntu 22.04 stock) functions answer 503 until the operator sets `FN_SANDBOX=optional`
     (`decision-fn-sandbox-fail-closed.md`). Keep fail-closed, or default to optional for single-user installs?
+    **Resolved 2026-12-02:** keep fail-closed; kernel requirement is fine.
 63. **Compose publishes hoard on 127.0.0.1 only** (`HOARD_BIND`), and the tunnel profile runs cloudflared in hoard's
     network namespace so `TRUSTED_PROXIES=127.0.0.1,::1` is exact. Default as built. Want 0.0.0.0 for LAN trials?
 64. **Compose `image:` is `ghcr.io/tnfssc/hoard.sharath.page`**, so `docker compose up` pulls the release image
