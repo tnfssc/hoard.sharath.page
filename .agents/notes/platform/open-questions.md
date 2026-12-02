@@ -215,3 +215,10 @@ Each has the default the agent went with, so work could continue.
 76. **Invite mail is sent inside the request and reports `emailed`; reset mail is sent in the background and never
     reports failure to the requester** (so the response can't reveal the account). Default as built. Show failed
     reset sends to admins somewhere?
+77. **Flat hostnames use `<app>--<org>`, not `<app>-<org>`.** App labels and org slugs may contain single hyphens,
+    so `todo-acme-labs` is ambiguous; slugs never contain `--`. Default as built (`HOSTNAME_SCHEME=flat`). OK?
+78. **Per-org certificate ordering on Cloudflare (nested + tunnel) is manual.** The operator orders
+    `*.<org>.<APPS_DOMAIN>` via dashboard or API when an org is created. Default: manual, documented. Automate via
+    the Cloudflare API with a "certificate pending" state in the console?
+79. **Org slugs vs existing names in a shared zone** (`www`, `mail`, … beyond the reserved list) when apps share
+    the panel's domain. Default: documented only. Let operators extend the reserved list?
