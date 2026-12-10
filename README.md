@@ -150,6 +150,39 @@ Content-Type: multipart/form-data
 
 Use form field `file`.
 
+### Upload Chunked (Large Files / Behind Cloudflare)
+
+For files larger than a reverse proxy's single-request limit (such as Cloudflare's 100 MB cap), upload in chunks:
+
+1. Start a session (`filename`, `ttl`, and `size` can be passed as JSON or query parameters):
+
+```http
+POST /t/<tenant>/uploads
+Authorization: Bearer <jwt>
+Content-Type: application/json
+
+{"filename":"build.apk","ttl":"3d","size":1073741824}
+```
+
+2. Upload 0-based chunks (`PUT` is idempotent, so failed chunks can be retried safely):
+
+```http
+PUT /t/<tenant>/uploads/<upload_id>/chunks/<index>
+Authorization: Bearer <jwt>
+```
+
+3. Finalize (returns the same response as raw upload; supports `?format=text`):
+
+```http
+POST /t/<tenant>/uploads/<upload_id>/complete?format=text
+Authorization: Bearer <jwt>
+Content-Type: application/json
+
+{"chunks":21}
+```
+
+Abort an unfinished session with `DELETE /t/<tenant>/uploads/<upload_id>`. Abandoned sessions are swept after 1 hour. `./cli/hoard-upload` switches to 50 MiB chunked uploads automatically for files over 90 MiB.
+
 ### Serve File
 
 ```http
@@ -172,7 +205,7 @@ Content-Type: application/json
 
 The compose file binds the service to `127.0.0.1:8787` by default. Put your preferred reverse proxy or tunnel in front of it.
 
-Cloudflare's orange-cloud proxy and most Cloudflare Tunnel setups enforce request body limits that are too small for multi-GB uploads on non-enterprise plans. For large uploads, use a grey-cloud DNS record, direct host/port, or another upload path that bypasses Cloudflare's request body cap. Downloads through Cloudflare are fine.
+Cloudflare's orange-cloud proxy and most Cloudflare Tunnel setups enforce a 100 MB single-request body limit on non-enterprise plans. Use the chunked upload endpoints (`POST /t/<tenant>/uploads` → `PUT .../chunks/{index}` → `POST .../complete`) or `./cli/hoard-upload` (which chunks automatically above 90 MiB) to upload multi-GB files through Cloudflare. Downloads through Cloudflare are fine.
 
 ## Security Model
 

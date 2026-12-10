@@ -50,6 +50,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("PUT /upload", s.requireAuth(s.handleUploadRaw))
 	mux.HandleFunc("PUT /upload/{filename}", s.requireAuth(s.handleUploadRaw))
 	mux.HandleFunc("POST /upload", s.requireAuth(s.handleUploadMultipart))
+	mux.HandleFunc("POST /uploads", s.requireAuth(s.handleChunkedInit))
+	mux.HandleFunc("PUT /uploads/{id}/chunks/{index}", s.requireAuth(s.handleChunkedPut))
+	mux.HandleFunc("POST /uploads/{id}/complete", s.requireAuth(s.handleChunkedComplete))
+	mux.HandleFunc("DELETE /uploads/{id}", s.requireAuth(s.handleChunkedAbort))
 	mux.HandleFunc("GET /f/{id}", s.handleServe)
 	mux.HandleFunc("GET /f/{id}/{filename...}", s.handleServe)
 	// Tenant-scoped routes.
@@ -57,6 +61,10 @@ func (s *Server) routes() *http.ServeMux {
 	mux.HandleFunc("PUT /t/{tenant}/upload", s.requireTenantAuth(s.handleUploadRaw))
 	mux.HandleFunc("PUT /t/{tenant}/upload/{filename}", s.requireTenantAuth(s.handleUploadRaw))
 	mux.HandleFunc("POST /t/{tenant}/upload", s.requireTenantAuth(s.handleUploadMultipart))
+	mux.HandleFunc("POST /t/{tenant}/uploads", s.requireTenantAuth(s.handleChunkedInit))
+	mux.HandleFunc("PUT /t/{tenant}/uploads/{id}/chunks/{index}", s.requireTenantAuth(s.handleChunkedPut))
+	mux.HandleFunc("POST /t/{tenant}/uploads/{id}/complete", s.requireTenantAuth(s.handleChunkedComplete))
+	mux.HandleFunc("DELETE /t/{tenant}/uploads/{id}", s.requireTenantAuth(s.handleChunkedAbort))
 	mux.HandleFunc("GET /t/{tenant}/f/{id}", s.handleServe)
 	mux.HandleFunc("GET /t/{tenant}/f/{id}/{filename...}", s.handleServe)
 	// Root-admin tenant management.
@@ -579,8 +587,12 @@ func (s *Server) saveUpload(w http.ResponseWriter, r *http.Request, filename str
 		return
 	}
 
-	fileURL := s.publicBase(r) + tenantPrefix(tenant) + "/f/" + id + "/" + url.PathEscape(filename)
-	log.Printf("uploaded %s (%s, %d bytes, ttl %s) by %q", tenantPrefix(tenant)+"/f/"+id, filename, size, ttl, uploader(r))
+	s.writeUploadResult(w, r, tenant, meta, ttl)
+}
+
+func (s *Server) writeUploadResult(w http.ResponseWriter, r *http.Request, tenant string, meta *Meta, ttl time.Duration) {
+	fileURL := s.publicBase(r) + tenantPrefix(tenant) + "/f/" + meta.ID + "/" + url.PathEscape(meta.Filename)
+	log.Printf("uploaded %s (%s, %d bytes, ttl %s) by %q", tenantPrefix(tenant)+"/f/"+meta.ID, meta.Filename, meta.Size, ttl, meta.Uploader)
 
 	if r.URL.Query().Get("format") == "text" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
@@ -590,9 +602,9 @@ func (s *Server) saveUpload(w http.ResponseWriter, r *http.Request, filename str
 	}
 	writeJSON(w, http.StatusCreated, uploadResponse{
 		URL:       fileURL,
-		ID:        id,
-		Filename:  filename,
-		Size:      size,
+		ID:        meta.ID,
+		Filename:  meta.Filename,
+		Size:      meta.Size,
 		ExpiresAt: meta.ExpiresAt.UTC(),
 	})
 }

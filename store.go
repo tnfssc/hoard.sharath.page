@@ -42,7 +42,10 @@ type Meta struct {
 
 func (m Meta) Expired(now time.Time) bool { return !now.Before(m.ExpiresAt) }
 
-type Store struct{ dir string }
+type Store struct {
+	dir         string
+	uploadLocks uploadLocker
+}
 
 func NewStore(dir string) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -251,6 +254,7 @@ func (s *Store) Sweep(now time.Time) {
 }
 
 func (s *Store) sweepDir(root string, now time.Time) {
+	s.sweepUploads(filepath.Join(root, uploadsDirName), now)
 	entries, err := os.ReadDir(root)
 	if err != nil {
 		return

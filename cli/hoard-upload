@@ -10,6 +10,10 @@
 #   hoard-upload ./recording.mp4          # default server TTL (72h)
 #   hoard-upload ./recording.mp4 12h      # custom TTL (Go duration or Nd)
 #   url=$(hoard-upload frame.png)         # capture the link
+#
+# Files larger than HOARD_CHUNK_THRESHOLD (default 90 MiB) are uploaded in
+# chunks of HOARD_CHUNK_SIZE (default 50 MiB) so multi-GB files work behind
+# proxies with a 100 MB per-request body limit (e.g. Cloudflare Tunnel).
 set -euo pipefail
 
 file="${1:?usage: hoard-upload <file> [ttl]}"
@@ -26,8 +30,92 @@ name=$(basename -- "$file" | tr -c 'A-Za-z0-9._-' '-' | tr -s '-' | sed 's/^[-.]
 base="${HOARD_URL%/}"
 [ -n "${HOARD_TENANT:-}" ] && base="${base}/t/${HOARD_TENANT}"
 
-url="${base}/upload/${name}?format=text"
-[ -n "$ttl" ] && url="${url}&ttl=${ttl}"
+size=$(wc -c < "$file" | tr -d '[:space:]')
+chunk_threshold="${HOARD_CHUNK_THRESHOLD:-94371840}" # 90 MiB
+chunk_size="${HOARD_CHUNK_SIZE:-52428800}"           # 50 MiB
 
-curl -fsS -T "$file" -H "Authorization: Bearer ${HOARD_TOKEN}" "$url"
-echo
+if [ "$size" -le "$chunk_threshold" ]; then
+  url="${base}/upload/${name}?format=text"
+  [ -n "$ttl" ] && url="${url}&ttl=${ttl}"
+
+  curl -fsS -T "$file" -H "Authorization: Bearer ${HOARD_TOKEN}" "$url"
+  echo
+  exit 0
+fi
+
+init_url="${base}/uploads?filename=${name}&size=${size}"
+[ -n "$ttl" ] && init_url="${init_url}&ttl=${ttl}"
+
+init_resp=$(curl -fsS -X POST \
+  -H "Authorization: Bearer ${HOARD_TOKEN}" \
+  "$init_url")
+
+upload_id=$(printf '%s' "$init_resp" | sed -n 's/.*"upload_id"[[:space:]]*:[[:space:]]*"\([0-9a-f]*\)".*/\1/p')
+if [ -z "$upload_id" ]; then
+  echo "hoard-upload: failed to start chunked upload: ${init_resp}" >&2
+  exit 1
+fi
+
+completed=0
+cleanup() {
+  if [ "$completed" -eq 0 ] && [ -n "${upload_id:-}" ]; then
+    curl -fsS -X DELETE \
+      -H "Authorization: Bearer ${HOARD_TOKEN}" \
+      "${base}/uploads/${upload_id}" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+offset=0
+index=0
+mib=1048576
+
+send_chunk() {
+  local idx="$1" off="$2" len="$3"
+  if [ $((chunk_size % mib)) -eq 0 ] && [ $((off % mib)) -eq 0 ]; then
+    local skip_mb=$((off / mib))
+    local count_mb=$(((len + mib - 1) / mib))
+    dd if="$file" bs="$mib" skip="$skip_mb" count="$count_mb" status=none \
+      | curl -fsS -T - \
+          -H "Content-Length: ${len}" \
+          -H "Authorization: Bearer ${HOARD_TOKEN}" \
+          "${base}/uploads/${upload_id}/chunks/${idx}" >/dev/null
+  else
+    (tail -c "+$((off + 1))" "$file" 2>/dev/null || true) | head -c "$len" \
+      | curl -fsS -T - \
+          -H "Content-Length: ${len}" \
+          -H "Authorization: Bearer ${HOARD_TOKEN}" \
+          "${base}/uploads/${upload_id}/chunks/${idx}" >/dev/null
+  fi
+}
+
+while [ "$offset" -lt "$size" ]; do
+  remaining=$((size - offset))
+  this_len="$chunk_size"
+  [ "$remaining" -lt "$this_len" ] && this_len="$remaining"
+
+  ok=0
+  for attempt in 1 2 3; do
+    if send_chunk "$index" "$offset" "$this_len"; then
+      ok=1
+      break
+    fi
+    sleep "$attempt"
+  done
+  if [ "$ok" -ne 1 ]; then
+    echo "hoard-upload: chunk ${index} failed after 3 attempts" >&2
+    exit 1
+  fi
+
+  offset=$((offset + this_len))
+  index=$((index + 1))
+done
+
+result=$(curl -fsS -X POST \
+  -H "Authorization: Bearer ${HOARD_TOKEN}" \
+  -H "Content-Type: application/json" \
+  -d "{\"chunks\":${index}}" \
+  "${base}/uploads/${upload_id}/complete?format=text")
+completed=1
+
+printf '%s\n' "$result"

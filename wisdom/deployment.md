@@ -2,6 +2,14 @@
 
 ## Current release
 
+Deployed on 2026-12-10 from branch `feat/chunked-uploads` at commit `06f77dd` (chunked upload endpoints `POST /uploads`, `PUT /uploads/{id}/chunks/{index}`, `POST /uploads/{id}/complete`, `DELETE /uploads/{id}`, plus tenant-scoped `/t/{tenant}/...` routes and auto-chunking in `cli/hoard-upload`). Image: `hoard.sharath.page:chunked-06f77dd`, Docker image ID `sha256:d22ce9211aab69f586a56cfdb28751a2cb4a6803537e44848f184c9181f75629`. Source archive: `/home/tnfssc/Code/self-hosted/host/releases/06f77dd`.
+
+The service is healthy and the `host_data` volume, `.env`, and Cloudflare tunnel are unchanged. Verified `/healthz` (200), `/admin` (200), and a live 110 MiB chunked upload/download round-trip through Cloudflare Tunnel with matching SHA-256.
+
+Rollback to the previous release (`hoard.sharath.page:logo-cache-0523e75`): restore `/home/tnfssc/Code/self-hosted/host/.deploy-backups/docker-compose.pre-chunked-06f77dd-20261210T213422Z.yml` to `docker-compose.yml` and run `docker compose up -d --no-deps --wait --wait-timeout 120 hoard`.
+
+## Previous release (logo cache fix)
+
 PR [#11](https://github.com/tnfssc/hoard.sharath.page/pull/11) merged on 2026-10-04 as `9c32ccab7721095c98edb133e9eeb91831ce60c4`. The deployed source is its head `0523e7533b507af9cadd029a95e5b3c5f45b8bb6`. Image: `hoard.sharath.page:logo-cache-0523e75`, Docker image ID `sha256:d605291c098180c87b6ca6350226875ef3d5dccca3a3acb79607c3cd90f97a85`. Source archive: `/home/tnfssc/Code/self-hosted/host/releases/0523e75`.
 
 The service is healthy and the data volume is unchanged. Both live pages now request `/logo.png?v=4ce7e1fd` and `/favicon.png?v=5900bb82`. Those exact URLs returned 200 and matched the source bytes. Public health returned 200. A normal page reload now asks for a new image URL instead of reusing the old seven-day browser cache. CI and local tests passed.
