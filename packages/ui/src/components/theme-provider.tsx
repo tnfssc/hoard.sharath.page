@@ -21,9 +21,9 @@ const ThemeContext = createContext<ThemeState | null>(null);
 function readStored(): Theme {
   try {
     const v = localStorage.getItem(THEME_STORAGE_KEY);
-    return v === "light" || v === "dark" ? v : "system";
+    return v === "light" || v === "dark" || v === "system" ? v : "dark";
   } catch {
-    return "system";
+    return "dark";
   }
 }
 

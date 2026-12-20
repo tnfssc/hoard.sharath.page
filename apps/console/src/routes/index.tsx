@@ -60,54 +60,71 @@ function Landing() {
   const features = appsEnabled ? PLATFORM_FEATURES : FILE_FEATURES;
 
   return (
-    <div className="min-h-dvh">
-      <header className="mx-auto flex h-14 max-w-5xl items-center justify-between px-4">
-        <span className="flex items-center gap-2 font-semibold tracking-tight">
-          <BrandMark className="size-6" />
+    <div className="dropzone-surface min-h-dvh bg-background">
+      <header className="mx-auto flex h-16 max-w-5xl items-center justify-between px-4">
+        <span className="flex items-center gap-2.5 font-semibold tracking-tight">
+          <BrandMark className="size-7" />
           Hoard
         </span>
-        <nav className="flex items-center gap-1" aria-label="Account">
+        <nav className="flex items-center gap-1.5" aria-label="Account">
           <ThemeToggle className="size-8" />
           {signedIn ? (
-            <Button asChild size="sm">
+            <Button asChild size="sm" className="rounded-full px-4 font-semibold">
               <Link to="/app">{appsEnabled ? "Open console" : "Open files"}</Link>
             </Button>
           ) : (
             <>
-              <Button asChild size="sm" variant="ghost">
+              <Button asChild size="sm" variant="ghost" className="rounded-full">
                 <Link to="/sign-in">Sign in</Link>
               </Button>
-              <Button asChild size="sm">
+              <Button asChild size="sm" className="rounded-full px-4 font-semibold">
                 <Link to="/sign-up">Get started</Link>
               </Button>
             </>
           )}
         </nav>
       </header>
-      <main id="main-content" className="mx-auto max-w-5xl px-4 pt-20 pb-24 content-enter">
+      <main id="main-content" className="mx-auto max-w-5xl px-4 pt-16 pb-24 content-enter">
         <div className="max-w-2xl space-y-6">
+          <span className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
+            {appsEnabled ? "Self-hosted little cloud" : "Self-hosted media & file vault"}
+          </span>
           <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
-            {appsEnabled
-              ? "Your own little cloud for sites, apps and files."
-              : "Drop a video, photo, or file. Share the link."}
+            {appsEnabled ? (
+              "Your own little cloud for sites, apps and files."
+            ) : (
+              <>
+                Drop a video, photo, or file. <span className="text-primary">Share the link.</span>
+              </>
+            )}
           </h1>
           <p className="text-lg text-muted-foreground text-pretty">
             {appsEnabled
               ? "Hoard is a self-hostable platform in one binary: host static sites and lightweight apps for your team, with orgs, roles, quotas and API keys built in."
-              : "Hoard is a self-hosted file and media host in one binary: upload from your browser or CLI, stream large videos, and share unguessable links with automatic expiry."}
+              : "Upload from your browser or CLI, stream large videos with seeking, and share unguessable links with automatic expiry — all in one binary."}
           </p>
-          <div className="flex flex-wrap gap-2">
-            <Button asChild size="lg">
-              <Link to={signedIn ? "/app" : "/sign-in"}>
-                {signedIn ? (appsEnabled ? "Open console" : "Open files") : "Sign in"}
+          <div className="flex flex-wrap gap-3 pt-1">
+            <Button asChild size="lg" className="rounded-full px-6 font-semibold">
+              <Link to={signedIn ? "/app" : "/sign-up"}>
+                {signedIn ? (appsEnabled ? "Open console" : "Open files") : "Get started"}
               </Link>
             </Button>
+            {!signedIn ? (
+              <Button asChild size="lg" variant="outline" className="rounded-full px-6">
+                <Link to="/sign-in">Sign in</Link>
+              </Button>
+            ) : null}
           </div>
         </div>
-        <ul className="mt-16 grid gap-6 sm:grid-cols-2">
+        <ul className="mt-16 grid gap-4 sm:grid-cols-2">
           {features.map((f) => (
-            <li key={f.title} className="rounded-xl border p-5">
-              <f.icon className="mb-3 size-5 text-muted-foreground" aria-hidden="true" />
+            <li
+              key={f.title}
+              className="rounded-2xl border bg-card/80 p-5 transition-[border-color,transform] duration-[var(--dur-fast)] ease-[var(--ease)] hover:-translate-y-0.5 hover:border-primary/40"
+            >
+              <span className="mb-3 inline-flex size-9 items-center justify-center rounded-xl bg-primary/15 text-primary">
+                <f.icon className="size-4" aria-hidden="true" />
+              </span>
               <h2 className="font-medium">{f.title}</h2>
               <p className="mt-1 text-sm text-muted-foreground">{f.body}</p>
             </li>

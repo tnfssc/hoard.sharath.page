@@ -17,7 +17,7 @@ export function AuthShell({
   footer?: ReactNode;
 }) {
   return (
-    <div className="flex min-h-dvh flex-col bg-muted/40">
+    <div className="dropzone-surface flex min-h-dvh flex-col bg-background">
       <header className="flex h-14 items-center justify-between px-4">
         <Link
           to="/"
@@ -30,7 +30,7 @@ export function AuthShell({
       </header>
       <main id="main-content" className="flex flex-1 items-start justify-center px-4 pt-[8vh] pb-12">
         <div className="w-full max-w-sm space-y-4 content-enter">
-          <Card>
+          <Card className="rounded-2xl border-border/90 shadow-2xl">
             <CardHeader>
               <CardTitle className="text-xl">{title}</CardTitle>
               {description ? <CardDescription>{description}</CardDescription> : null}

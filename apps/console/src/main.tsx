@@ -17,7 +17,12 @@ const router = createRouter({
   defaultPendingMs: 100,
   defaultPendingMinMs: 300,
   defaultErrorComponent: RouteError,
+  defaultViewTransition: true,
   scrollRestoration: true,
+});
+
+router.subscribe("onResolved", () => {
+  document.documentElement.dataset.navigation = "client";
 });
 
 declare module "@tanstack/react-router" {

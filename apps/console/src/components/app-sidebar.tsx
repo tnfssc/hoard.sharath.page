@@ -125,16 +125,26 @@ export function AppSidebar({ me }: { me: Me }) {
               <SidebarGroupLabel>{group.label}</SidebarGroupLabel>
               <SidebarGroupContent>
                 <SidebarMenu>
-                  {group.items.map((item) => (
-                    <SidebarMenuItem key={item.to}>
-                      <SidebarMenuButton asChild isActive={item === activeItem} tooltip={item.title}>
-                        <Link to={item.to} onClick={closeMobileNavigation}>
-                          <item.icon />
-                          <span>{item.title}</span>
-                        </Link>
-                      </SidebarMenuButton>
-                    </SidebarMenuItem>
-                  ))}
+                  {group.items.map((item) => {
+                    const isActive = item === activeItem;
+                    return (
+                      <SidebarMenuItem key={item.to} className="relative">
+                        {isActive ? (
+                          <span
+                            aria-hidden="true"
+                            style={{ viewTransitionName: "sidebar-pill" }}
+                            className="pointer-events-none absolute inset-y-1 left-0 z-10 w-1 rounded-full bg-primary group-data-[collapsible=icon]:hidden"
+                          />
+                        ) : null}
+                        <SidebarMenuButton asChild isActive={isActive} tooltip={item.title}>
+                          <Link to={item.to} onClick={closeMobileNavigation}>
+                            <item.icon className={isActive ? "text-primary" : undefined} />
+                            <span>{item.title}</span>
+                          </Link>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    );
+                  })}
                 </SidebarMenu>
               </SidebarGroupContent>
             </SidebarGroup>

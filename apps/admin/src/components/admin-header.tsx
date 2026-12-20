@@ -42,18 +42,28 @@ export function AdminHeader() {
         <BrandMark className="size-5" />
         Hoard Admin
       </Link>
-      <nav className="ml-4 hidden items-center gap-0.5 sm:flex" aria-label="Admin">
-        {nav.map((item) => (
-          <Link
-            key={item.to}
-            to={item.to}
-            activeOptions={{ exact: item.to === "/" }}
-            className={cn(navLinkClass, "data-[status=active]:text-foreground")}
-            activeProps={{ "data-status": "active", "aria-current": "page" }}
-          >
-            {item.label}
-          </Link>
-        ))}
+      <nav className="ml-4 hidden items-center gap-1 sm:flex" aria-label="Admin">
+        {nav.map((item) => {
+          const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
+          return (
+            <Link
+              key={item.to}
+              to={item.to}
+              activeOptions={{ exact: item.to === "/" }}
+              className={cn(navLinkClass, "relative py-1.5 data-[status=active]:text-foreground")}
+              activeProps={{ "data-status": "active", "aria-current": "page" }}
+            >
+              {item.label}
+              {active ? (
+                <span
+                  aria-hidden="true"
+                  style={{ viewTransitionName: "sidebar-pill" }}
+                  className="pointer-events-none absolute right-2 -bottom-[11px] left-2 h-0.5 rounded-full bg-primary"
+                />
+              ) : null}
+            </Link>
+          );
+        })}
       </nav>
       <div className="ml-auto flex items-center gap-1">
         <ThemeToggle className="size-8" />
