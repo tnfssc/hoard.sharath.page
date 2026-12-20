@@ -26,6 +26,7 @@ const (
 	idAlphabet       = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	uploadSessionTTL = 2 * time.Hour
 	maxChunkCount    = 10_000
+	maxThumbBytes    = 256 << 10
 )
 
 type File struct {
@@ -37,6 +38,7 @@ type File struct {
 	ExpiresAt   *int64 `json:"expiresAt"`
 	CreatedAt   int64  `json:"createdAt"`
 	URL         string `json:"url"`
+	ThumbURL    string `json:"thumbUrl,omitempty"`
 }
 
 type uploadSession struct {
@@ -132,8 +134,16 @@ func detectContentType(filename, declared string, head []byte) string {
 }
 
 func (s *Server) blobPath(id string) string  { return filepath.Join(s.filesRoot, "blobs", id) }
+func (s *Server) thumbPath(id string) string { return filepath.Join(s.filesRoot, "thumbs", id) }
 func (s *Server) tmpDir() string             { return filepath.Join(s.filesRoot, "tmp") }
 func (s *Server) uploadDir(id string) string { return filepath.Join(s.filesRoot, "uploads", id) }
+
+func (s *Server) thumbURL(id string) string {
+	if _, err := os.Stat(s.thumbPath(id)); err == nil {
+		return APIPrefix + "/thumbs/" + id
+	}
+	return ""
+}
 
 func (s *Server) validateTTL(raw string) (time.Duration, string, error) {
 	dur, never, err := ParseTTL(raw)
@@ -335,6 +345,7 @@ func (s *Server) Sweep(ctx context.Context) int {
 		}
 		for _, id := range ids {
 			_ = os.Remove(s.blobPath(id))
+			_ = os.Remove(s.thumbPath(id))
 			removed++
 		}
 		if len(ids) < 200 {

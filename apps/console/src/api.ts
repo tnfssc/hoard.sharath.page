@@ -47,6 +47,7 @@ export interface FileItem {
   expiresAt: number | null;
   createdAt: number;
   url: string;
+  thumbUrl?: string;
 }
 
 export interface FilesResponse {
@@ -248,6 +249,19 @@ export const api = {
   revokeKey: (id: string) => req<{ ok: boolean }>("DELETE", `/api-keys/${encodeURIComponent(id)}`),
   listFiles: () => req<FilesResponse>("GET", "/files"),
   uploadFile,
+  uploadThumb: async (id: string, blob: Blob): Promise<{ thumbUrl: string }> => {
+    const res = await fetch(`${API_PREFIX}/thumbs/${encodeURIComponent(id)}`, {
+      method: "PUT",
+      headers: {
+        [CSRF_HEADER]: "1",
+        "Content-Type": blob.type || "image/jpeg",
+      },
+      body: blob,
+      credentials: "same-origin",
+    });
+    if (!res.ok) throw new HoardApiError(res.status, "thumb_upload_failed", `Thumbnail upload failed (${res.status})`);
+    return (await res.json()) as { thumbUrl: string };
+  },
   updateExpiry: (id: string, ttl: string) =>
     req<{ file: FileItem }>("PATCH", `/files/${encodeURIComponent(id)}`, { ttl }),
   deleteFile: (id: string) => req<{ ok: boolean }>("DELETE", `/files/${encodeURIComponent(id)}`),

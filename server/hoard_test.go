@@ -504,3 +504,75 @@ func TestGoogleOAuthFlow(t *testing.T) {
 		t.Fatalf("expected 403 on password sign-up with Google enabled, got %d", rUp.StatusCode)
 	}
 }
+
+func TestThumbnailCachingAndCleanup(t *testing.T) {
+	_, ts, _ := newTestServer(t, nil)
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	csrf := map[string]string{CSRFHeader: "1"}
+
+	res := doReq(t, c, "POST", ts.URL+APIPrefix+"/auth/sign-up", strings.NewReader(`{"name":"Owner","email":"o@x.io","password":"password123"}`), "application/json", csrf)
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("sign-up = %d", res.StatusCode)
+	}
+
+	up := doReq(t, c, "PUT", ts.URL+APIPrefix+"/files/upload/demo.mp4", strings.NewReader("fake-mp4"), "video/mp4", csrf)
+	var upBody struct {
+		File File `json:"file"`
+	}
+	_ = json.NewDecoder(up.Body).Decode(&upBody)
+	_ = up.Body.Close()
+	id := upBody.File.ID
+
+	// Non-image rejected.
+	bad := doReq(t, c, "PUT", ts.URL+APIPrefix+"/thumbs/"+id, strings.NewReader("<svg></svg>"), "image/svg+xml", csrf)
+	_ = bad.Body.Close()
+	if bad.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-raster thumb, got %d", bad.StatusCode)
+	}
+
+	// Minimal valid JPEG header bytes.
+	jpeg := []byte{0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 'J', 'F', 'I', 'F', 0x00, 0x01, 0x01, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0xff, 0xd9}
+	put := doReq(t, c, "PUT", ts.URL+APIPrefix+"/thumbs/"+id, bytes.NewReader(jpeg), "image/jpeg", csrf)
+	_ = put.Body.Close()
+	if put.StatusCode != http.StatusOK {
+		t.Fatalf("PUT thumb = %d", put.StatusCode)
+	}
+
+	// Listing exposes thumbUrl; GET serves immutable JPEG.
+	lr := doReq(t, c, "GET", ts.URL+APIPrefix+"/files", nil, "", nil)
+	var list struct {
+		Files []File `json:"files"`
+	}
+	_ = json.NewDecoder(lr.Body).Decode(&list)
+	_ = lr.Body.Close()
+	if len(list.Files) != 1 || list.Files[0].ThumbURL != APIPrefix+"/thumbs/"+id {
+		t.Fatalf("expected thumbUrl in list, got %+v", list.Files)
+	}
+	get := doReq(t, c, "GET", ts.URL+list.Files[0].ThumbURL, nil, "", nil)
+	gotBytes, _ := io.ReadAll(get.Body)
+	_ = get.Body.Close()
+	if get.StatusCode != http.StatusOK || get.Header.Get("Content-Type") != "image/jpeg" || !strings.Contains(get.Header.Get("Cache-Control"), "immutable") || !bytes.Equal(gotBytes, jpeg) {
+		t.Fatalf("GET thumb = %d ct=%q cc=%q len=%d", get.StatusCode, get.Header.Get("Content-Type"), get.Header.Get("Cache-Control"), len(gotBytes))
+	}
+
+	// Unauthenticated client cannot read private thumb.
+	unauth := doReq(t, &http.Client{}, "GET", ts.URL+list.Files[0].ThumbURL, nil, "", nil)
+	_ = unauth.Body.Close()
+	if unauth.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauth GET thumb = %d, want 401", unauth.StatusCode)
+	}
+
+	// Deleting file removes thumb.
+	del := doReq(t, c, "DELETE", ts.URL+APIPrefix+"/files/"+id, nil, "", csrf)
+	_ = del.Body.Close()
+	if del.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE file = %d", del.StatusCode)
+	}
+	gone := doReq(t, c, "GET", ts.URL+list.Files[0].ThumbURL, nil, "", nil)
+	_ = gone.Body.Close()
+	if gone.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for deleted file thumb, got %d", gone.StatusCode)
+	}
+}

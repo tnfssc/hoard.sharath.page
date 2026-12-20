@@ -2,12 +2,20 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Database,
   Download,
   ExternalLink,
+  FileArchive,
   FileAudio,
+  FileCode,
   FileIcon,
+  FileJson,
+  FileSpreadsheet,
   FileText,
+  FileType,
+  HardDrive,
   Loader2,
+  Package,
   Trash2,
   X,
 } from "lucide-react";
@@ -73,10 +81,94 @@ export function FileExpirySelect({
   );
 }
 
-export function FileFallbackGlyph({ contentType, className }: { contentType: string; className?: string }) {
+function AndroidMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" className={className}>
+      <path d="M4.5 16.5a7.5 7.5 0 0 1 15 0H4.5Z" stroke="currentColor" strokeWidth="1.75" strokeLinejoin="round" />
+      <path d="M8.5 9.8 6.8 6.8M15.5 9.8l1.7-3" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" />
+      <circle cx="9.25" cy="13.25" r="0.9" fill="currentColor" />
+      <circle cx="14.75" cy="13.25" r="0.9" fill="currentColor" />
+    </svg>
+  );
+}
+
+const ARCHIVE_EXTS = new Set(["zip", "tar", "gz", "tgz", "xz", "bz2", "7z", "rar", "zst"]);
+const PACKAGE_EXTS = new Set(["dmg", "pkg", "ipa", "exe", "msi", "deb", "rpm", "appimage"]);
+const CODE_EXTS = new Set([
+  "ts",
+  "tsx",
+  "js",
+  "jsx",
+  "mjs",
+  "cjs",
+  "go",
+  "py",
+  "rs",
+  "java",
+  "kt",
+  "kts",
+  "swift",
+  "c",
+  "cc",
+  "cpp",
+  "h",
+  "hpp",
+  "sh",
+  "bash",
+  "zsh",
+  "fish",
+  "html",
+  "htm",
+  "css",
+  "scss",
+  "xml",
+  "yaml",
+  "yml",
+  "toml",
+  "sql",
+]);
+const SHEET_EXTS = new Set(["csv", "tsv", "xls", "xlsx", "ods"]);
+const DB_EXTS = new Set(["db", "sqlite", "sqlite3", "parquet"]);
+const DISK_EXTS = new Set(["iso", "img", "bin", "wasm"]);
+const FONT_EXTS = new Set(["ttf", "otf", "woff", "woff2"]);
+const DOC_EXTS = new Set(["pdf", "md", "txt", "log", "doc", "docx", "rtf"]);
+
+function lowerExt(filename?: string): string {
+  if (!filename) return "";
+  const dot = filename.lastIndexOf(".");
+  return dot > 0 && dot < filename.length - 1 ? filename.slice(dot + 1).toLowerCase() : "";
+}
+
+export function FileFallbackGlyph({
+  contentType,
+  filename,
+  className,
+}: {
+  contentType: string;
+  filename?: string;
+  className?: string;
+}) {
   const kind = mediaKind(contentType);
+  const ext = lowerExt(filename);
+  const ct = contentType.toLowerCase();
+
+  if (ext === "apk" || ext === "aab" || ct === "application/vnd.android.package-archive") {
+    return <AndroidMark className={cn(className, "text-success")} />;
+  }
+  if (PACKAGE_EXTS.has(ext)) return <Package className={className} aria-hidden="true" />;
+  if (ARCHIVE_EXTS.has(ext) || ct.includes("zip") || ct.includes("gzip") || ct.includes("tar")) {
+    return <FileArchive className={className} aria-hidden="true" />;
+  }
+  if (ext === "json" || ext === "jsonl" || ct.includes("json")) {
+    return <FileJson className={className} aria-hidden="true" />;
+  }
+  if (CODE_EXTS.has(ext)) return <FileCode className={className} aria-hidden="true" />;
+  if (SHEET_EXTS.has(ext)) return <FileSpreadsheet className={className} aria-hidden="true" />;
+  if (DB_EXTS.has(ext)) return <Database className={className} aria-hidden="true" />;
+  if (DISK_EXTS.has(ext)) return <HardDrive className={className} aria-hidden="true" />;
+  if (FONT_EXTS.has(ext)) return <FileType className={className} aria-hidden="true" />;
   if (kind === "audio") return <FileAudio className={className} aria-hidden="true" />;
-  if (contentType.startsWith("text/") || contentType === "application/pdf") {
+  if (DOC_EXTS.has(ext) || ct.startsWith("text/") || ct === "application/pdf") {
     return <FileText className={className} aria-hidden="true" />;
   }
   return <FileIcon className={className} aria-hidden="true" />;
@@ -210,7 +302,11 @@ export function CinemaPreviewStage({
             </div>
           ) : (
             <div className="flex flex-col items-center gap-3 p-14 text-center text-muted-foreground">
-              <FileFallbackGlyph contentType={file.contentType} className="size-12 text-primary" />
+              <FileFallbackGlyph
+                contentType={file.contentType}
+                filename={file.filename}
+                className="size-12 text-primary"
+              />
               <p className="text-sm">Open or download to view this file.</p>
             </div>
           )}

@@ -127,7 +127,17 @@ function runThumbTask(task: ThumbTask): void {
         return;
       }
       ctx.drawImage(video, 0, 0, targetW, targetH);
-      finish(canvas.toDataURL("image/jpeg", 0.72));
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.76);
+      finish(dataUrl);
+      canvas.toBlob(
+        (blob) => {
+          if (blob && blob.size > 0 && blob.size <= 250 * 1024) {
+            void api.uploadThumb(task.id, blob).catch(() => {});
+          }
+        },
+        "image/jpeg",
+        0.76,
+      );
     } catch {
       finish(null, true);
     }
@@ -743,7 +753,7 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
         ? createPortal(
             <CinemaPreviewStage
               file={activePreview}
-              poster={videoPosterCache.get(activePreview.id)}
+              poster={activePreview.thumbUrl ?? videoPosterCache.get(activePreview.id)}
               index={previewIndex}
               total={visibleFiles.length}
               ttlOptions={ttlOptions}
@@ -862,10 +872,23 @@ function UploadingCard({ upload: u, onCancel }: { upload: ActiveUpload; onCancel
   );
 }
 
-function VideoThumb({ fileId, url, filename }: { fileId: string; url: string; filename: string }) {
+function VideoThumb({
+  fileId,
+  url,
+  thumbUrl,
+  filename,
+}: {
+  fileId: string;
+  url: string;
+  thumbUrl?: string;
+  filename: string;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const [poster, setPoster] = useState<string | null>(() => videoPosterCache.get(fileId) ?? null);
+  const [captured, setCaptured] = useState<string | null>(() => videoPosterCache.get(fileId) ?? null);
+  const [thumbFailed, setThumbFailed] = useState(false);
   const [inView, setInView] = useState(false);
+
+  const poster = (!thumbFailed ? thumbUrl : undefined) ?? captured;
 
   useEffect(() => {
     if (poster || failedPosterIds.has(fileId)) return;
@@ -893,7 +916,7 @@ function VideoThumb({ fileId, url, filename }: { fileId: string; url: string; fi
       id: fileId,
       url,
       onDone: (next) => {
-        if (next) setPoster(next);
+        if (next) setCaptured(next);
       },
     });
   }, [inView, fileId, url, poster]);
@@ -904,6 +927,10 @@ function VideoThumb({ fileId, url, filename }: { fileId: string; url: string; fi
         <img
           src={poster}
           alt={filename}
+          loading="lazy"
+          onError={() => {
+            if (thumbUrl && !thumbFailed) setThumbFailed(true);
+          }}
           className="size-full object-cover transition-transform duration-[var(--dur-base)] ease-[var(--ease)] group-hover:scale-[1.03]"
         />
       ) : (
@@ -960,11 +987,17 @@ const FileCard = memo(function FileCard({
             className="size-full object-cover transition-transform duration-[var(--dur-base)] ease-[var(--ease)] group-hover:scale-[1.03]"
           />
         ) : kind === "video" ? (
-          <VideoThumb fileId={file.id} url={file.url} filename={file.filename} />
+          <VideoThumb fileId={file.id} url={file.url} thumbUrl={file.thumbUrl} filename={file.filename} />
         ) : (
-          <div className="flex flex-col items-center gap-2">
-            <FileFallbackGlyph contentType={file.contentType} className="size-8 text-primary/85" />
-            <span className="rounded-full bg-secondary px-2.5 py-0.5 font-mono text-[11px] text-secondary-foreground">
+          <div className="flex flex-col items-center gap-2.5">
+            <div className="flex size-14 items-center justify-center rounded-2xl border border-border/70 bg-card/85 shadow-xs transition-transform duration-[var(--dur-fast)] ease-[var(--ease)] group-hover:scale-105">
+              <FileFallbackGlyph
+                contentType={file.contentType}
+                filename={file.filename}
+                className="size-7 text-primary/90"
+              />
+            </div>
+            <span className="rounded-full bg-secondary px-2.5 py-0.5 font-mono text-[11px] font-medium text-secondary-foreground">
               {fileExtension(file.filename)}
             </span>
           </div>

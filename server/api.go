@@ -51,7 +51,7 @@ type Server struct {
 
 func NewServer(cfg Config, db *DB, devConsoleURL string) (*Server, error) {
 	root := filepath.Join(cfg.DataDir, "files")
-	for _, sub := range []string{"blobs", "tmp", "uploads"} {
+	for _, sub := range []string{"blobs", "thumbs", "tmp", "uploads"} {
 		if err := os.MkdirAll(filepath.Join(root, sub), 0o750); err != nil {
 			return nil, err
 		}
@@ -103,6 +103,8 @@ func (s *Server) Handler() http.Handler {
 	route("DELETE /files/uploads/{id}", s.handleChunkedAbort)
 	route("PATCH /files/{id}", s.handleUpdateExpiry)
 	route("DELETE /files/{id}", s.handleDeleteFile)
+	route("GET /thumbs/{id}", s.handleGetThumb)
+	route("PUT /thumbs/{id}", s.handlePutThumb)
 
 	apiMux.HandleFunc(APIPrefix+"/", func(w http.ResponseWriter, r *http.Request) {
 		s.writeErr(w, r, &apiError{http.StatusNotFound, "not_found", "Unknown API route."})
@@ -607,6 +609,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) error {
 			f.ExpiresAt = &exp.Int64
 		}
 		f.URL = s.cfg.FileURL(f.ID, f.Filename)
+		f.ThumbURL = s.thumbURL(f.ID)
 		used += f.Size
 		out = append(out, f)
 	}
@@ -845,6 +848,7 @@ func (s *Server) handleUpdateExpiry(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	f.URL = s.cfg.FileURL(f.ID, f.Filename)
+	f.ThumbURL = s.thumbURL(f.ID)
 	writeJSON(w, http.StatusOK, map[string]any{"file": f})
 	return nil
 }
@@ -861,6 +865,101 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	_ = os.Remove(s.blobPath(id))
+	_ = os.Remove(s.thumbPath(id))
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	return nil
+}
+
+func isAllowedThumbType(ct string) bool {
+	return ct == "image/jpeg" || ct == "image/png" || ct == "image/webp"
+}
+
+func (s *Server) ownsActiveFile(ctx context.Context, userID, id string) bool {
+	if !validID(id) {
+		return false
+	}
+	var ok int
+	return s.db.sql.QueryRowContext(ctx, `SELECT 1 FROM files WHERE id = ? AND user_id = ? AND (expires_at IS NULL OR expires_at > ?)`,
+		id, userID, s.now().UnixMilli()).Scan(&ok) == nil
+}
+
+func (s *Server) handlePutThumb(w http.ResponseWriter, r *http.Request) error {
+	p := principalOf(r)
+	if p == nil {
+		return errUnauth
+	}
+	id := r.PathValue("id")
+	if !s.ownsActiveFile(r.Context(), p.User.ID, id) {
+		return ErrNotFound
+	}
+	data, err := io.ReadAll(io.LimitReader(r.Body, maxThumbBytes+1))
+	if err != nil {
+		return err
+	}
+	if len(data) == 0 {
+		return errBad("invalid", "Thumbnail body is empty.")
+	}
+	if len(data) > maxThumbBytes {
+		return errTooLarge
+	}
+	if ct := http.DetectContentType(data); !isAllowedThumbType(ct) {
+		return errBad("invalid", "Thumbnail must be JPEG, PNG, or WebP.")
+	}
+	tmp, err := os.CreateTemp(s.tmpDir(), "thumb-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	if err := os.Rename(tmpPath, s.thumbPath(id)); err != nil {
+		_ = os.Remove(tmpPath)
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"thumbUrl": APIPrefix + "/thumbs/" + id})
+	return nil
+}
+
+func (s *Server) handleGetThumb(w http.ResponseWriter, r *http.Request) error {
+	p := principalOf(r)
+	if p == nil {
+		return errUnauth
+	}
+	id := r.PathValue("id")
+	if !s.ownsActiveFile(r.Context(), p.User.ID, id) {
+		return ErrNotFound
+	}
+	fp, err := os.Open(s.thumbPath(id))
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return ErrNotFound
+		}
+		return err
+	}
+	defer fp.Close()
+	info, err := fp.Stat()
+	if err != nil {
+		return err
+	}
+	var head [512]byte
+	n, _ := fp.Read(head[:])
+	if _, err := fp.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	ct := http.DetectContentType(head[:n])
+	if !isAllowedThumbType(ct) {
+		return ErrNotFound
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+	http.ServeContent(w, r, id, info.ModTime(), fp)
 	return nil
 }
