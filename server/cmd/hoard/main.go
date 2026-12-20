@@ -11,9 +11,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,6 +26,8 @@ import (
 	"hoard.sharath.page/server/internal/config"
 	"hoard.sharath.page/server/internal/dataplane"
 	"hoard.sharath.page/server/internal/db"
+	"hoard.sharath.page/server/internal/files"
+	"hoard.sharath.page/server/internal/gateway"
 	"hoard.sharath.page/server/internal/relay"
 	"hoard.sharath.page/server/internal/store"
 	"hoard.sharath.page/server/internal/sysapps"
@@ -132,47 +137,132 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 	}()
 	st := store.New(conn)
 	core := api.New(cfg, st)
-	dp, err := dataplane.Setup(bg, cfg, st, core)
+	filesSvc, err := files.NewService(st, filepath.Join(cfg.DataDir, "files"), cfg.Files, cfg.QuotaDefaults, cfg.FileURL)
 	if err != nil {
 		return err
 	}
-	// Deferred after conn.Close, so it runs first; cancelBg before it.
-	defer func() {
-		cancelBg()
-		dp.Close()
-	}()
+	core.Mount(files.NewAPI(filesSvc).Routes()...)
+
+	var dp *dataplane.DataPlane
+	if cfg.AppsEnabled {
+		dp, err = dataplane.Setup(bg, cfg, st, core)
+		if err != nil {
+			return err
+		}
+		// Deferred after conn.Close, so it runs first; cancelBg before it.
+		defer func() {
+			cancelBg()
+			dp.Close()
+		}()
+	}
 
 	console, err := sysapps.Load("console", "", getenv("HOARD_DEV_CONSOLE_URL"))
 	if err != nil {
 		return err
+	}
+	if cfg.Files.Domain != "" {
+		console.MediaOrigin = cfg.FilesBaseURL()
 	}
 	admin, err := sysapps.Load("admin", "/admin", getenv("HOARD_DEV_ADMIN_URL"))
 	if err != nil {
 		return err
 	}
 
-	// Control-plane routes. The data plane's host router sits in front:
-	// app hosts (config.ParseAppHost) go to tenant apps, CONTROL_HOST here.
-	mux := http.NewServeMux()
+	// Control-plane routes.
+	controlMux := http.NewServeMux()
 	apiHandler := core.Handler()
-	mux.Handle(api.Prefix+"/", apiHandler)
-	mux.HandleFunc("GET /healthz", core.Healthz)
-	mux.HandleFunc("GET /_hoard/healthz", core.Healthz)
-	mux.Handle("/_hoard/", http.NotFoundHandler())
-	mux.Handle("/admin/", admin)
-	mux.Handle("/admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
-	mux.Handle("/", console)
+	controlMux.Handle(api.Prefix+"/", apiHandler)
+	controlMux.HandleFunc("GET /healthz", core.Healthz)
+	controlMux.HandleFunc("GET /_hoard/healthz", core.Healthz)
+	controlMux.Handle("/_hoard/", http.NotFoundHandler())
+	controlMux.Handle("/admin/", admin)
+	controlMux.Handle("/admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
+	controlMux.Handle("/", console)
+
+	// Public /f/... file serving bypasses control-plane CORP: same-origin and
+	// applies its own anti-XSS headers (safe media inline, HTML/SVG sandboxed).
+	publicFiles := filesSvc.PublicHandler(cfg.Files.Domain)
+	controlWithFiles := http.NewServeMux()
+	controlWithFiles.Handle("/f/", publicFiles)
+	controlWithFiles.Handle("/", securityHeaders(cfg, controlMux))
+
+	servesHost := func(ctx context.Context, host string) (bool, error) {
+		h := hostOnly(host)
+		if h != "" && (h == cfg.ControlHost || (cfg.Files.Domain != "" && h == cfg.Files.Domain)) {
+			return true, nil
+		}
+		if dp != nil {
+			return dp.Gateway.ServesHost(ctx, h)
+		}
+		return false, nil
+	}
+
+	var rootHandler http.Handler
+	if dp != nil {
+		rootHandler = dp.Handler(controlWithFiles)
+	} else {
+		// Parked apps mode: route CONTROL_HOST (and bare IPs) to the console/API,
+		// and optional FILES_DOMAIN exclusively to /f/... file downloads.
+		askHandler := func(w http.ResponseWriter, r *http.Request) {
+			ok, err := servesHost(r.Context(), r.URL.Query().Get("domain"))
+			if err != nil {
+				http.Error(w, "Something went wrong.", http.StatusInternalServerError)
+				return
+			}
+			if !ok {
+				http.Error(w, "No certificate for this name.", http.StatusNotFound)
+				return
+			}
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte("ok\n"))
+		}
+		controlMux.HandleFunc("GET "+gateway.TLSAskPath, askHandler)
+		rootHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h := hostOnly(r.Host)
+			if cfg.Files.Domain != "" && h == cfg.Files.Domain {
+				if strings.HasPrefix(r.URL.Path, "/f/") {
+					publicFiles.ServeHTTP(w, r)
+					return
+				}
+				files.WritePlainNotFound(w)
+				return
+			}
+			if h == cfg.ControlHost || r.URL.Path == "/healthz" || r.URL.Path == "/_hoard/healthz" {
+				controlWithFiles.ServeHTTP(w, r)
+				return
+			}
+			if _, err := netip.ParseAddr(h); err == nil {
+				controlWithFiles.ServeHTTP(w, r)
+				return
+			}
+			files.WritePlainNotFound(w)
+		})
+	}
+	if dp != nil && cfg.Files.Domain != "" {
+		next := rootHandler
+		rootHandler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if hostOnly(r.Host) == cfg.Files.Domain {
+				if strings.HasPrefix(r.URL.Path, "/f/") {
+					publicFiles.ServeHTTP(w, r)
+					return
+				}
+				files.WritePlainNotFound(w)
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           dp.Handler(securityHeaders(cfg, mux)),
+		Handler:           rootHandler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 	// Live sync streams never end on their own; close them as shutdown starts.
 	srv.RegisterOnShutdown(core.Sync().Close)
 
-	tr, err := openTransport(cfg, srv, dp.Gateway, core.Healthz)
+	tr, err := openTransport(cfg, srv, servesHost, core.Healthz)
 	if err != nil {
 		return err
 	}
@@ -182,6 +272,7 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 		loops.Wait()
 	}()
 	loops.Go(func() { janitor(bg, st) })
+	loops.Go(func() { filesSvc.Run(bg) })
 	loops.Go(func() { core.Sync().Run(bg) })
 	if tr.agent != nil {
 		loops.Go(func() { tr.agent.Run(bg) })
@@ -192,6 +283,7 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 		go func() { errc <- serve() }()
 	}
 	slog.Info("hoard listening", "addr", tr.addr, "base_url", cfg.BaseURL.String(), "db", driver,
+		"apps_enabled", cfg.AppsEnabled, "files_default_ttl", cfg.Files.DefaultTTLSpec,
 		"tls", cfg.TLS.Mode, "relay", cfg.TLS.Relay(), "version", version, "dev_console", console.Dev(),
 		"dev_admin", admin.Dev())
 	if ready != nil {
@@ -212,6 +304,14 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 		}
 		return nil
 	}
+}
+
+func hostOnly(hostport string) string {
+	h := hostport
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		h = host
+	}
+	return strings.TrimSuffix(strings.ToLower(strings.Trim(h, "[]")), ".")
 }
 
 // securityHeaders applies response headers every control-plane response

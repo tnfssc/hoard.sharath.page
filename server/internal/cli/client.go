@@ -88,6 +88,50 @@ func (cl *client) do(method, path string, body any, out any) error {
 	return mapAPIError(env.Error)
 }
 
+// doStream sends an io.Reader body of known contentLength without buffering it in memory.
+func (cl *client) doStream(method, path string, body io.Reader, contentLength int64, contentType string, out any) error {
+	req, err := http.NewRequest(method, cl.base+apiPrefix+path, body)
+	if err != nil {
+		return err
+	}
+	if contentLength >= 0 {
+		req.ContentLength = contentLength
+	}
+	req.Header.Set("Authorization", "Bearer "+cl.tok)
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "hoard-cli/"+cl.c.Version)
+	if contentType != "" {
+		req.Header.Set("Content-Type", contentType)
+	}
+	res, err := cl.c.HTTP.Do(req)
+	if err != nil {
+		return &cliError{code: ExitFailure, kind: "network", msg: fmt.Sprintf("cannot reach %s: %v", cl.base, unwrapURLErr(err)),
+			hint: "check the server URL (hoard whoami shows it; fix with hoard login --url or HOARD_URL) and that the server is running"}
+	}
+	defer res.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	if err != nil {
+		return err
+	}
+	if res.StatusCode >= 200 && res.StatusCode < 300 {
+		if out == nil {
+			return nil
+		}
+		if err := json.Unmarshal(data, out); err != nil {
+			return notHoard(cl.base, res.StatusCode, data)
+		}
+		return nil
+	}
+	var env struct {
+		Error *apiErr `json:"error"`
+	}
+	if json.Unmarshal(data, &env) != nil || env.Error == nil {
+		return notHoard(cl.base, res.StatusCode, data)
+	}
+	env.Error.Status = res.StatusCode
+	return mapAPIError(env.Error)
+}
+
 func unwrapURLErr(err error) error {
 	var ue *url.Error
 	if errors.As(err, &ue) {

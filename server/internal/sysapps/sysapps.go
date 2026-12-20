@@ -23,11 +23,12 @@ var dist embed.FS
 
 // App serves one system app mounted at Prefix ("" for the host root).
 type App struct {
-	Name   string
-	Prefix string
-	files  fs.FS
-	built  bool
-	proxy  http.Handler
+	Name        string
+	Prefix      string
+	MediaOrigin string
+	files       fs.FS
+	built       bool
+	proxy       http.Handler
 }
 
 // Load returns the embedded app, or a reverse proxy to devURL (a Vite dev
@@ -55,8 +56,15 @@ func Load(name, prefix, devURL string) (*App, error) {
 // Dev reports whether the app is proxied to a dev server.
 func (a *App) Dev() bool { return a.proxy != nil }
 
-const csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
-	"font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+func (a *App) cspHeader() string {
+	extra := ""
+	if a.MediaOrigin != "" {
+		extra = " " + a.MediaOrigin
+	}
+	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; " +
+		"img-src 'self' data: blob:" + extra + "; media-src 'self' blob:" + extra + "; " +
+		"font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+}
 
 func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if a.proxy != nil {
@@ -110,7 +118,7 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.Set("Cache-Control", "no-cache")
 	}
 	if strings.HasSuffix(name, ".html") {
-		h.Set("Content-Security-Policy", csp)
+		h.Set("Content-Security-Policy", a.cspHeader())
 	}
 	http.ServeFileFS(w, r, a.files, name)
 }

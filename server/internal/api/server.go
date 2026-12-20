@@ -51,8 +51,10 @@ func New(cfg config.Config, st *store.Store) *Server {
 		QuotaDefaults: cfg.QuotaDefaults,
 		Now:           func() time.Time { return s.now() },
 		AppURL:        cfg.AppURL,
+		FileURL:       cfg.FileURL,
 	}
-	shapes := append(livesync.CoreShapes(env), livesync.AppShapes(env)...)
+	shapes := append(livesync.CoreShapes(env), livesync.FileShapes(env)...)
+	shapes = append(shapes, livesync.AppShapes(env)...)
 	s.feed = livesync.New(st, append(shapes, livesync.ConnectorShapes()...)...)
 	return s
 }

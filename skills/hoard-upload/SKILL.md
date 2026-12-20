@@ -1,43 +1,39 @@
 ---
 name: hoard-upload
-description: LEGACY - only for the old hoard.sharath.page file host (legacy/go). Upload files there with expiring links (TTL up to 7 days) and native previews for video/reports. Use when the user wants to share a recording, report, log, or other artifact via a temporary authenticated link on that host, and a non-hrd_ HOARD_TOKEN is available. Not for the new hoard platform (use hoard-app).
+description: Upload videos, photos, reports, logs, or other files to a Hoard server with optional TTL expiry (or never expire) and instant shareable links. Use when the user wants to share a recording, image, report, or artifact via a link and a Hoard API key (`hrd_...`) is available.
 ---
 
-> **Legacy.** This skill targets the old file host (`legacy/go/`), which uses `HOARD_URL`/`HOARD_TENANT`/`HOARD_TOKEN`
-> with JWT tokens. The new hoard platform (one binary with apps, functions and access) has **no file-upload
-> feature**: it hosts apps, deployed with `hoard deploy` (see the `hoard-app` skill). To share a static file there,
-> deploy a small app containing it.
+# Hoard file upload
 
-# hoard.sharath.page
+Upload files to Hoard via the `hoard` CLI or `curl` using an org API key (`hrd_...` created on the **API keys** page).
 
-Private, invite-only file host. Uploads require a bearer token; shared links are public-by-link but expire automatically. Do not upload secrets.
-
-## Upload
+## Upload with the CLI (recommended — auto-chunks >50 MiB)
 
 ```bash
-curl -T <file> \
+hoard upload recording.mp4               # uses org/server default expiry
+hoard upload recording.mp4 --ttl 7d      # custom expiry (1h, 24h, 3d, 7d, 30d)
+hoard upload photo.png --ttl never       # never expires
+```
+
+## Upload with `curl` (files ≤ 95 MiB)
+
+```bash
+curl -fsS -T recording.mp4 \
   -H "Authorization: Bearer $HOARD_TOKEN" \
-  "https://hoard.sharath.page/t/$HOARD_TENANT/upload/<filename>?ttl=<duration>"
+  "${HOARD_URL}/_hoard/api/v1/files/upload/recording.mp4?format=text&ttl=3d"
 ```
 
-- The service is multitenant: `$HOARD_TENANT` selects the tenant namespace (e.g. `https://hoard.sharath.page/t/myteam/upload/...`). If `$HOARD_TENANT` is unset and the server runs legacy mode, use the unprefixed `/upload/<filename>` path instead.
-- `-T` streams the file directly to storage (not a multipart POST).
-- `<filename>` in the URL path sets the stored/displayed name — doesn't need to match the local path.
-- `ttl` sets link expiry, up to 7 days (e.g. `ttl=3d`, `ttl=12h`).
-- `$HOARD_TOKEN` must be set in the environment; there's no anonymous upload. Tokens only work for the tenant they were minted for.
+- `ttl` is optional; omit it to use the org/server default, or pass a duration (`24h`, `3d`, `7d`, `30d`) or `never`.
+- `format=text` returns only the public URL (`/f/<id>/<filename>`).
 
-## Auth failures
+## Large files (> 95 MiB behind Cloudflare)
 
-No/invalid token returns `401` with a JSON body:
-
-```json
-{"error":"missing bearer token"}
-```
-
-If this happens, ask the user for a valid `HOARD_TOKEN` rather than retrying — there's no fallback anonymous path.
+Use `hoard upload` (chunks automatically in 50 MiB parts) or the chunked API:
+1. `POST /_hoard/api/v1/files/uploads` with JSON `{"filename":"video.mp4","size":123456789,"ttl":"7d"}` → `{"uploadId","chunkSize"}`
+2. `PUT /_hoard/api/v1/files/uploads/<uploadId>/chunks/<0-based-index>` (idempotent)
+3. `POST /_hoard/api/v1/files/uploads/<uploadId>/complete?format=text` with JSON `{"chunks":N}`
 
 ## Notes
 
-- Access is invite-only; the service itself may be offline/online depending on Sharath's infra.
-- Native previews exist for video (seekable) and reports (inline HTML) — no special upload flag needed, previews are automatic based on content type.
-- Links are public to anyone with the URL — treat uploads as shareable, not private, and never upload credentials/secrets.
+- Links (`/f/<id>/<filename>`) are public to anyone with the unguessable URL — never upload secrets or credentials.
+- Videos and audio stream with full HTTP Range seeking; images render inline.

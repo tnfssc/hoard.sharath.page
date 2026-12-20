@@ -8,13 +8,30 @@ import { useMemo, useState } from "react";
 
 import { PageHeader } from "@/components/page-header";
 import { UsageCharts } from "@/components/apps/usage-chart";
+import { FilesWorkspace } from "@/components/files/files-workspace";
 import { lastDays, totalsByDay, utcDay } from "@/lib/apps";
-import { meQuery } from "@/lib/hoard";
+import { configQuery, meQuery } from "@/lib/hoard";
 import { useLive } from "@/lib/live";
 
 export const Route = createFileRoute("/app/")({
-  component: Overview,
+  component: AppIndex,
 });
+
+function AppIndex() {
+  const config = useQuery(configQuery);
+  if (config.isPending) {
+    return (
+      <div className="space-y-6" aria-busy="true" aria-label="Loading">
+        <Skeleton className="h-14 w-64" />
+        <Skeleton className="h-44 w-full rounded-xl" />
+      </div>
+    );
+  }
+  if (!config.data?.appsEnabled) {
+    return <FilesWorkspace />;
+  }
+  return <Overview />;
+}
 
 function Meter({
   label,

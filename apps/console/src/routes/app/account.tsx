@@ -11,6 +11,7 @@ import {
   AlertDialogTrigger,
 } from "@hoard/ui/components/ui/alert-dialog";
 import { Button } from "@hoard/ui/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@hoard/ui/components/ui/card";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@hoard/ui/components/ui/empty";
 import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
@@ -29,7 +30,7 @@ import { DocsLink } from "@/components/docs-link";
 import { PageHeader } from "@/components/page-header";
 import { Section } from "@/components/section";
 import { ACCESS_DOCS_URL } from "@/lib/apps";
-import { appSessionsQuery, hoard, meQuery } from "@/lib/hoard";
+import { appSessionsQuery, configQuery, hoard, meQuery } from "@/lib/hoard";
 import { useActiveMembership, useLive } from "@/lib/live";
 
 export const Route = createFileRoute("/app/account")({
@@ -38,16 +39,33 @@ export const Route = createFileRoute("/app/account")({
 
 function Account() {
   const me = useQuery(meQuery);
+  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
   const user = me.data?.user;
 
   return (
     <>
-      <PageHeader
-        title="Account"
-        description={user ? `${user.name} · ${user.email}` : "Your connections and app sign-ins."}
-      />
-      <MyConnections />
-      <SignedInApps />
+      <PageHeader title="Account" description={user ? `${user.name} · ${user.email}` : "Your account."} />
+      {appsEnabled ? (
+        <>
+          <MyConnections />
+          <SignedInApps />
+        </>
+      ) : (
+        <Card className="max-w-lg">
+          <CardHeader>
+            <CardTitle>{user?.name ?? "Signed in"}</CardTitle>
+            <CardDescription>{user?.email}</CardDescription>
+          </CardHeader>
+          <CardContent className="flex flex-wrap gap-2">
+            <Button asChild variant="outline" size="sm">
+              <Link to="/app/api-keys">Manage API keys</Link>
+            </Button>
+            <Button asChild variant="outline" size="sm">
+              <Link to="/app">Back to files</Link>
+            </Button>
+          </CardContent>
+        </Card>
+      )}
     </>
   );
 }

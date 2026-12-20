@@ -40,6 +40,12 @@ App hostnames (2026-12-02): `<app>.<org>.<APPS_DOMAIN>` by default, `HOSTNAME_SC
 (`server/internal/config/apphosts.go`, `docs/cloudflare-tunnel.md`, `docs/deploy.md#tls`, notes
 `platform/decision-nested-org-hostnames.md`).
 
+Files host (2026-12-20, user decision): standalone per-org file/media hosting (`server/internal/files`,
+`livesync` `files` shape, direct + chunked >50 MiB uploads, configurable TTL + optional never-expire,
+safe `/f/{id}/{filename}` serving with same-origin XSS sandboxing or `FILES_DOMAIN`, `hoard upload` CLI,
+dropzone + live media gallery in console); apps, functions and connectors parked behind `ENABLE_APPS=false`
+(`platform/files-host.md`).
+
 When a note and the code disagree, the code wins — fix the note in the same change.
 
 ## Stack

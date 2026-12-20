@@ -35,6 +35,7 @@ type Config struct {
 	SessionTTL    time.Duration
 	QuotaDefaults quota.Limits
 	DataPlane
+	Files      Files
 	Connectors Connectors
 	Mail       Mail
 	TLS        TLS
@@ -112,6 +113,9 @@ func Load(getenv func(string) string) (Config, error) {
 		CPUMsPerRequest:  num("DEFAULT_QUOTA_CPU_MS_PER_REQUEST", d.CPUMsPerRequest),
 	}
 	errs = append(errs, loadDataPlane(get, &cfg)...)
+	filesCfg, filesErrs := loadFiles(get)
+	cfg.Files = filesCfg
+	errs = append(errs, filesErrs...)
 	if cfg.Connectors, err = loadConnectors(get); err != nil {
 		errs = append(errs, err)
 	}

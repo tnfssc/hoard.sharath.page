@@ -13,7 +13,6 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"hoard.sharath.page/server/internal/config"
-	"hoard.sharath.page/server/internal/gateway"
 	"hoard.sharath.page/server/internal/relay"
 	"hoard.sharath.page/server/internal/tlsserve"
 )
@@ -51,7 +50,7 @@ type transport struct {
 // openTransport listens according to TLS_MODE. off: plain HTTP on ADDR, as
 // before. acme: HTTPS on HTTPS_ADDR with on-demand certificates, optionally
 // also reached through a relay, and HTTP_ADDR for HTTP-01 and redirects.
-func openTransport(cfg config.Config, srv *http.Server, gw *gateway.Gateway, health http.HandlerFunc) (*transport, error) {
+func openTransport(cfg config.Config, srv *http.Server, servesHost func(ctx context.Context, host string) (bool, error), health http.HandlerFunc) (*transport, error) {
 	if !cfg.TLS.ACME() {
 		ln, err := net.Listen("tcp", cfg.Addr)
 		if err != nil {
@@ -65,7 +64,7 @@ func openTransport(cfg config.Config, srv *http.Server, gw *gateway.Gateway, hea
 		DirectoryURL: cfg.TLS.ACMEDirectory,
 		CertDir:      cfg.TLS.CertDir,
 		HostPolicy: func(ctx context.Context, host string) error {
-			ok, err := gw.ServesHost(ctx, host)
+			ok, err := servesHost(ctx, host)
 			if err != nil {
 				return err
 			}

@@ -13,6 +13,7 @@ import type {
   App,
   DeployResult,
   Deployment,
+  FileItem,
   Invitation,
   Me,
   Member,
@@ -23,6 +24,7 @@ import type {
   QuotaOverrides,
   Role,
   TxResult,
+  UploadProgress,
   Usage,
   UsageCounters,
   UsageDay,
@@ -108,6 +110,70 @@ export function createHoardClient(options: ClientOptions = {}) {
 
   const enc = encodeURIComponent;
 
+  function sendBlobWithProgress<T>(
+    method: Method,
+    path: string,
+    blob: Blob,
+    contentType: string,
+    signal?: AbortSignal,
+    onProgress?: (loaded: number, total: number) => void,
+  ): Promise<T> {
+    if (typeof XMLHttpRequest === "undefined" || options.fetch) {
+      return request<T>(method, path, blob);
+    }
+    return new Promise<T>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open(method, `${baseUrl}${path}`, true);
+      xhr.withCredentials = false;
+      xhr.setRequestHeader("Accept", "application/json");
+      xhr.setRequestHeader("Content-Type", contentType || "application/octet-stream");
+      if (options.apiKey) xhr.setRequestHeader("Authorization", `Bearer ${options.apiKey}`);
+      else if (method !== "GET") xhr.setRequestHeader(CSRF_HEADER, "1");
+
+      const onAbort = () => {
+        xhr.abort();
+        reject(new HoardApiError(0, "aborted", "Upload canceled."));
+      };
+      if (signal?.aborted) {
+        onAbort();
+        return;
+      }
+      signal?.addEventListener("abort", onAbort, { once: true });
+
+      xhr.upload.onprogress = (ev) => {
+        if (onProgress) onProgress(ev.loaded, ev.lengthComputable ? ev.total : blob.size);
+      };
+      xhr.onerror = () => {
+        signal?.removeEventListener("abort", onAbort);
+        reject(new HoardApiError(0, "network", "Could not reach the server. Check your connection and retry."));
+      };
+      xhr.onload = () => {
+        signal?.removeEventListener("abort", onAbort);
+        let data: unknown = undefined;
+        if (xhr.responseText) {
+          try {
+            data = JSON.parse(xhr.responseText);
+          } catch {
+            data = undefined;
+          }
+        }
+        if (xhr.status < 200 || xhr.status >= 300) {
+          const err = (data as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
+          reject(
+            new HoardApiError(
+              xhr.status,
+              typeof err?.code === "string" ? err.code : "http_" + xhr.status,
+              typeof err?.message === "string" ? err.message : "Upload failed. Try again.",
+            ),
+          );
+          return;
+        }
+        resolve(data as T);
+      };
+      xhr.send(blob);
+    });
+  }
+
   return {
     request,
     config: () => request<PublicConfig>("GET", "/config"),
@@ -131,6 +197,8 @@ export function createHoardClient(options: ClientOptions = {}) {
     org: {
       get: () => request<{ org: Membership }>("GET", "/org"),
       rename: (name: string) => request<TxResult>("PATCH", "/org", { name }),
+      setDefaultFileTtl: (defaultFileTtl: string) =>
+        request<{ defaultFileTtl: string } & TxResult>("PATCH", "/org/file-settings", { defaultFileTtl }),
       usage: () => request<{ limits: QuotaLimits; usage: Usage }>("GET", "/org/usage"),
       members: () => request<{ members: Member[] }>("GET", "/org/members"),
       setRole: (userId: string, role: Role) => request<TxResult>("PATCH", `/org/members/${enc(userId)}`, { role }),
@@ -144,6 +212,109 @@ export function createHoardClient(options: ClientOptions = {}) {
       createApiKey: (name: string) =>
         request<{ apiKey: ApiKey; key: string } & TxResult>("POST", "/org/api-keys", { name }),
       revokeApiKey: (id: string) => request<TxResult>("DELETE", `/org/api-keys/${enc(id)}`),
+    },
+    files: {
+      list: () => request<{ files: FileItem[] }>("GET", "/files"),
+      /**
+       * Upload a file with progress reporting. Automatically switches to
+       * chunked uploads (50 MiB default) for large files so videos > 100 MB
+       * upload cleanly behind Cloudflare Tunnel.
+       */
+      upload: async (
+        file: File,
+        opts: {
+          ttl?: string;
+          filename?: string;
+          chunkSizeBytes?: number;
+          signal?: AbortSignal;
+          onProgress?: (p: UploadProgress) => void;
+        } = {},
+      ): Promise<{ file: FileItem } & TxResult> => {
+        const filename = opts.filename || file.name || "file";
+        const chunkSize = opts.chunkSizeBytes ?? 50 * 1024 * 1024;
+        const total = file.size;
+
+        if (total <= chunkSize) {
+          const q = new URLSearchParams();
+          if (opts.ttl) q.set("ttl", opts.ttl);
+          const qs = q.toString() ? `?${q.toString()}` : "";
+          const res = await sendBlobWithProgress<{ file: FileItem } & TxResult>(
+            "PUT",
+            `/files/upload/${enc(filename)}${qs}`,
+            file,
+            file.type || "application/octet-stream",
+            opts.signal,
+            (loaded) => opts.onProgress?.({ loaded: Math.min(loaded, total), total }),
+          );
+          opts.onProgress?.({ loaded: total, total });
+          return res;
+        }
+
+        const init = await request<{ uploadId: string; chunkSize: number; expiresAt: number }>(
+          "POST",
+          "/files/uploads",
+          {
+            filename,
+            size: total,
+            contentType: file.type || "",
+            ttl: opts.ttl || "",
+          },
+        );
+        const partSize = Math.min(chunkSize, init.chunkSize || chunkSize);
+        const totalChunks = Math.ceil(total / partSize);
+        let uploadedBase = 0;
+
+        try {
+          for (let i = 0; i < totalChunks; i++) {
+            if (opts.signal?.aborted) {
+              throw new HoardApiError(0, "aborted", "Upload canceled.");
+            }
+            const start = i * partSize;
+            const end = Math.min(start + partSize, total);
+            const slice = file.slice(start, end);
+
+            let lastErr: unknown;
+            for (let attempt = 0; attempt < 3; attempt++) {
+              try {
+                await sendBlobWithProgress<{ index: number; bytes: number }>(
+                  "PUT",
+                  `/files/uploads/${enc(init.uploadId)}/chunks/${i}`,
+                  slice,
+                  "application/octet-stream",
+                  opts.signal,
+                  (loaded) =>
+                    opts.onProgress?.({
+                      loaded: Math.min(uploadedBase + loaded, total),
+                      total,
+                      chunkIndex: i,
+                      totalChunks,
+                    }),
+                );
+                lastErr = undefined;
+                break;
+              } catch (err) {
+                lastErr = err;
+                if (opts.signal?.aborted || (err instanceof HoardApiError && err.status >= 400 && err.status < 500)) {
+                  throw err;
+                }
+              }
+            }
+            if (lastErr) throw lastErr;
+            uploadedBase = end;
+            opts.onProgress?.({ loaded: uploadedBase, total, chunkIndex: i + 1, totalChunks });
+          }
+
+          return await request<{ file: FileItem } & TxResult>("POST", `/files/uploads/${enc(init.uploadId)}/complete`, {
+            chunks: totalChunks,
+          });
+        } catch (err) {
+          void request("DELETE", `/files/uploads/${enc(init.uploadId)}`).catch(() => {});
+          throw err;
+        }
+      },
+      update: (id: string, body: { filename?: string; ttl?: string }) =>
+        request<{ file: FileItem } & TxResult>("PATCH", `/files/${enc(id)}`, body),
+      delete: (id: string) => request<TxResult>("DELETE", `/files/${enc(id)}`),
     },
     apps: {
       list: () => request<{ apps: App[] }>("GET", "/apps"),

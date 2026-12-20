@@ -7,11 +7,12 @@ import (
 
 // Org JSON matches the `orgs` rows in the change log.
 type Org struct {
-	ID        string `json:"id"`
-	Slug      string `json:"slug"`
-	Name      string `json:"name"`
-	CreatedAt int64  `json:"createdAt"`
-	UpdatedAt int64  `json:"updatedAt"`
+	ID             string `json:"id"`
+	Slug           string `json:"slug"`
+	Name           string `json:"name"`
+	DefaultFileTTL string `json:"defaultFileTtl"`
+	CreatedAt      int64  `json:"createdAt"`
+	UpdatedAt      int64  `json:"updatedAt"`
 }
 
 // Membership is an org as seen by one of its members.
@@ -50,8 +51,8 @@ func CreateOrg(ctx context.Context, q Q, o *Org, creatorID, memberID string, now
 
 func OrgByID(ctx context.Context, q Q, id string) (*Org, error) {
 	var o Org
-	err := q.QueryRowContext(ctx, `SELECT id, slug, name, created_at, updated_at FROM orgs WHERE id = ?`, id).
-		Scan(&o.ID, &o.Slug, &o.Name, &o.CreatedAt, &o.UpdatedAt)
+	err := q.QueryRowContext(ctx, `SELECT id, slug, name, default_file_ttl, created_at, updated_at FROM orgs WHERE id = ?`, id).
+		Scan(&o.ID, &o.Slug, &o.Name, &o.DefaultFileTTL, &o.CreatedAt, &o.UpdatedAt)
 	if err != nil {
 		return nil, mapErr(err)
 	}
@@ -62,8 +63,12 @@ func RenameOrg(ctx context.Context, q Q, id, name string, now int64) error {
 	return execOne(ctx, q, `UPDATE orgs SET name = ?, updated_at = ? WHERE id = ?`, name, now, id)
 }
 
+func SetOrgDefaultFileTTL(ctx context.Context, q Q, id, ttl string, now int64) error {
+	return execOne(ctx, q, `UPDATE orgs SET default_file_ttl = ?, updated_at = ? WHERE id = ?`, ttl, now, id)
+}
+
 func OrgsForUser(ctx context.Context, q Q, userID string) ([]Membership, error) {
-	rows, err := q.QueryContext(ctx, `SELECT o.id, o.slug, o.name, o.created_at, o.updated_at, m.role
+	rows, err := q.QueryContext(ctx, `SELECT o.id, o.slug, o.name, o.default_file_ttl, o.created_at, o.updated_at, m.role
 		FROM members m JOIN orgs o ON o.id = m.org_id WHERE m.user_id = ? ORDER BY o.name`, userID)
 	if err != nil {
 		return nil, err
@@ -72,7 +77,7 @@ func OrgsForUser(ctx context.Context, q Q, userID string) ([]Membership, error) 
 	out := []Membership{}
 	for rows.Next() {
 		var m Membership
-		if err := rows.Scan(&m.ID, &m.Slug, &m.Name, &m.CreatedAt, &m.UpdatedAt, &m.Role); err != nil {
+		if err := rows.Scan(&m.ID, &m.Slug, &m.Name, &m.DefaultFileTTL, &m.CreatedAt, &m.UpdatedAt, &m.Role); err != nil {
 			return nil, err
 		}
 		out = append(out, m)
@@ -138,7 +143,7 @@ type AdminOrg struct {
 }
 
 func ListOrgs(ctx context.Context, q Q) ([]AdminOrg, error) {
-	rows, err := q.QueryContext(ctx, `SELECT o.id, o.slug, o.name, o.created_at, o.updated_at,
+	rows, err := q.QueryContext(ctx, `SELECT o.id, o.slug, o.name, o.default_file_ttl, o.created_at, o.updated_at,
 		(SELECT count(*) FROM members m WHERE m.org_id = o.id),
 		q.storage_bytes, q.max_apps, q.fn_requests_per_day, q.cpu_ms_per_request,
 		COALESCE(u.storage_bytes, 0), COALESCE(u.apps, 0), COALESCE(u.fn_requests_today, 0)
@@ -152,7 +157,7 @@ func ListOrgs(ctx context.Context, q Q) ([]AdminOrg, error) {
 	for rows.Next() {
 		var a AdminOrg
 		var sb, ma, fr, cpu sql.NullInt64
-		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.CreatedAt, &a.UpdatedAt, &a.Members,
+		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.DefaultFileTTL, &a.CreatedAt, &a.UpdatedAt, &a.Members,
 			&sb, &ma, &fr, &cpu, &a.Usage.StorageBytes, &a.Usage.Apps, &a.Usage.FnRequestsDay); err != nil {
 			return nil, err
 		}

@@ -3,6 +3,7 @@ import { Button } from "@hoard/ui/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@hoard/ui/components/ui/card";
 import { Field, FieldDescription, FieldLabel } from "@hoard/ui/components/ui/field";
 import { Input } from "@hoard/ui/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@hoard/ui/components/ui/select";
 import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { humanError } from "@hoard/ui/lib/human-error";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -12,7 +13,8 @@ import { toast } from "sonner";
 
 import { AccessPolicyEditor } from "@/components/access-policy-editor";
 import { PageHeader } from "@/components/page-header";
-import { hoard, orgPolicyQuery } from "@/lib/hoard";
+import { allowedTtlOptions, formatTtlLabel } from "@/lib/files";
+import { configQuery, hoard, orgPolicyQuery } from "@/lib/hoard";
 import { useActiveMembership, useLive } from "@/lib/live";
 
 export const Route = createFileRoute("/app/settings")({
@@ -21,6 +23,7 @@ export const Route = createFileRoute("/app/settings")({
 
 function Settings() {
   const org = useActiveMembership();
+  const config = useQuery(configQuery).data;
   const isAdmin = org?.role === "admin";
   return (
     <>
@@ -32,13 +35,93 @@ function Settings() {
       />
       <div className="grid items-start gap-6 lg:grid-cols-2">
         {org ? (
-          <OrgName key={org.name} name={org.name} slug={org.slug} canEdit={isAdmin} />
+          <>
+            <OrgName key={org.name} name={org.name} slug={org.slug} canEdit={isAdmin} />
+            <DefaultFileExpiry key={org.defaultFileTtl} stored={org.defaultFileTtl} canEdit={isAdmin} />
+          </>
         ) : (
-          <Skeleton className="h-48" />
+          <>
+            <Skeleton className="h-48" />
+            <Skeleton className="h-48" />
+          </>
         )}
-        <DefaultAccess canEdit={isAdmin} />
+        {config?.appsEnabled ? <DefaultAccess canEdit={isAdmin} /> : null}
       </div>
     </>
+  );
+}
+
+const INHERIT_SENTINEL = "__inherit__";
+
+function DefaultFileExpiry({ stored, canEdit }: { stored: string; canEdit: boolean }) {
+  const config = useQuery(configQuery).data;
+  const options = allowedTtlOptions(config);
+  const serverDefault = config?.defaultFileTtl || "3d";
+  const [value, setValue] = useState(stored || INHERIT_SENTINEL);
+  const { myOrgs } = useLive();
+  const queryClient = useQueryClient();
+
+  const save = useMutation({
+    mutationFn: async () => {
+      const next = value === INHERIT_SENTINEL ? "" : value;
+      const res = await hoard.org.setDefaultFileTtl(next);
+      await myOrgs.utils.awaitTxId(res.txid);
+    },
+    onSuccess: () => {
+      toast.success("Default file expiry saved.");
+      void queryClient.invalidateQueries({ queryKey: ["me"] });
+    },
+  });
+
+  const currentStored = stored || INHERIT_SENTINEL;
+  const dirty = value !== currentStored;
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Default file expiry</CardTitle>
+        <CardDescription>
+          Applied automatically to new uploads unless overridden on the upload form or CLI.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {save.isError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{humanError(save.error)}</AlertDescription>
+          </Alert>
+        ) : null}
+        <Field>
+          <FieldLabel htmlFor="org-default-ttl">Default lifetime</FieldLabel>
+          <Select value={value} onValueChange={setValue} disabled={!canEdit || save.isPending}>
+            <SelectTrigger id="org-default-ttl">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={INHERIT_SENTINEL}>Server default ({formatTtlLabel(serverDefault)})</SelectItem>
+              {options.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FieldDescription>
+            {config?.maxFileTtl
+              ? `Server maximum: ${formatTtlLabel(config.maxFileTtl)}.`
+              : config?.allowNeverExpire
+                ? "Members can also choose Never expire per upload."
+                : "Files must expire on this server."}
+          </FieldDescription>
+        </Field>
+      </CardContent>
+      {canEdit ? (
+        <CardFooter className="justify-end">
+          <Button size="sm" disabled={!dirty || save.isPending} onClick={() => save.mutate()}>
+            {save.isPending ? "Saving…" : "Save default"}
+          </Button>
+        </CardFooter>
+      ) : null}
+    </Card>
   );
 }
 

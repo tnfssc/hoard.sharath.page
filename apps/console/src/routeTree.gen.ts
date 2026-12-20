@@ -19,6 +19,7 @@ import { Route as AppIndexRouteImport } from './routes/app/index'
 import { Route as AppAccountRouteImport } from './routes/app/account'
 import { Route as AppApiKeysRouteImport } from './routes/app/api-keys'
 import { Route as AppConnectorsRouteImport } from './routes/app/connectors'
+import { Route as AppFilesRouteImport } from './routes/app/files'
 import { Route as AppMembersRouteImport } from './routes/app/members'
 import { Route as AppSettingsRouteImport } from './routes/app/settings'
 import { Route as InviteIdRouteImport } from './routes/invite.$id'
@@ -77,6 +78,11 @@ const AppConnectorsRoute = AppConnectorsRouteImport.update({
   path: '/connectors',
   getParentRoute: () => AppRoute,
 } as any)
+const AppFilesRoute = AppFilesRouteImport.update({
+  id: '/files',
+  path: '/files',
+  getParentRoute: () => AppRoute,
+} as any)
 const AppMembersRoute = AppMembersRouteImport.update({
   id: '/members',
   path: '/members',
@@ -123,6 +129,7 @@ export interface FileRoutesByFullPath {
   '/app/account': typeof AppAccountRoute
   '/app/api-keys': typeof AppApiKeysRoute
   '/app/connectors': typeof AppConnectorsRoute
+  '/app/files': typeof AppFilesRoute
   '/app/members': typeof AppMembersRoute
   '/app/settings': typeof AppSettingsRoute
   '/invite/$id': typeof InviteIdRoute
@@ -141,6 +148,7 @@ export interface FileRoutesByTo {
   '/app/account': typeof AppAccountRoute
   '/app/api-keys': typeof AppApiKeysRoute
   '/app/connectors': typeof AppConnectorsRoute
+  '/app/files': typeof AppFilesRoute
   '/app/members': typeof AppMembersRoute
   '/app/settings': typeof AppSettingsRoute
   '/invite/$id': typeof InviteIdRoute
@@ -161,6 +169,7 @@ export interface FileRoutesById {
   '/app/account': typeof AppAccountRoute
   '/app/api-keys': typeof AppApiKeysRoute
   '/app/connectors': typeof AppConnectorsRoute
+  '/app/files': typeof AppFilesRoute
   '/app/members': typeof AppMembersRoute
   '/app/settings': typeof AppSettingsRoute
   '/invite/$id': typeof InviteIdRoute
@@ -182,6 +191,7 @@ export interface FileRouteTypes {
     | '/app/account'
     | '/app/api-keys'
     | '/app/connectors'
+    | '/app/files'
     | '/app/members'
     | '/app/settings'
     | '/invite/$id'
@@ -200,6 +210,7 @@ export interface FileRouteTypes {
     | '/app/account'
     | '/app/api-keys'
     | '/app/connectors'
+    | '/app/files'
     | '/app/members'
     | '/app/settings'
     | '/invite/$id'
@@ -219,6 +230,7 @@ export interface FileRouteTypes {
     | '/app/account'
     | '/app/api-keys'
     | '/app/connectors'
+    | '/app/files'
     | '/app/members'
     | '/app/settings'
     | '/invite/$id'
@@ -311,6 +323,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppConnectorsRouteImport
       parentRoute: typeof AppRoute
     }
+    '/app/files': {
+      id: '/app/files'
+      path: '/files'
+      fullPath: '/app/files'
+      preLoaderRoute: typeof AppFilesRouteImport
+      parentRoute: typeof AppRoute
+    }
     '/app/members': {
       id: '/app/members'
       path: '/members'
@@ -367,6 +386,7 @@ interface AppRouteChildren {
   AppAccountRoute: typeof AppAccountRoute
   AppApiKeysRoute: typeof AppApiKeysRoute
   AppConnectorsRoute: typeof AppConnectorsRoute
+  AppFilesRoute: typeof AppFilesRoute
   AppMembersRoute: typeof AppMembersRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
@@ -380,6 +400,7 @@ const AppRouteChildren: AppRouteChildren = {
   AppAccountRoute: AppAccountRoute,
   AppApiKeysRoute: AppApiKeysRoute,
   AppConnectorsRoute: AppConnectorsRoute,
+  AppFilesRoute: AppFilesRoute,
   AppMembersRoute: AppMembersRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,

@@ -10,15 +10,18 @@ import {
   SheetTrigger,
 } from "@hoard/ui/components/ui/sheet";
 import { cn } from "@hoard/ui/lib/utils";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Menu } from "lucide-react";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
-const NAV = [
-  { to: "/", label: "Overview" },
-  { to: "/users", label: "Users" },
-  { to: "/orgs", label: "Organizations" },
-  { to: "/apps", label: "Apps" },
+import { configQuery } from "@/lib/hoard";
+
+const ALL_NAV = [
+  { to: "/", label: "Overview", appsOnly: false },
+  { to: "/users", label: "Users", appsOnly: false },
+  { to: "/orgs", label: "Organizations", appsOnly: false },
+  { to: "/apps", label: "Apps", appsOnly: true },
 ] as const;
 
 const navLinkClass =
@@ -26,6 +29,8 @@ const navLinkClass =
 
 export function AdminHeader() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
+  const nav = useMemo(() => ALL_NAV.filter((item) => !item.appsOnly || appsEnabled), [appsEnabled]);
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
@@ -38,7 +43,7 @@ export function AdminHeader() {
         Hoard Admin
       </Link>
       <nav className="ml-4 hidden items-center gap-0.5 sm:flex" aria-label="Admin">
-        {NAV.map((item) => (
+        {nav.map((item) => (
           <Link
             key={item.to}
             to={item.to}
@@ -74,7 +79,7 @@ export function AdminHeader() {
               <SheetDescription>Users, organizations and quotas.</SheetDescription>
             </SheetHeader>
             <nav className="flex flex-col gap-1 px-3" aria-label="Admin">
-              {NAV.map((item) => {
+              {nav.map((item) => {
                 const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
                 return (
                   <Link

@@ -165,14 +165,7 @@ func setActive(ctx context.Context, q store.Q, appID, deployID string, now int64
 }
 
 // recomputeOrgUsage refreshes the storage and app counters the quota checks
-// read. Storage charged = active deployment sizes + KV bytes; rollback history
-// is bounded by pruning instead of being charged.
+// read. Storage charged = active deployment sizes + KV bytes + active files.
 func recomputeOrgUsage(ctx context.Context, q store.Q, orgID string, now int64) error {
-	_, err := q.ExecContext(ctx, `UPDATE org_usage SET
-		storage_bytes = (SELECT COALESCE(SUM(d.size), 0) FROM apps a JOIN deployments d ON d.id = a.active_deployment_id WHERE a.org_id = ?)
-			+ (SELECT COALESCE(SUM(kv_bytes), 0) FROM apps WHERE org_id = ?),
-		apps = (SELECT count(*) FROM apps WHERE org_id = ?),
-		updated_at = ?
-		WHERE org_id = ?`, orgID, orgID, orgID, now, orgID)
-	return err
+	return store.RecomputeOrgUsage(ctx, q, orgID, now)
 }

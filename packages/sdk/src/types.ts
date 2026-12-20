@@ -9,6 +9,7 @@ export interface Org {
   id: string;
   slug: string;
   name: string;
+  defaultFileTtl: string;
   createdAt: number;
   updatedAt: number;
 }
@@ -35,6 +36,8 @@ export interface PublicConfig {
   signupMode: "open" | "invite";
   needsBootstrap: boolean;
   baseUrl: string;
+  /** Apps, functions and connectors are parked unless ENABLE_APPS=true. */
+  appsEnabled: boolean;
   /**
    * App URL with `{label}` and `{org}` (org slug) placeholders, e.g. `http://{label}.{org}.hoard.localhost:3000/`;
    * "" when hosting is off.
@@ -42,6 +45,20 @@ export interface PublicConfig {
   appUrlTemplate: string;
   /** SMTP is configured: "Forgot password" works and invites are emailed. */
   mailEnabled: boolean;
+  /** Origin where /f/... public file links are served (same as baseUrl unless FILES_DOMAIN is set). */
+  filesBaseUrl: string;
+  /** Server default TTL for uploaded files ("3d", "7d", "never", ...). */
+  defaultFileTtl: string;
+  /** Server maximum TTL ("" when unlimited). */
+  maxFileTtl: string;
+  /** Whether uploads may opt into never expiring. */
+  allowNeverExpire: boolean;
+  /** Max size of one uploaded file in bytes. */
+  maxFileUploadBytes: number;
+  /** Max size of a single upload request / chunk in bytes. */
+  maxChunkBytes: number;
+  /** Recommended chunk size for large browser/CLI uploads in bytes. */
+  chunkSizeBytes: number;
 }
 
 export interface Member {
@@ -112,6 +129,30 @@ export interface AdminStats {
   pendingInvitations: number;
   storageBytes: number;
   apps: number;
+  files: number;
+}
+
+export interface FileItem {
+  id: string;
+  orgId: string;
+  uploadedBy: string;
+  uploaderName: string;
+  uploaderEmail: string;
+  filename: string;
+  contentType: string;
+  size: number;
+  sha256: string;
+  expiresAt: number | null;
+  createdAt: number;
+  updatedAt: number;
+  url: string;
+}
+
+export interface UploadProgress {
+  loaded: number;
+  total: number;
+  chunkIndex?: number;
+  totalChunks?: number;
 }
 
 export interface AdminUser {

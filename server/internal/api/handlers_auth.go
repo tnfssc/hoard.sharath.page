@@ -33,15 +33,32 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	maxTTL := ""
+	if s.cfg.Files.MaxTTL > 0 {
+		maxTTL = config.FormatTTL(s.cfg.Files.MaxTTL)
+	}
+	chunkSize := int64(config.DefaultChunkSizeBytes)
+	if chunkSize > s.cfg.Files.MaxChunkBytes {
+		chunkSize = s.cfg.Files.MaxChunkBytes
+	}
 	return okNil(w, map[string]any{
 		"signupMode":     s.cfg.SignupMode,
 		"needsBootstrap": n == 0,
 		// Sign-in offers "Forgot password" and invites are emailed only when true.
 		"mailEnabled": s.mailer.Enabled(),
 		"baseUrl":     s.cfg.BaseURL.String(),
+		// Apps, functions and connectors are parked unless ENABLE_APPS=true.
+		"appsEnabled": s.cfg.AppsEnabled,
 		// e.g. "http://{label}.{org}.hoard.localhost:3000/"; "" when app hosting
 		// is off.
-		"appUrlTemplate": s.cfg.AppURL("{label}", "{org}"),
+		"appUrlTemplate":     s.cfg.AppURL("{label}", "{org}"),
+		"filesBaseUrl":       s.cfg.FilesBaseURL(),
+		"defaultFileTtl":     s.cfg.Files.DefaultTTLSpec,
+		"maxFileTtl":         maxTTL,
+		"allowNeverExpire":   s.cfg.Files.AllowNeverExpire,
+		"maxFileUploadBytes": s.cfg.Files.MaxUploadBytes,
+		"maxChunkBytes":      s.cfg.Files.MaxChunkBytes,
+		"chunkSizeBytes":     chunkSize,
 	})
 }
 

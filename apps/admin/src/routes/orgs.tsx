@@ -17,9 +17,11 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { formatBytes, formatNumber } from "@hoard/ui/lib/format";
 import { humanError } from "@hoard/ui/lib/human-error";
 import { eq, useLiveQuery } from "@tanstack/react-db";
+import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 
+import { configQuery } from "@/lib/hoard";
 import { useLive } from "@/lib/live";
 import { QUOTA_FIELDS, effectiveLimits, fromForm, toForm, type QuotaForm } from "@/lib/quota-form";
 
@@ -29,6 +31,7 @@ export const Route = createFileRoute("/orgs")({
 
 function Orgs() {
   const live = useLive();
+  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
   // Live join: orgs (members, usage) with their quota rows.
   const orgs = useLiveQuery((q) =>
     q
@@ -59,8 +62,8 @@ function Orgs() {
                 <TableHead>Organization</TableHead>
                 <TableHead className="text-right">Members</TableHead>
                 <TableHead>Storage</TableHead>
-                <TableHead>Apps</TableHead>
-                <TableHead>Functions</TableHead>
+                {appsEnabled ? <TableHead>Apps</TableHead> : null}
+                {appsEnabled ? <TableHead>Functions</TableHead> : null}
                 <TableHead className="w-24">
                   <span className="sr-only">Actions</span>
                 </TableHead>
@@ -78,13 +81,19 @@ function Orgs() {
                   <TableCell className="tabular-nums">
                     {formatBytes(o.usage.storageBytes)} / {q ? formatBytes(q.limits.storageBytes) : "…"}
                   </TableCell>
-                  <TableCell className="tabular-nums">
-                    {o.usage.apps} / {q?.limits.maxApps ?? "…"}
+                  {appsEnabled ? (
+                    <TableCell className="tabular-nums">
+                      {o.usage.apps} / {q?.limits.maxApps ?? "…"}
+                    </TableCell>
+                  ) : null}
+                  {appsEnabled ? (
+                    <TableCell className="tabular-nums text-muted-foreground">
+                      {q ? `${formatNumber(q.limits.fnRequestsPerDay)}/day · ${q.limits.cpuMsPerRequest} ms` : "…"}
+                    </TableCell>
+                  ) : null}
+                  <TableCell className="text-right">
+                    {q ? <QuotaDialog org={o} quota={q} appsEnabled={appsEnabled} /> : null}
                   </TableCell>
-                  <TableCell className="tabular-nums text-muted-foreground">
-                    {q ? `${formatNumber(q.limits.fnRequestsPerDay)}/day · ${q.limits.cpuMsPerRequest} ms` : "…"}
-                  </TableCell>
-                  <TableCell className="text-right">{q ? <QuotaDialog org={o} quota={q} /> : null}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -102,8 +111,9 @@ function describeDefault(key: keyof QuotaLimits, d: QuotaLimits): string {
   return formatNumber(v);
 }
 
-function QuotaDialog({ org, quota }: { org: AdminOrgRow; quota: OrgQuotaRow }) {
+function QuotaDialog({ org, quota, appsEnabled }: { org: AdminOrgRow; quota: OrgQuotaRow; appsEnabled: boolean }) {
   const { quotas } = useLive();
+  const visibleFields = appsEnabled ? QUOTA_FIELDS : QUOTA_FIELDS.filter((f) => f.key === "storageBytes");
   const defaults = quota.defaults ?? quota.limits;
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<QuotaForm>(() => toForm(quota.overrides));
@@ -167,7 +177,7 @@ function QuotaDialog({ org, quota }: { org: AdminOrgRow; quota: OrgQuotaRow }) {
                 <AlertDescription>{humanError(saveError)}</AlertDescription>
               </Alert>
             ) : null}
-            {QUOTA_FIELDS.map((f) => {
+            {visibleFields.map((f) => {
               const id = `${org.id}-${f.key}`;
               const err = errors[f.key];
               return (

@@ -9,13 +9,16 @@ import {
 import { Separator } from "@hoard/ui/components/ui/separator";
 import { SidebarTrigger } from "@hoard/ui/components/ui/sidebar";
 import { useLiveQuery } from "@tanstack/react-db";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Fragment, useMemo } from "react";
 
+import { configQuery } from "@/lib/hoard";
 import { useActiveMembership, useLive } from "@/lib/live";
 
 const LABELS: Record<string, string> = {
   app: "Overview",
+  files: "Files",
   apps: "Apps",
   members: "Members",
   "api-keys": "API keys",
@@ -34,13 +37,23 @@ function labelFor(segment: string) {
 }
 
 export function AppHeader() {
-  const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const segments = pathname.split("/").filter(Boolean);
-  // App ids in the path show as the app's label.
+  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
+  return appsEnabled ? <AppHeaderWithApps /> : <AppHeaderBar appsEnabled={false} appLabels={EMPTY_MAP} />;
+}
+
+const EMPTY_MAP = new Map<string, string>();
+
+function AppHeaderWithApps() {
   const { apps } = useLive();
   const appList = useLiveQuery((q) => q.from({ a: apps }));
   const appLabels = useMemo(() => new Map((appList.data ?? []).map((a) => [a.id, a.label])), [appList.data]);
-  // Deeper pages hang off the org ("Acme / Apps / todo"); the overview itself reads "Overview".
+  return <AppHeaderBar appsEnabled appLabels={appLabels} />;
+}
+
+function AppHeaderBar({ appsEnabled, appLabels }: { appsEnabled: boolean; appLabels: Map<string, string> }) {
+  const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const segments = pathname.split("/").filter(Boolean);
+  // Deeper pages hang off the org ("Acme / Settings"); /app reads "Files" when apps are parked.
   const orgName = useActiveMembership()?.name;
   const crumbs = segments.map((segment, index) => ({
     href: `/${segments.slice(0, index + 1).join("/")}`,
@@ -48,7 +61,9 @@ export function AppHeader() {
     label:
       index === 0 && segments.length > 1 && orgName
         ? orgName
-        : (appLabels.get(segment) ?? (segment.startsWith("app_") ? "App" : labelFor(segment))),
+        : index === 0 && segment === "app" && !appsEnabled
+          ? "Files"
+          : (appLabels.get(segment) ?? (segment.startsWith("app_") ? "App" : labelFor(segment))),
     linkable: !NO_PAGE.has(segment),
   }));
 

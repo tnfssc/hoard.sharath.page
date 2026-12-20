@@ -5,7 +5,7 @@ import { humanError } from "@hoard/ui/lib/human-error";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
-import { statsQuery } from "@/lib/hoard";
+import { configQuery, statsQuery } from "@/lib/hoard";
 
 export const Route = createFileRoute("/")({
   component: Overview,
@@ -13,16 +13,18 @@ export const Route = createFileRoute("/")({
 
 function Overview() {
   const stats = useQuery(statsQuery);
+  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
   const s = stats.data?.stats;
   const tiles = s
     ? [
         { label: "Users", value: formatNumber(s.users), hint: `${s.platformAdmins} admin · ${s.bannedUsers} banned` },
         { label: "Organizations", value: formatNumber(s.orgs) },
+        { label: "Active files", value: formatNumber(s.files) },
+        { label: "Storage used", value: formatBytes(s.storageBytes) },
         { label: "Active sessions", value: formatNumber(s.activeSessions) },
         { label: "Active API keys", value: formatNumber(s.activeApiKeys) },
         { label: "Pending invitations", value: formatNumber(s.pendingInvitations) },
-        { label: "Apps", value: formatNumber(s.apps) },
-        { label: "Storage used", value: formatBytes(s.storageBytes) },
+        ...(appsEnabled ? [{ label: "Apps", value: formatNumber(s.apps) }] : []),
       ]
     : [];
 

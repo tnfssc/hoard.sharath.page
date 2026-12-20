@@ -13,6 +13,10 @@ import (
 // runtime and per-invocation limits that are platform-wide (CPU per request is
 // an org quota, see quota.Limits).
 type DataPlane struct {
+	// AppsEnabled controls whether tenant apps, edge functions and connectors
+	// are mounted and exposed in the UI. Parked (false) by default while hoard
+	// runs as a focused file host; set ENABLE_APPS=true to re-enable.
+	AppsEnabled bool
 	// AppsDomain is the parent of every app host (see HostScheme). Empty
 	// disables app hosting.
 	AppsDomain string
@@ -89,6 +93,14 @@ func loadDataPlane(get func(key, def string) string, cfg *Config) []error {
 		AppsDomain:     strings.Trim(strings.ToLower(get("APPS_DOMAIN", defApps)), "."),
 		ControlHost:    strings.TrimSuffix(strings.ToLower(get("CONTROL_HOST", host)), "."),
 		EdgeRuntimeBin: get("EDGE_RUNTIME_BIN", ""),
+	}
+	switch raw := strings.ToLower(get("ENABLE_APPS", "false")); raw {
+	case "1", "true", "yes", "on":
+		d.AppsEnabled = true
+	case "0", "false", "no", "off":
+		d.AppsEnabled = false
+	default:
+		errs = append(errs, fmt.Errorf("ENABLE_APPS must be true or false, got %q", raw))
 	}
 	if d.AppsDomain != "" && !validAppsDomain(d.AppsDomain) {
 		errs = append(errs, fmt.Errorf("APPS_DOMAIN must be a domain like apps.example.com, at most %d characters, got %q", maxAppsDomain, d.AppsDomain))

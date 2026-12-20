@@ -24,11 +24,12 @@ import {
   SidebarSeparator,
   useSidebar,
 } from "@hoard/ui/components/ui/sidebar";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import {
   Boxes,
   ChevronsUpDown,
+  FolderUp,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -38,33 +39,55 @@ import {
   UserRound,
   Users,
 } from "lucide-react";
-import { useEffect, type MouseEvent } from "react";
+import { useEffect, useMemo, type MouseEvent } from "react";
 
 import { OrgSwitcher } from "@/components/org-switcher";
-import { hoard, principalChanged } from "@/lib/hoard";
-
-const navGroups = [
-  {
-    label: "Build",
-    items: [
-      { title: "Overview", to: "/app", icon: LayoutDashboard, exact: true },
-      { title: "Apps", to: "/app/apps", icon: Boxes, exact: false },
-    ],
-  },
-  {
-    label: "Organization",
-    items: [
-      { title: "Connectors", to: "/app/connectors", icon: Plug, exact: false },
-      { title: "Members", to: "/app/members", icon: Users, exact: false },
-      { title: "API keys", to: "/app/api-keys", icon: KeyRound, exact: false },
-      { title: "Settings", to: "/app/settings", icon: Settings, exact: false },
-    ],
-  },
-] as const;
-
-const navItems = navGroups.flatMap((g) => [...g.items]).sort((a, b) => b.to.length - a.to.length);
+import { configQuery, hoard, principalChanged } from "@/lib/hoard";
 
 export function AppSidebar({ me }: { me: Me }) {
+  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
+  const navGroups = useMemo(
+    () =>
+      appsEnabled
+        ? [
+            {
+              label: "Workspace",
+              items: [
+                { title: "Overview", to: "/app", icon: LayoutDashboard, exact: true },
+                { title: "Files", to: "/app/files", icon: FolderUp, exact: false },
+                { title: "Apps", to: "/app/apps", icon: Boxes, exact: false },
+              ],
+            },
+            {
+              label: "Organization",
+              items: [
+                { title: "Connectors", to: "/app/connectors", icon: Plug, exact: false },
+                { title: "Members", to: "/app/members", icon: Users, exact: false },
+                { title: "API keys", to: "/app/api-keys", icon: KeyRound, exact: false },
+                { title: "Settings", to: "/app/settings", icon: Settings, exact: false },
+              ],
+            },
+          ]
+        : [
+            {
+              label: "Files",
+              items: [{ title: "Uploads", to: "/app", icon: FolderUp, exact: true }],
+            },
+            {
+              label: "Organization",
+              items: [
+                { title: "Members", to: "/app/members", icon: Users, exact: false },
+                { title: "API keys", to: "/app/api-keys", icon: KeyRound, exact: false },
+                { title: "Settings", to: "/app/settings", icon: Settings, exact: false },
+              ],
+            },
+          ],
+    [appsEnabled],
+  );
+  const navItems = useMemo(
+    () => navGroups.flatMap((g) => [...g.items]).sort((a, b) => b.to.length - a.to.length),
+    [navGroups],
+  );
   const pathname = useRouterState({ select: (s) => s.location.pathname.replace(/\/$/, "") });
   const activeItem = navItems.find((item) =>
     item.exact ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`),

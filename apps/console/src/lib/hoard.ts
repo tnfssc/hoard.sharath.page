@@ -4,6 +4,7 @@ import {
   type AppRow,
   type Connection,
   type Deployment,
+  type FileItem,
   type Invitation,
   type Me,
   type Member,
@@ -86,6 +87,11 @@ export const live = new PrincipalScope((signal) => {
     usage: sync.collection<UsageRow>({ shape: "usage", getKey: (u) => u.orgId }),
     quotas: sync.collection<OrgQuotaRow>({ shape: "org_quotas", getKey: (q) => q.orgId }),
     myOrgs: sync.collection<Membership>({ shape: "my_orgs", getKey: (o) => o.id }),
+    files: sync.collection<FileItem>({
+      shape: "files",
+      getKey: (f) => f.id,
+      onDelete: ({ transaction }) => Promise.all(transaction.mutations.map((m) => hoard.files.delete(m.original.id))),
+    }),
     apps: sync.collection<AppRow>({
       shape: "apps",
       getKey: (a) => a.id,

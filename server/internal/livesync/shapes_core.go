@@ -21,6 +21,8 @@ type Env struct {
 	// AppURL is an app's public URL from its label and org slug ("" when app
 	// hosting is off).
 	AppURL func(label, org string) string
+	// FileURL builds a standalone file's public share URL.
+	FileURL func(id, filename string) string
 }
 
 // CoreShapes are the control-plane shapes; AppShapes holds the data plane's.
@@ -201,11 +203,11 @@ func loadUsage(ctx context.Context, q store.Q, s Scope, keys []string) ([]Row, e
 }
 
 func loadMyOrgs(ctx context.Context, q store.Q, s Scope, keys []string) ([]Row, error) {
-	return query(ctx, q, keys, "o.id", `SELECT o.id, o.slug, o.name, o.created_at, o.updated_at, m.role
+	return query(ctx, q, keys, "o.id", `SELECT o.id, o.slug, o.name, o.default_file_ttl, o.created_at, o.updated_at, m.role
 		FROM members m JOIN orgs o ON o.id = m.org_id WHERE m.user_id = ? AND %s ORDER BY o.name`,
 		[]any{s.UserID}, func(rows *sql.Rows) (Row, error) {
 			var m store.Membership
-			err := rows.Scan(&m.ID, &m.Slug, &m.Name, &m.CreatedAt, &m.UpdatedAt, &m.Role)
+			err := rows.Scan(&m.ID, &m.Slug, &m.Name, &m.DefaultFileTTL, &m.CreatedAt, &m.UpdatedAt, &m.Role)
 			return Row{m.ID, m}, err
 		})
 }
@@ -248,13 +250,13 @@ type adminOrgRow struct {
 }
 
 func loadAdminOrgs(ctx context.Context, q store.Q, _ Scope, keys []string) ([]Row, error) {
-	return query(ctx, q, keys, "o.id", `SELECT o.id, o.slug, o.name, o.created_at, o.updated_at,
+	return query(ctx, q, keys, "o.id", `SELECT o.id, o.slug, o.name, o.default_file_ttl, o.created_at, o.updated_at,
 		(SELECT count(*) FROM members m WHERE m.org_id = o.id),
 		COALESCE(u.storage_bytes, 0), COALESCE(u.apps, 0), COALESCE(u.fn_requests_today, 0)
 		FROM orgs o LEFT JOIN org_usage u ON u.org_id = o.id WHERE %s ORDER BY o.created_at`,
 		nil, func(rows *sql.Rows) (Row, error) {
 			var o adminOrgRow
-			err := rows.Scan(&o.ID, &o.Slug, &o.Name, &o.CreatedAt, &o.UpdatedAt, &o.Members,
+			err := rows.Scan(&o.ID, &o.Slug, &o.Name, &o.DefaultFileTTL, &o.CreatedAt, &o.UpdatedAt, &o.Members,
 				&o.Usage.StorageBytes, &o.Usage.Apps, &o.Usage.FnRequestsDay)
 			return Row{o.ID, o}, err
 		})

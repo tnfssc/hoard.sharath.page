@@ -30,18 +30,25 @@ const (
 
 // Commands lists the subcommands this package handles, for cmd/hoard's dispatch.
 var Commands = map[string]bool{
-	"login": true, "logout": true, "whoami": true, "apps": true, "deploy": true, "validate": true,
+	"login": true, "logout": true, "whoami": true, "upload": true, "files": true,
+	"apps": true, "deploy": true, "validate": true,
 	"put": true, "rm": true, "rollback": true, "deployments": true, "usage": true, "access": true, "logs": true, "help": true,
 }
 
-const usageText = `hoard: deploy apps to a hoard server (and run one: hoard serve)
+const usageText = `hoard: self-hosted file host (and server: hoard serve)
 
 Setup:
   hoard login --url <base-url> [--token hrd_...]   store server + API key (token also read from stdin)
   hoard logout                                     forget the stored key
   hoard whoami                                     show user, org and server
 
-Apps:
+Files:
+  hoard upload <file> [--name <name>] [--ttl 3d|never]
+                                                   upload a file (auto-chunks >50 MiB); prints the URL
+  hoard files [list]                               list active files
+  hoard files delete <id>                          delete a file
+
+Apps (when ENABLE_APPS=true):
   hoard validate <dir|bundle>                      check an app without deploying
   hoard deploy <dir|bundle> [--app <label>] [--create] [--name <name>]
                                                    validate, upload, activate; prints the URL
@@ -185,6 +192,10 @@ func (c *ctx) run(args []string) error {
 		return c.logout(args)
 	case "whoami":
 		return c.whoami(args)
+	case "upload":
+		return c.upload(args)
+	case "files":
+		return c.filesCmd(args)
 	case "apps":
 		return c.apps(args)
 	case "validate":
