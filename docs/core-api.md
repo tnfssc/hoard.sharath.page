@@ -6,17 +6,19 @@ All endpoints live under `/_hoard/api/v1`. Non-GET requests from a browser requi
 
 ## Auth & account
 
-| Method & Path           | Body                           | Response                                               |
-| ----------------------- | ------------------------------ | ------------------------------------------------------ |
-| `GET /config`           | —                              | Server config (`signupMode`, `needsBootstrap`, limits) |
-| `POST /auth/sign-up`    | `{ name, email, password }`    | `201 { user }` + session cookie                        |
-| `POST /auth/sign-in`    | `{ email, password }`          | `200 { user }` + session cookie                        |
-| `POST /auth/sign-out`   | —                              | `200 { ok: true }`                                     |
-| `GET /me`               | —                              | `200 { user, via?, storageBytes?, limitBytes? }`       |
-| `PATCH /me/settings`    | `{ defaultFileTtl }`           | `200 { defaultFileTtl }`                               |
-| `GET /api-keys`         | —                              | `200 { apiKeys: [...] }`                               |
-| `POST /api-keys`        | `{ name }` (session auth only) | `201 { apiKey, key }` (`key` shown once)               |
-| `DELETE /api-keys/{id}` | —                              | `200 { ok: true }`                                     |
+| Method & Path               | Body                           | Response                                                                |
+| --------------------------- | ------------------------------ | ----------------------------------------------------------------------- |
+| `GET /config`               | —                              | Server config (`signupMode`, `needsBootstrap`, `googleEnabled`, limits) |
+| `GET /auth/google/start`    | —                              | `302` redirect to Google OAuth 2.0 + PKCE                               |
+| `GET /auth/google/callback` | `?code=&state=`                | Exchanges code, sets session cookie, `302` redirect to `/`              |
+| `POST /auth/sign-up`        | `{ name, email, password }`    | `201 { user }` + session cookie                                         |
+| `POST /auth/sign-in`        | `{ email, password }`          | `200 { user }` + session cookie                                         |
+| `POST /auth/sign-out`       | —                              | `200 { ok: true }`                                                      |
+| `GET /me`                   | —                              | `200 { user, via?, storageBytes?, limitBytes? }`                        |
+| `PATCH /me/settings`        | `{ defaultFileTtl }`           | `200 { defaultFileTtl }`                                                |
+| `GET /api-keys`             | —                              | `200 { apiKeys: [...] }`                                                |
+| `POST /api-keys`            | `{ name }` (session auth only) | `201 { apiKey, key }` (`key` shown once)                                |
+| `DELETE /api-keys/{id}`     | —                              | `200 { ok: true }`                                                      |
 
 ## Files
 

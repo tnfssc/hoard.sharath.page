@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -325,5 +326,105 @@ func TestLegacyFileLinks(t *testing.T) {
 	_ = res3.Body.Close()
 	if res3.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for expired legacy link, got %d", res3.StatusCode)
+	}
+}
+
+func TestGoogleOAuthFlow(t *testing.T) {
+	var curEmail, curName string
+	var gotVerifier string
+	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			_ = r.ParseForm()
+			gotVerifier = r.FormValue("code_verifier")
+			if r.FormValue("client_id") != "cid" || r.FormValue("client_secret") != "csec" || gotVerifier == "" {
+				http.Error(w, "bad token req", http.StatusBadRequest)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{"access_token": "goog_tok"})
+		case "/userinfo":
+			if r.Header.Get("Authorization") != "Bearer goog_tok" {
+				http.Error(w, "unauth", http.StatusUnauthorized)
+				return
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"email": curEmail, "email_verified": true, "name": curName,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockGoogle.Close()
+
+	srv, ts, _ := newTestServer(t, map[string]string{
+		"GOOGLE_CLIENT_ID":     "cid",
+		"GOOGLE_CLIENT_SECRET": "csec",
+		"ALLOWED_EMAILS":       "friend@example.com",
+	})
+	srv.googleAuthEndpoint = mockGoogle.URL + "/auth"
+	srv.googleTokenEndpoint = mockGoogle.URL + "/token"
+	srv.googleUserInfoEndpoint = mockGoogle.URL + "/userinfo"
+	srv.oauthHTTP = mockGoogle.Client()
+
+	runOAuth := func(email, name string) (*http.Client, *http.Response) {
+		curEmail, curName = email, name
+		jar, _ := cookiejar.New(nil)
+		c := &http.Client{
+			Jar: jar,
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return http.ErrUseLastResponse
+			},
+		}
+		startRes, err := c.Get(ts.URL + APIPrefix + "/auth/google/start")
+		if err != nil || startRes.StatusCode != http.StatusFound {
+			t.Fatalf("start: err=%v status=%v", err, startRes.StatusCode)
+		}
+		_ = startRes.Body.Close()
+		loc, err := url.Parse(startRes.Header.Get("Location"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if loc.Query().Get("code_challenge_method") != "S256" || loc.Query().Get("state") == "" {
+			t.Fatalf("missing PKCE/state in redirect: %s", loc)
+		}
+		cbRes, err := c.Get(ts.URL + APIPrefix + "/auth/google/callback?code=abc&state=" + url.QueryEscape(loc.Query().Get("state")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = cbRes.Body.Close()
+		return c, cbRes
+	}
+
+	// 1. First Google sign-in bootstraps account.
+	c1, res1 := runOAuth("owner@example.com", "Owner")
+	if res1.StatusCode != http.StatusFound || res1.Header.Get("Location") != "/" {
+		t.Fatalf("bootstrap callback = %d loc=%q", res1.StatusCode, res1.Header.Get("Location"))
+	}
+	if gotVerifier == "" {
+		t.Fatal("expected PKCE code_verifier to be sent to token endpoint")
+	}
+	meRes, err := c1.Get(ts.URL + APIPrefix + "/me")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var me struct {
+		User *User `json:"user"`
+	}
+	_ = json.NewDecoder(meRes.Body).Decode(&me)
+	_ = meRes.Body.Close()
+	if me.User == nil || me.User.Email != "owner@example.com" {
+		t.Fatalf("expected signed-in owner, got %+v", me.User)
+	}
+
+	// 2. Second unapproved email is blocked when SIGNUP_MODE=closed.
+	_, res2 := runOAuth("stranger@example.com", "Stranger")
+	if !strings.Contains(res2.Header.Get("Location"), "auth_error=") {
+		t.Fatalf("expected auth_error redirect for stranger, got %q", res2.Header.Get("Location"))
+	}
+
+	// 3. Allowlisted email in ALLOWED_EMAILS succeeds.
+	_, res3 := runOAuth("friend@example.com", "Friend")
+	if res3.StatusCode != http.StatusFound || res3.Header.Get("Location") != "/" {
+		t.Fatalf("allowlisted user callback = %d loc=%q", res3.StatusCode, res3.Header.Get("Location"))
 	}
 }

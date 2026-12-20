@@ -14,25 +14,32 @@ import (
 const DefaultChunkSizeBytes = 50 << 20 // 50 MiB, safely under Cloudflare's 100 MB cap
 
 type Config struct {
-	Addr             string
-	DataDir          string
-	DatabaseURL      string
-	BaseURL          *url.URL
-	ControlHost      string
-	SignupMode       string // "closed" (first account always allowed) or "open"
-	SessionTTL       time.Duration
-	DefaultTTL       time.Duration
-	DefaultTTLSpec   string
-	MaxTTL           time.Duration
-	AllowNeverExpire bool
-	MaxUploadBytes   int64
-	MaxChunkBytes    int64
-	MaxStorageBytes  int64 // 0 = unlimited
-	SweepInterval    time.Duration
-	FilesDomain      string
+	Addr               string
+	DataDir            string
+	DatabaseURL        string
+	BaseURL            *url.URL
+	ControlHost        string
+	SignupMode         string // "closed" (first account always allowed) or "open"
+	SessionTTL         time.Duration
+	DefaultTTL         time.Duration
+	DefaultTTLSpec     string
+	MaxTTL             time.Duration
+	AllowNeverExpire   bool
+	MaxUploadBytes     int64
+	MaxChunkBytes      int64
+	MaxStorageBytes    int64 // 0 = unlimited
+	SweepInterval      time.Duration
+	FilesDomain        string
+	GoogleClientID     string
+	GoogleClientSecret string
+	AllowedEmails      map[string]bool
 }
 
-func (c Config) Secure() bool { return c.BaseURL.Scheme == "https" }
+func (c Config) Secure() bool        { return c.BaseURL.Scheme == "https" }
+func (c Config) GoogleEnabled() bool { return c.GoogleClientID != "" && c.GoogleClientSecret != "" }
+func (c Config) IsAllowedEmail(email string) bool {
+	return len(c.AllowedEmails) > 0 && c.AllowedEmails[strings.ToLower(strings.TrimSpace(email))]
+}
 
 func (c Config) FilesBaseURL() string {
 	if c.FilesDomain == "" {
@@ -187,6 +194,19 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("FILES_DOMAIN must be a hostname, got %q", dom))
 		} else {
 			cfg.FilesDomain = dom
+		}
+	}
+	cfg.GoogleClientID = get("GOOGLE_CLIENT_ID", "")
+	cfg.GoogleClientSecret = get("GOOGLE_CLIENT_SECRET", "")
+	if (cfg.GoogleClientID == "") != (cfg.GoogleClientSecret == "") {
+		errs = append(errs, fmt.Errorf("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must both be set"))
+	}
+	if raw := get("ALLOWED_EMAILS", ""); raw != "" {
+		cfg.AllowedEmails = map[string]bool{}
+		for _, part := range strings.Split(raw, ",") {
+			if e := strings.ToLower(strings.TrimSpace(part)); e != "" {
+				cfg.AllowedEmails[e] = true
+			}
 		}
 	}
 	return cfg, errors.Join(errs...)

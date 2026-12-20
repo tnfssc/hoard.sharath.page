@@ -37,12 +37,16 @@ var (
 func errBad(code, msg string) error { return &apiError{http.StatusBadRequest, code, msg} }
 
 type Server struct {
-	cfg       Config
-	db        *DB
-	filesRoot string
-	limiter   *rateLimiter
-	now       func() time.Time
-	spa       http.Handler
+	cfg                    Config
+	db                     *DB
+	filesRoot              string
+	limiter                *rateLimiter
+	now                    func() time.Time
+	spa                    http.Handler
+	oauthHTTP              *http.Client
+	googleAuthEndpoint     string
+	googleTokenEndpoint    string
+	googleUserInfoEndpoint string
 }
 
 func NewServer(cfg Config, db *DB, devConsoleURL string) (*Server, error) {
@@ -80,6 +84,8 @@ func (s *Server) Handler() http.Handler {
 	}
 
 	route("GET /config", s.handleConfig)
+	route("GET /auth/google/start", s.handleGoogleStart)
+	route("GET /auth/google/callback", s.handleGoogleCallback)
 	route("POST /auth/sign-up", s.handleSignUp)
 	route("POST /auth/sign-in", s.handleSignIn)
 	route("POST /auth/sign-out", s.handleSignOut)
@@ -306,6 +312,7 @@ func (s *Server) handleConfig(w http.ResponseWriter, r *http.Request) error {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"signupMode":         s.cfg.SignupMode,
 		"needsBootstrap":     n == 0,
+		"googleEnabled":      s.cfg.GoogleEnabled(),
 		"defaultFileTtl":     s.cfg.DefaultTTLSpec,
 		"maxFileTtl":         maxTTL,
 		"allowNeverExpire":   s.cfg.AllowNeverExpire,

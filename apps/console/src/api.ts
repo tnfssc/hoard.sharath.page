@@ -6,6 +6,7 @@ const CHUNK_RETRIES = 3;
 export interface ServerConfig {
   signupMode: "open" | "closed";
   needsBootstrap: boolean;
+  googleEnabled: boolean;
   defaultFileTtl: string;
   maxFileTtl: string;
   allowNeverExpire: boolean;

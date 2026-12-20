@@ -55,6 +55,9 @@ The CLI reads `~/.config/hoard/config.json` (`HOARD_CONFIG` moves it), or `HOARD
 | `FILES_DOMAIN`             | —                         | Optional separate hostname for `/f/...` public file links           |
 | `MAX_STORAGE_BYTES`        | `0` (unlimited)           | Optional per-user storage cap in bytes                              |
 | `SIGNUP_MODE`              | `closed`                  | `closed` (bootstrap first account only) or `open`                   |
+| `GOOGLE_CLIENT_ID`         | —                         | Optional Google OAuth 2.0 client ID (enables "Continue with Google")|
+| `GOOGLE_CLIENT_SECRET`     | —                         | Optional Google OAuth 2.0 client secret                             |
+| `ALLOWED_EMAILS`           | —                         | Optional comma-separated emails allowed for Google sign-in          |
 | `TRUSTED_PROXIES`          | —                         | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted         |
 | `SESSION_TTL`              | `720h`                    | Sliding browser session lifetime (minimum `1h`)                     |
 
