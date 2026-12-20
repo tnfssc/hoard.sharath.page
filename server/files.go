@@ -62,7 +62,7 @@ func randomFileID() string {
 }
 
 func validID(id string) bool {
-	if len(id) < 6 || len(id) > 32 {
+	if len(id) < 4 || len(id) > 32 {
 		return false
 	}
 	for i := 0; i < len(id); i++ {
@@ -379,4 +379,125 @@ func (s *Server) RunSweeper(ctx context.Context) {
 			s.Sweep(ctx)
 		}
 	}
+}
+
+// ImportLegacyFiles migrates non-expired files created by the legacy flat-file Hoard
+// (/data/<id>/{meta.json,blob} and /data/t/<tenant>/<id>/{meta.json,blob}) into SQLite
+// under the oldest account so they appear in the console while keeping /t/<tenant>/f/<id>
+// and /f/<id> links working without duplicating blob storage.
+func (s *Server) ImportLegacyFiles(ctx context.Context) int {
+	var ownerID string
+	if err := s.db.sql.QueryRowContext(ctx, `SELECT id FROM users ORDER BY created_at ASC LIMIT 1`).Scan(&ownerID); err != nil {
+		return 0
+	}
+	type candidate struct{ dir, id string }
+	var items []candidate
+	if entries, err := os.ReadDir(s.cfg.DataDir); err == nil {
+		for _, e := range entries {
+			name := e.Name()
+			if !e.IsDir() || name == "files" || name == "t" || !validID(name) {
+				continue
+			}
+			dir := filepath.Join(s.cfg.DataDir, name)
+			if _, err := os.Stat(filepath.Join(dir, "meta.json")); err == nil {
+				items = append(items, candidate{dir: dir, id: name})
+			}
+		}
+	}
+	tRoot := filepath.Join(s.cfg.DataDir, "t")
+	if tenants, err := os.ReadDir(tRoot); err == nil {
+		for _, te := range tenants {
+			if !te.IsDir() || !validLegacyToken(te.Name()) {
+				continue
+			}
+			tDir := filepath.Join(tRoot, te.Name())
+			entries, err := os.ReadDir(tDir)
+			if err != nil {
+				continue
+			}
+			for _, e := range entries {
+				if !e.IsDir() || !validID(e.Name()) {
+					continue
+				}
+				dir := filepath.Join(tDir, e.Name())
+				if _, err := os.Stat(filepath.Join(dir, "meta.json")); err == nil {
+					items = append(items, candidate{dir: dir, id: e.Name()})
+				}
+			}
+		}
+	}
+	if len(items) == 0 {
+		return 0
+	}
+
+	now := s.now()
+	imported := 0
+	for _, it := range items {
+		raw, err := os.ReadFile(filepath.Join(it.dir, "meta.json"))
+		if err != nil {
+			continue
+		}
+		var m struct {
+			Filename    string    `json:"filename"`
+			ContentType string    `json:"content_type"`
+			UploadedAt  time.Time `json:"uploaded_at"`
+			ExpiresAt   time.Time `json:"expires_at"`
+		}
+		if json.Unmarshal(raw, &m) != nil {
+			continue
+		}
+		if !m.ExpiresAt.IsZero() && !now.Before(m.ExpiresAt) {
+			continue
+		}
+		oldBlob := filepath.Join(it.dir, "blob")
+		info, err := os.Stat(oldBlob)
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		var exists int
+		if s.db.sql.QueryRowContext(ctx, `SELECT 1 FROM files WHERE id = ?`, it.id).Scan(&exists) == nil {
+			continue
+		}
+		dst := s.blobPath(it.id)
+		if _, err := os.Stat(dst); err == nil {
+			continue
+		}
+
+		created := m.UploadedAt
+		if created.IsZero() {
+			created = info.ModTime()
+		}
+		var expMs *int64
+		if !m.ExpiresAt.IsZero() && m.ExpiresAt.Sub(created) < 50*365*24*time.Hour {
+			v := m.ExpiresAt.UnixMilli()
+			expMs = &v
+		}
+		filename := CleanFilename(m.Filename)
+		ct := strings.TrimSpace(m.ContentType)
+		if ct == "" {
+			ct = detectContentType(filename, "", nil)
+		}
+
+		if err := os.Rename(oldBlob, dst); err != nil {
+			slog.Warn("legacy import rename failed", "id", it.id, "err", err)
+			continue
+		}
+		if err := s.db.Write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `INSERT INTO files (id, user_id, filename, content_type, size, sha256, expires_at, created_at)
+				VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
+				it.id, ownerID, filename, ct, info.Size(), expMs, created.UnixMilli())
+			return err
+		}); err != nil {
+			_ = os.Rename(dst, oldBlob)
+			slog.Warn("legacy import insert failed", "id", it.id, "err", err)
+			continue
+		}
+		_ = os.Remove(filepath.Join(it.dir, "meta.json"))
+		_ = os.Remove(it.dir)
+		imported++
+	}
+	if imported > 0 {
+		slog.Info("imported legacy files", "count", imported, "user_id", ownerID)
+	}
+	return imported
 }

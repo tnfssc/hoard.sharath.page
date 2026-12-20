@@ -330,6 +330,9 @@ func validEmail(e string) bool {
 }
 
 func (s *Server) handleSignUp(w http.ResponseWriter, r *http.Request) error {
+	if s.cfg.GoogleEnabled() {
+		return &apiError{http.StatusForbidden, "forbidden", "Sign in with Google on this server."}
+	}
 	var b struct {
 		Name     string `json:"name"`
 		Email    string `json:"email"`
@@ -358,6 +361,7 @@ func (s *Server) handleSignUp(w http.ResponseWriter, r *http.Request) error {
 	u := User{ID: newID("usr"), Email: b.Email, Name: b.Name}
 	tok := newToken()
 	exp := now.Add(s.cfg.SessionTTL)
+	var bootstrapped bool
 	if err := s.db.Write(r.Context(), func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(r.Context(), `SELECT count(*) FROM users`).Scan(&n); err != nil {
@@ -366,6 +370,7 @@ func (s *Server) handleSignUp(w http.ResponseWriter, r *http.Request) error {
 		if n > 0 && s.cfg.SignupMode != "open" {
 			return &apiError{http.StatusForbidden, "forbidden", "Sign-ups are closed on this server."}
 		}
+		bootstrapped = n == 0
 		if _, err := tx.ExecContext(r.Context(), `INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?, ?, ?, ?, ?)`,
 			u.ID, u.Email, u.Name, hash, now.UnixMilli()); err != nil {
 			if errors.Is(mapDBErr(err), ErrConflict) {
@@ -379,12 +384,18 @@ func (s *Server) handleSignUp(w http.ResponseWriter, r *http.Request) error {
 	}); err != nil {
 		return err
 	}
+	if bootstrapped {
+		s.ImportLegacyFiles(r.Context())
+	}
 	s.setCookie(w, tok, exp)
 	writeJSON(w, http.StatusCreated, map[string]any{"user": u})
 	return nil
 }
 
 func (s *Server) handleSignIn(w http.ResponseWriter, r *http.Request) error {
+	if s.cfg.GoogleEnabled() {
+		return &apiError{http.StatusForbidden, "forbidden", "Sign in with Google on this server."}
+	}
 	var b struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`

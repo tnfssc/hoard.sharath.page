@@ -79,6 +79,7 @@ func serve() error {
 	if err != nil {
 		return err
 	}
+	srvObj.ImportLegacyFiles(ctx)
 	ln, err := net.Listen("tcp", cfg.Addr)
 	if err != nil {
 		return err

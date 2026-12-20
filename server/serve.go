@@ -21,35 +21,24 @@ import (
 //go:embed all:dist
 var spaDist embed.FS
 
-func (s *Server) servePublicFile(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("id")
+func (s *Server) serveFileByID(w http.ResponseWriter, r *http.Request, id string) bool {
 	if !validID(id) {
-		if validLegacyToken(id) {
-			s.serveLegacyFile(w, r, "", id)
-			return
-		}
-		http.Error(w, "Not found.", http.StatusNotFound)
-		return
+		return false
 	}
 	var f File
 	var exp sql.NullInt64
 	err := s.db.sql.QueryRowContext(r.Context(), `SELECT id, filename, content_type, size, sha256, expires_at, created_at FROM files WHERE id = ?`, id).
 		Scan(&f.ID, &f.Filename, &f.ContentType, &f.Size, &f.SHA256, &exp, &f.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
-		if validLegacyToken(id) {
-			s.serveLegacyFile(w, r, "", id)
-			return
-		}
-		http.Error(w, "Not found.", http.StatusNotFound)
-		return
+		return false
 	}
 	if exp.Valid && exp.Int64 <= s.now().UnixMilli() {
 		http.Error(w, "Not found.", http.StatusNotFound)
-		return
+		return true
 	}
 	if err != nil {
 		http.Error(w, "Something went wrong.", http.StatusInternalServerError)
-		return
+		return true
 	}
 	if exp.Valid {
 		f.ExpiresAt = &exp.Int64
@@ -62,15 +51,31 @@ func (s *Server) servePublicFile(w http.ResponseWriter, r *http.Request) {
 			target += "?" + r.URL.RawQuery
 		}
 		http.Redirect(w, r, target, http.StatusFound)
-		return
+		return true
 	}
 	s.serveBlob(w, r, f.Filename, f.ContentType, f.SHA256, f.ExpiresAt, s.blobPath(f.ID))
+	return true
+}
+
+func (s *Server) servePublicFile(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if s.serveFileByID(w, r, id) {
+		return
+	}
+	if validLegacyToken(id) {
+		s.serveLegacyFile(w, r, "", id)
+		return
+	}
+	http.Error(w, "Not found.", http.StatusNotFound)
 }
 
 func (s *Server) serveLegacyTenantFile(w http.ResponseWriter, r *http.Request) {
 	tenant, id := r.PathValue("tenant"), r.PathValue("id")
 	if !validLegacyToken(tenant) || !validLegacyToken(id) {
 		http.Error(w, "Not found.", http.StatusNotFound)
+		return
+	}
+	if s.serveFileByID(w, r, id) {
 		return
 	}
 	s.serveLegacyFile(w, r, tenant, id)

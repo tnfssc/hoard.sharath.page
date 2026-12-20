@@ -123,6 +123,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) er
 	tok := newToken()
 	exp := now.Add(s.cfg.SessionTTL)
 	var denied string
+	var bootstrapped bool
 	if err := s.db.Write(r.Context(), func(tx *sql.Tx) error {
 		var uid string
 		err := tx.QueryRowContext(r.Context(), `SELECT id FROM users WHERE email = ?`, email).Scan(&uid)
@@ -135,6 +136,7 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) er
 				denied = "Sign-ups are closed on this server."
 				return nil
 			}
+			bootstrapped = n == 0
 			uid = newID("usr")
 			if _, err := tx.ExecContext(r.Context(), `INSERT INTO users (id, email, name, password_hash, created_at) VALUES (?, ?, ?, '', ?)`,
 				uid, email, name, now.UnixMilli()); err != nil {
@@ -152,6 +154,9 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) er
 	if denied != "" {
 		s.redirectAuthError(w, r, denied)
 		return nil
+	}
+	if bootstrapped {
+		s.ImportLegacyFiles(r.Context())
 	}
 	s.setCookie(w, tok, exp)
 	http.Redirect(w, r, "/", http.StatusFound)

@@ -327,6 +327,69 @@ func TestLegacyFileLinks(t *testing.T) {
 	if res3.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for expired legacy link, got %d", res3.StatusCode)
 	}
+
+	// Add a 100-year "never expire" legacy file, bootstrap an owner, and verify auto-import.
+	writeLegacy(filepath.Join(srv.cfg.DataDir, "t", "s", "perm1"), "forever.apk", "application/vnd.android.package-archive", "forever-bytes", now.Add(100*365*24*time.Hour))
+
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	csrf := map[string]string{CSRFHeader: "1"}
+	su := doReq(t, c, "POST", ts.URL+APIPrefix+"/auth/sign-up", strings.NewReader(`{"name":"Owner","email":"owner@x.io","password":"password123"}`), "application/json", csrf)
+	_ = su.Body.Close()
+	if su.StatusCode != http.StatusCreated {
+		t.Fatalf("sign-up = %d", su.StatusCode)
+	}
+
+	// Imported files now appear in GET /files; expired legacy file is skipped; 100y becomes null (never).
+	lr := doReq(t, c, "GET", ts.URL+APIPrefix+"/files", nil, "", nil)
+	var list struct {
+		Files []File `json:"files"`
+	}
+	_ = json.NewDecoder(lr.Body).Decode(&list)
+	_ = lr.Body.Close()
+	if len(list.Files) != 3 {
+		t.Fatalf("expected 3 imported files, got %d: %+v", len(list.Files), list.Files)
+	}
+	byID := map[string]File{}
+	for _, f := range list.Files {
+		byID[f.ID] = f
+	}
+	if byID["perm1"].ExpiresAt != nil {
+		t.Fatalf("expected 100y legacy file to import with nil ExpiresAt, got %v", *byID["perm1"].ExpiresAt)
+	}
+	if byID["mlosz"].Filename != "bone.apk" || byID["abc12"].Filename != "old.txt" {
+		t.Fatalf("unexpected imported filenames: %+v", byID)
+	}
+
+	// Both old /t/s/f/<id> and new /f/<id>/<filename> URLs serve the imported file.
+	for _, path := range []string{"/t/s/f/mlosz", "/t/s/f/mlosz/bone.apk", "/f/mlosz/bone.apk"} {
+		r, err := http.Get(ts.URL + path)
+		if err != nil || r.StatusCode != http.StatusOK {
+			t.Fatalf("GET %s failed: %v %d", path, err, r.StatusCode)
+		}
+		got, _ := io.ReadAll(r.Body)
+		_ = r.Body.Close()
+		if string(got) != "apk-bytes" {
+			t.Fatalf("GET %s body = %q", path, string(got))
+		}
+	}
+
+	// Deleting an imported file via API removes it from both /f/ and /t/s/f/ and does not re-import.
+	dr := doReq(t, c, "DELETE", ts.URL+APIPrefix+"/files/mlosz", nil, "", csrf)
+	_ = dr.Body.Close()
+	if dr.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE /files/mlosz = %d", dr.StatusCode)
+	}
+	if n := srv.ImportLegacyFiles(context.Background()); n != 0 {
+		t.Fatalf("expected 0 re-imported files, got %d", n)
+	}
+	for _, path := range []string{"/t/s/f/mlosz", "/f/mlosz/bone.apk"} {
+		r, _ := http.Get(ts.URL + path)
+		_ = r.Body.Close()
+		if r.StatusCode != http.StatusNotFound {
+			t.Fatalf("expected 404 after delete on %s, got %d", path, r.StatusCode)
+		}
+	}
 }
 
 func TestGoogleOAuthFlow(t *testing.T) {
@@ -426,5 +489,18 @@ func TestGoogleOAuthFlow(t *testing.T) {
 	_, res3 := runOAuth("friend@example.com", "Friend")
 	if res3.StatusCode != http.StatusFound || res3.Header.Get("Location") != "/" {
 		t.Fatalf("allowlisted user callback = %d loc=%q", res3.StatusCode, res3.Header.Get("Location"))
+	}
+
+	// 4. Password sign-up / sign-in are disabled while Google OAuth is enabled.
+	csrf := map[string]string{CSRFHeader: "1"}
+	rIn := doReq(t, c1, "POST", ts.URL+APIPrefix+"/auth/sign-in", strings.NewReader(`{"email":"owner@example.com","password":"password123"}`), "application/json", csrf)
+	_ = rIn.Body.Close()
+	if rIn.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 on password sign-in with Google enabled, got %d", rIn.StatusCode)
+	}
+	rUp := doReq(t, c1, "POST", ts.URL+APIPrefix+"/auth/sign-up", strings.NewReader(`{"name":"X","email":"x@example.com","password":"password123"}`), "application/json", csrf)
+	_ = rUp.Body.Close()
+	if rUp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 on password sign-up with Google enabled, got %d", rUp.StatusCode)
 	}
 }

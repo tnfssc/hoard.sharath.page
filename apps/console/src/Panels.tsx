@@ -63,108 +63,115 @@ export function AuthView({ config, onSignedIn }: { config: ServerConfig; onSigne
           </div>
         </div>
 
-        <form onSubmit={onSubmit} className="space-y-4 rounded-2xl border bg-card p-6 shadow-sm">
-          {error ? (
-            <div
-              role="alert"
-              className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
-            >
-              <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
-              <span>{error}</span>
-            </div>
-          ) : null}
-
-          {config.googleEnabled ? (
-            <>
-              <a
-                data-btn="true"
-                href="/_hoard/api/v1/auth/google/start"
-                className={cn(BTN_OUTLINE, "h-10 w-full gap-2.5 text-sm font-medium")}
+        {config.googleEnabled ? (
+          <div className="space-y-4 rounded-2xl border bg-card p-6 shadow-sm">
+            {error ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
               >
-                <GoogleMark />
-                Continue with Google
-              </a>
-              <div className="relative flex items-center py-0.5">
-                <div className="flex-1 border-t" />
-                <span className="px-3 text-[11px] text-muted-foreground">or with email</span>
-                <div className="flex-1 border-t" />
+                <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+                <span>{error}</span>
               </div>
-            </>
-          ) : null}
+            ) : null}
+            <a
+              data-btn="true"
+              href="/_hoard/api/v1/auth/google/start"
+              className={cn(BTN_PRIMARY, "h-10 w-full gap-2.5")}
+            >
+              <GoogleMark />
+              Continue with Google
+            </a>
+            {!canSignUp ? (
+              <p className="text-center text-xs text-muted-foreground">Private instance — sign-ups are closed.</p>
+            ) : null}
+          </div>
+        ) : (
+          <form onSubmit={onSubmit} className="space-y-4 rounded-2xl border bg-card p-6 shadow-sm">
+            {error ? (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3 py-2.5 text-xs text-destructive"
+              >
+                <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+                <span>{error}</span>
+              </div>
+            ) : null}
 
-          {mode === "sign-up" ? (
+            {mode === "sign-up" ? (
+              <div className="space-y-1.5">
+                <label htmlFor="auth-name" className="text-xs font-medium text-muted-foreground">
+                  Name
+                </label>
+                <input
+                  id="auth-name"
+                  type="text"
+                  required
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Sharath"
+                  className={INPUT_CLASS}
+                />
+              </div>
+            ) : null}
+
             <div className="space-y-1.5">
-              <label htmlFor="auth-name" className="text-xs font-medium text-muted-foreground">
-                Name
+              <label htmlFor="auth-email" className="text-xs font-medium text-muted-foreground">
+                Email
               </label>
               <input
-                id="auth-name"
-                type="text"
+                id="auth-email"
+                type="email"
                 required
-                autoComplete="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Sharath"
+                autoComplete="email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+                placeholder="you@example.com"
                 className={INPUT_CLASS}
               />
             </div>
-          ) : null}
 
-          <div className="space-y-1.5">
-            <label htmlFor="auth-email" className="text-xs font-medium text-muted-foreground">
-              Email
-            </label>
-            <input
-              id="auth-email"
-              type="email"
-              required
-              autoComplete="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="you@example.com"
-              className={INPUT_CLASS}
-            />
-          </div>
+            <div className="space-y-1.5">
+              <label htmlFor="auth-password" className="text-xs font-medium text-muted-foreground">
+                Password
+              </label>
+              <input
+                id="auth-password"
+                type="password"
+                required
+                minLength={mode === "sign-up" ? 8 : undefined}
+                autoComplete={mode === "sign-up" ? "new-password" : "current-password"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder={mode === "sign-up" ? "At least 8 characters" : "••••••••"}
+                className={INPUT_CLASS}
+              />
+            </div>
 
-          <div className="space-y-1.5">
-            <label htmlFor="auth-password" className="text-xs font-medium text-muted-foreground">
-              Password
-            </label>
-            <input
-              id="auth-password"
-              type="password"
-              required
-              minLength={mode === "sign-up" ? 8 : undefined}
-              autoComplete={mode === "sign-up" ? "new-password" : "current-password"}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder={mode === "sign-up" ? "At least 8 characters" : "••••••••"}
-              className={INPUT_CLASS}
-            />
-          </div>
+            <button type="submit" disabled={pending} className={cn(BTN_PRIMARY, "h-10 w-full")}>
+              {pending ? "Working…" : mode === "sign-up" ? "Create account" : "Sign in"}
+            </button>
 
-          <button type="submit" disabled={pending} className={cn(BTN_PRIMARY, "h-10 w-full")}>
-            {pending ? "Working…" : mode === "sign-up" ? "Create account" : "Sign in"}
-          </button>
-
-          {canSignUp && !config.needsBootstrap ? (
-            <p className="text-center text-xs text-muted-foreground">
-              {mode === "sign-in" ? "Need an account? " : "Already have an account? "}
-              <button
-                type="button"
-                onClick={() =>
-                  withViewTransition(() => {
-                    setError(null);
-                    setMode(mode === "sign-in" ? "sign-up" : "sign-in");
-                  })
-                }
-                className="font-medium text-primary underline-offset-4 hover:underline"
-              >
-                {mode === "sign-in" ? "Create one" : "Sign in"}
-              </button>
-            </p>
-          ) : null}
-        </form>
+            {canSignUp && !config.needsBootstrap ? (
+              <p className="text-center text-xs text-muted-foreground">
+                {mode === "sign-in" ? "Need an account? " : "Already have an account? "}
+                <button
+                  type="button"
+                  onClick={() =>
+                    withViewTransition(() => {
+                      setError(null);
+                      setMode(mode === "sign-in" ? "sign-up" : "sign-in");
+                    })
+                  }
+                  className="font-medium text-primary underline-offset-4 hover:underline"
+                >
+                  {mode === "sign-in" ? "Create one" : "Sign in"}
+                </button>
+              </p>
+            ) : null}
+          </form>
+        )}
       </div>
     </div>
   );
