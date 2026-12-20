@@ -1,9 +1,6 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-/* Scan this package so apps importing it get its utility classes. */
-@source "./";
-
 @custom-variant dark (&:is(.dark *));
 
 html,
@@ -395,35 +392,13 @@ button:not(:disabled):active {
   }
 }
 
-/* Keep desktop density. Coarse pointers get WCAG-sized controls and overlay exits. */
+/* Coarse pointers get touch-sized controls. */
 @media (pointer: coarse) {
-  :where(
-    button:not([data-slot="checkbox"]):not([data-slot="switch"]),
-    input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]),
-    select,
-    textarea,
-    [role="button"]:not([data-slot="checkbox"]):not([data-slot="switch"]),
-    [role="menuitem"],
-    [role="option"],
-    [role="tab"]
-  ) {
+  :where(button, input:not([type="hidden"]), select, [role="button"], [role="menuitem"], [role="option"]) {
     min-block-size: 2.75rem;
   }
 
-  :where(
-    button:not([data-slot="checkbox"]):not([data-slot="switch"]),
-    [role="button"]:not([data-slot="checkbox"]):not([data-slot="switch"])
-  ) {
+  :where(button, [role="button"]) {
     min-inline-size: 2.75rem;
-  }
-
-  :where([data-slot="checkbox"], [data-slot="switch"]) {
-    position: relative;
-  }
-
-  :where([data-slot="checkbox"], [data-slot="switch"])::after {
-    position: absolute;
-    inset: -0.75rem;
-    content: "";
   }
 }

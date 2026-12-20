@@ -1,19 +1,29 @@
-import type { FileItem, UploadProgress } from "@/lib/sdk";
 import { CopyButton } from "@/components/copy-button";
+import { InlineConfirm } from "@/components/inline-confirm";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  allowedTtlOptions,
+  expiryLabel,
+  fileExtension,
+  formatTtlLabel,
+  matchesFilter,
+  mediaKind,
+  type MediaFilter,
+  type TtlOption,
+} from "@/lib/files";
 import { formatBytes, percentUsed, relativeTime } from "@/lib/format";
+import { configQuery, filesQuery, hoard, meQuery, usageQuery } from "@/lib/hoard";
 import { humanError } from "@/lib/human-error";
+import type { FileItem, UploadProgress } from "@/lib/sdk";
 import { cn } from "@/lib/utils";
 import { runViewTransition } from "@/lib/view-transition";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Check,
   ChevronLeft,
   ChevronRight,
   CircleAlert,
@@ -34,18 +44,6 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
-
-import {
-  allowedTtlOptions,
-  expiryLabel,
-  fileExtension,
-  formatTtlLabel,
-  matchesFilter,
-  mediaKind,
-  type MediaFilter,
-  type TtlOption,
-} from "@/lib/files";
-import { configQuery, filesQuery, hoard, meQuery, usageQuery } from "@/lib/hoard";
 
 interface ActiveUpload {
   id: string;
@@ -520,24 +518,20 @@ export function FilesWorkspace() {
             ))}
           </div>
         ) : !hasItems ? (
-          <Empty className="min-h-40 rounded-2xl border border-dashed bg-card/30">
-            <EmptyHeader>
-              <EmptyMedia variant="icon">
-                <Film />
-              </EmptyMedia>
-              <EmptyTitle>Your hoard is empty</EmptyTitle>
-              <EmptyDescription>
-                Every file you drop above appears right here with instant preview and a copyable link.
-              </EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <div className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed bg-card/30 p-8 text-center">
+            <div className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+              <Film className="size-5" />
+            </div>
+            <p className="text-base font-medium">Your hoard is empty</p>
+            <p className="max-w-sm text-sm text-muted-foreground">
+              Every file you drop above appears right here with instant preview and a copyable link.
+            </p>
+          </div>
         ) : visibleFiles.length === 0 && uploads.length === 0 ? (
-          <Empty className="min-h-40 rounded-2xl border border-dashed bg-card/30">
-            <EmptyHeader>
-              <EmptyTitle>No matching files</EmptyTitle>
-              <EmptyDescription>Try switching filters or clearing your search.</EmptyDescription>
-            </EmptyHeader>
-          </Empty>
+          <div className="flex min-h-40 flex-col items-center justify-center gap-1 rounded-2xl border border-dashed bg-card/30 p-8 text-center">
+            <p className="text-base font-medium">No matching files</p>
+            <p className="text-sm text-muted-foreground">Try switching filters or clearing your search.</p>
+          </div>
         ) : (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {uploads.map((u) => (
@@ -853,53 +847,22 @@ function FileCard({
 }
 
 function InlineDeleteButton({ filename, onConfirm }: { filename: string; onConfirm: () => void }) {
-  const [armed, setArmed] = useState(false);
-
-  useEffect(() => {
-    if (!armed) return;
-    const id = window.setTimeout(() => setArmed(false), 4000);
-    return () => window.clearTimeout(id);
-  }, [armed]);
-
-  if (armed) {
-    return (
-      <div className="inline-flex items-center gap-1 rounded-full border border-destructive/50 bg-destructive/15 p-0.5 pl-2">
-        <button
-          type="button"
-          onClick={() => {
-            setArmed(false);
-            onConfirm();
-          }}
-          className="inline-flex items-center gap-1 text-xs font-medium text-destructive hover:underline"
-          aria-label={`Confirm delete ${filename}`}
-        >
-          <Check className="size-3" />
-          Delete
-        </button>
-        <button
-          type="button"
-          onClick={() => setArmed(false)}
-          aria-label="Cancel delete"
-          className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <X className="size-3" />
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <Button
-      type="button"
-      variant="ghost"
-      size="icon-sm"
-      className="rounded-full text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-      aria-label={`Delete ${filename}`}
-      title="Delete file"
-      onClick={() => setArmed(true)}
-    >
-      <Trash2 className="size-3.5" />
-    </Button>
+    <InlineConfirm confirmLabel="Delete" confirmAriaLabel={`Confirm delete ${filename}`} onConfirm={onConfirm}>
+      {(arm) => (
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          className="rounded-full text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
+          aria-label={`Delete ${filename}`}
+          title="Delete file"
+          onClick={arm}
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      )}
+    </InlineConfirm>
   );
 }
 

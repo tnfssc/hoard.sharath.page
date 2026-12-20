@@ -1,15 +1,14 @@
+import { AuthShell } from "@/components/auth-shell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { hoard, principalChanged } from "@/lib/hoard";
 import { humanError } from "@/lib/human-error";
 import { safeReturnPath } from "@/lib/return-path";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-
-import { AuthShell } from "@/components/auth-shell";
-import { hoard, principalChanged } from "@/lib/hoard";
 
 export const Route = createFileRoute("/sign-in")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string; reset?: boolean } => {
@@ -54,48 +53,47 @@ function SignIn() {
       }
     >
       <form
+        className="grid gap-5"
         onSubmit={(e) => {
           e.preventDefault();
           signIn.mutate();
         }}
       >
-        <FieldGroup>
-          {reset ? (
-            <Alert>
-              <AlertDescription>Password updated. Sign in with your new password.</AlertDescription>
-            </Alert>
-          ) : null}
-          {signIn.isError ? (
-            <Alert variant="destructive">
-              <AlertDescription>{humanError(signIn.error)}</AlertDescription>
-            </Alert>
-          ) : null}
-          <Field>
-            <FieldLabel htmlFor="email">Email</FieldLabel>
-            <Input
-              id="email"
-              type="email"
-              autoComplete="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </Field>
-          <Field>
-            <FieldLabel htmlFor="password">Password</FieldLabel>
-            <Input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              required
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-          </Field>
-          <Button type="submit" disabled={signIn.isPending}>
-            {signIn.isPending ? "Signing in…" : "Sign in"}
-          </Button>
-        </FieldGroup>
+        {reset ? (
+          <Alert>
+            <AlertDescription>Password updated. Sign in with your new password.</AlertDescription>
+          </Alert>
+        ) : null}
+        {signIn.isError ? (
+          <Alert variant="destructive">
+            <AlertDescription>{humanError(signIn.error)}</AlertDescription>
+          </Alert>
+        ) : null}
+        <div className="grid gap-2">
+          <Label htmlFor="email">Email</Label>
+          <Input
+            id="email"
+            type="email"
+            autoComplete="email"
+            required
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+          />
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="password">Password</Label>
+          <Input
+            id="password"
+            type="password"
+            autoComplete="current-password"
+            required
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        </div>
+        <Button type="submit" disabled={signIn.isPending}>
+          {signIn.isPending ? "Signing in…" : "Sign in"}
+        </Button>
       </form>
     </AuthShell>
   );

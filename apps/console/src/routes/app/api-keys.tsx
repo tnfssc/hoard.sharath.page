@@ -1,5 +1,6 @@
-import type { ApiKey } from "@/lib/sdk";
 import { CopyButton } from "@/components/copy-button";
+import { InlineConfirm } from "@/components/inline-confirm";
+import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import {
@@ -11,21 +12,19 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { relativeTime } from "@/lib/format";
+import { apiKeysQuery, hoard, meQuery } from "@/lib/hoard";
 import { humanError } from "@/lib/human-error";
+import type { ApiKey } from "@/lib/sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { Check, KeyRound, Plus, X } from "lucide-react";
-import { useEffect, useState } from "react";
+import { KeyRound, Plus } from "lucide-react";
+import { useState } from "react";
 import { toast } from "sonner";
-
-import { PageHeader } from "@/components/page-header";
-import { apiKeysQuery, hoard, meQuery } from "@/lib/hoard";
 
 export const Route = createFileRoute("/app/api-keys")({
   component: ApiKeys,
@@ -49,15 +48,13 @@ function ApiKeys() {
       ) : keys.isPending ? (
         <Skeleton className="h-40 w-full" />
       ) : keys.data.apiKeys.length === 0 ? (
-        <Empty className="min-h-64 border border-dashed">
-          <EmptyHeader>
-            <EmptyMedia variant="icon">
-              <KeyRound />
-            </EmptyMedia>
-            <EmptyTitle>No API keys</EmptyTitle>
-            <EmptyDescription>Create a key to upload from the CLI or give an agent access.</EmptyDescription>
-          </EmptyHeader>
-        </Empty>
+        <div className="flex min-h-64 flex-col items-center justify-center gap-2 rounded-2xl border border-dashed p-8 text-center">
+          <div className="flex size-10 items-center justify-center rounded-lg bg-muted text-muted-foreground">
+            <KeyRound className="size-5" />
+          </div>
+          <p className="text-base font-medium">No API keys</p>
+          <p className="text-sm text-muted-foreground">Create a key to upload from the CLI or give an agent access.</p>
+        </div>
       ) : (
         <div className="rounded-lg border">
           <Table>
@@ -153,22 +150,21 @@ function CreateKeyDialog() {
         ) : (
           <form
             id="create-key"
+            className="grid gap-4"
             onSubmit={(e) => {
               e.preventDefault();
               create.mutate();
             }}
           >
-            <FieldGroup>
-              {create.isError ? (
-                <Alert variant="destructive">
-                  <AlertDescription>{humanError(create.error)}</AlertDescription>
-                </Alert>
-              ) : null}
-              <Field>
-                <FieldLabel htmlFor="key-name">Name</FieldLabel>
-                <Input id="key-name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
-              </Field>
-            </FieldGroup>
+            {create.isError ? (
+              <Alert variant="destructive">
+                <AlertDescription>{humanError(create.error)}</AlertDescription>
+              </Alert>
+            ) : null}
+            <div className="grid gap-2">
+              <Label htmlFor="key-name">Name</Label>
+              <Input id="key-name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
           </form>
         )}
         <DialogFooter>
@@ -187,49 +183,19 @@ function CreateKeyDialog() {
 
 function RevokeKey({ apiKey }: { apiKey: ApiKey }) {
   const queryClient = useQueryClient();
-  const [armed, setArmed] = useState(false);
   const revoke = useMutation({
     mutationFn: () => hoard.org.revokeApiKey(apiKey.id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org", "api-keys"] }),
     onError: (err) => toast.error(humanError(err)),
   });
 
-  useEffect(() => {
-    if (!armed) return;
-    const id = window.setTimeout(() => setArmed(false), 4000);
-    return () => window.clearTimeout(id);
-  }, [armed]);
-
-  if (armed) {
-    return (
-      <div className="inline-flex items-center gap-1 rounded-full border border-destructive/50 bg-destructive/15 p-0.5 pl-2.5">
-        <button
-          type="button"
-          disabled={revoke.isPending}
-          onClick={() => {
-            setArmed(false);
-            revoke.mutate();
-          }}
-          className="inline-flex items-center gap-1 text-xs font-medium text-destructive hover:underline"
-        >
-          <Check className="size-3" />
-          Revoke
-        </button>
-        <button
-          type="button"
-          onClick={() => setArmed(false)}
-          aria-label="Cancel revoke"
-          className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
-        >
-          <X className="size-3" />
-        </button>
-      </div>
-    );
-  }
-
   return (
-    <Button variant="ghost" size="sm" disabled={revoke.isPending} onClick={() => setArmed(true)}>
-      Revoke
-    </Button>
+    <InlineConfirm confirmLabel="Revoke" disabled={revoke.isPending} onConfirm={() => revoke.mutate()}>
+      {(arm) => (
+        <Button variant="ghost" size="sm" disabled={revoke.isPending} onClick={arm}>
+          Revoke
+        </Button>
+      )}
+    </InlineConfirm>
   );
 }

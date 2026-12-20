@@ -190,7 +190,7 @@ func (s *Service) checkQuota(ctx context.Context, q store.Q, orgID string, addin
 	if err != nil {
 		return err
 	}
-	return quota.CheckAdd(u, quota.Effective(o, s.defaults), quota.Storage, adding)
+	return quota.CheckStorage(u.StorageBytes, quota.Effective(o, s.defaults).StorageBytes, adding)
 }
 
 func (s *Service) List(ctx context.Context, orgID string) ([]*File, error) {

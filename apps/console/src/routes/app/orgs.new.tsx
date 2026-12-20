@@ -1,15 +1,14 @@
-import { slugFromName, slugProblem } from "@/lib/sdk";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { hoard, principalChanged } from "@/lib/hoard";
 import { humanError } from "@/lib/human-error";
+import { slugFromName, slugProblem } from "@/lib/sdk";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-
-import { hoard, principalChanged } from "@/lib/hoard";
 
 export const Route = createFileRoute("/app/orgs/new")({
   component: NewOrg,
@@ -40,40 +39,43 @@ function NewOrg() {
         </CardHeader>
         <CardContent>
           <form
+            className="grid gap-5"
             onSubmit={(e) => {
               e.preventDefault();
               create.mutate();
             }}
           >
-            <FieldGroup>
-              {create.isError ? (
-                <Alert variant="destructive">
-                  <AlertDescription>{humanError(create.error)}</AlertDescription>
-                </Alert>
-              ) : null}
-              <Field>
-                <FieldLabel htmlFor="org-name">Name</FieldLabel>
-                <Input id="org-name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
-              </Field>
-              <Field data-invalid={problem ? true : undefined}>
-                <FieldLabel htmlFor="org-slug">Slug</FieldLabel>
-                <Input
-                  id="org-slug"
-                  required
-                  value={slug}
-                  aria-invalid={problem ? true : undefined}
-                  onChange={(e) => setCustomSlug(e.target.value.toLowerCase())}
-                />
-                {problem ? (
-                  <FieldError>{problem}</FieldError>
-                ) : (
-                  <FieldDescription>Unique identifier for your organization. Can't be changed later.</FieldDescription>
-                )}
-              </Field>
-              <Button type="submit" disabled={create.isPending || !name || Boolean(problem)}>
-                {create.isPending ? "Creating…" : "Create organization"}
-              </Button>
-            </FieldGroup>
+            {create.isError ? (
+              <Alert variant="destructive">
+                <AlertDescription>{humanError(create.error)}</AlertDescription>
+              </Alert>
+            ) : null}
+            <div className="grid gap-2">
+              <Label htmlFor="org-name">Name</Label>
+              <Input id="org-name" required maxLength={100} value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="org-slug">Slug</Label>
+              <Input
+                id="org-slug"
+                required
+                value={slug}
+                aria-invalid={problem ? true : undefined}
+                onChange={(e) => setCustomSlug(e.target.value.toLowerCase())}
+              />
+              {problem ? (
+                <p role="alert" className="text-xs text-destructive">
+                  {problem}
+                </p>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  Unique identifier for your organization. Can't be changed later.
+                </p>
+              )}
+            </div>
+            <Button type="submit" disabled={create.isPending || !name || Boolean(problem)}>
+              {create.isPending ? "Creating…" : "Create organization"}
+            </Button>
           </form>
         </CardContent>
       </Card>

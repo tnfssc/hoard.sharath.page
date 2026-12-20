@@ -10,8 +10,8 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatBytes } from "@/lib/format";
@@ -119,6 +119,7 @@ function QuotaDialog({ org, defaults }: { org: AdminOrg; defaults: QuotaLimits }
         </DialogHeader>
         <form
           id={`quota-${org.id}`}
+          className="grid gap-4"
           onSubmit={(e) => {
             e.preventDefault();
             const parsed = fromForm(form);
@@ -130,31 +131,31 @@ function QuotaDialog({ org, defaults }: { org: AdminOrg; defaults: QuotaLimits }
             save.mutate(parsed.overrides);
           }}
         >
-          <FieldGroup className="gap-5">
-            {save.isError ? (
-              <Alert variant="destructive">
-                <AlertDescription>{humanError(save.error)}</AlertDescription>
-              </Alert>
-            ) : null}
-            <Field data-invalid={errors.storageBytes ? true : undefined}>
-              <FieldLabel htmlFor={`${org.id}-storageBytes`}>
-                Storage <span className="font-normal text-muted-foreground">(MiB)</span>
-              </FieldLabel>
-              <Input
-                id={`${org.id}-storageBytes`}
-                inputMode="numeric"
-                placeholder={`Default: ${formatBytes(defaults.storageBytes)}`}
-                aria-invalid={errors.storageBytes ? true : undefined}
-                value={form.storageBytes}
-                onChange={(e) => setForm({ storageBytes: e.target.value })}
-              />
-              {errors.storageBytes ? (
-                <FieldError>{errors.storageBytes}</FieldError>
-              ) : (
-                <FieldDescription>Default: {formatBytes(defaults.storageBytes)}</FieldDescription>
-              )}
-            </Field>
-          </FieldGroup>
+          {save.isError ? (
+            <Alert variant="destructive">
+              <AlertDescription>{humanError(save.error)}</AlertDescription>
+            </Alert>
+          ) : null}
+          <div className="grid gap-2">
+            <Label htmlFor={`${org.id}-storageBytes`}>
+              Storage <span className="font-normal text-muted-foreground">(MiB)</span>
+            </Label>
+            <Input
+              id={`${org.id}-storageBytes`}
+              inputMode="numeric"
+              placeholder={`Default: ${formatBytes(defaults.storageBytes)}`}
+              aria-invalid={errors.storageBytes ? true : undefined}
+              value={form.storageBytes}
+              onChange={(e) => setForm({ storageBytes: e.target.value })}
+            />
+            {errors.storageBytes ? (
+              <p role="alert" className="text-xs text-destructive">
+                {errors.storageBytes}
+              </p>
+            ) : (
+              <p className="text-xs text-muted-foreground">Default: {formatBytes(defaults.storageBytes)}</p>
+            )}
+          </div>
         </form>
         <DialogFooter>
           <Button type="submit" form={`quota-${org.id}`} disabled={save.isPending}>

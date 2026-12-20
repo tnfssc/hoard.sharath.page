@@ -34,65 +34,62 @@ export class HoardApiError extends Error {
 }
 
 export interface ClientOptions {
-  /** Core API root. Defaults to the same-origin `/_hoard/api/v1`. */
   baseUrl?: string;
-  /** `hrd_…` key for CLIs/agents. Browsers use the session cookie instead. */
   apiKey?: string;
   fetch?: typeof fetch;
 }
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
-/**
- * Plain-HTTP client for the hoard core API. Panels use exactly this — no
- * private endpoints — so they can run as ordinary hoard apps later.
- */
+function parseResponse<T>(status: number, text: string, fallbackMsg: string): T {
+  let data: unknown = undefined;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = undefined;
+    }
+  }
+  if (status < 200 || status >= 300) {
+    const err = (data as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
+    throw new HoardApiError(
+      status,
+      typeof err?.code === "string" ? err.code : "http_" + status,
+      typeof err?.message === "string" ? err.message : fallbackMsg,
+    );
+  }
+  return data as T;
+}
+
 export function createHoardClient(options: ClientOptions = {}) {
   const baseUrl = (options.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, "");
   const doFetch = options.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const enc = encodeURIComponent;
+
+  function authHeaders(method: Method, contentType?: string): Record<string, string> {
+    const h: Record<string, string> = { Accept: "application/json" };
+    if (contentType) h["Content-Type"] = contentType;
+    if (options.apiKey) h.Authorization = `Bearer ${options.apiKey}`;
+    else if (method !== "GET") h[CSRF_HEADER] = "1";
+    return h;
+  }
 
   async function request<T>(method: Method, path: string, body?: unknown): Promise<T> {
-    const headers: Record<string, string> = { Accept: "application/json" };
-    // Blobs (bundles, files) go as raw bytes; everything else as JSON.
     const raw = body instanceof Blob;
-    if (raw) headers["Content-Type"] = body.type || "application/octet-stream";
-    else if (body !== undefined) headers["Content-Type"] = "application/json";
-    if (options.apiKey) headers.Authorization = `Bearer ${options.apiKey}`;
-    // Cookie-authenticated mutations must prove same-origin intent.
-    else if (method !== "GET") headers[CSRF_HEADER] = "1";
-
+    const ct = raw ? body.type || "application/octet-stream" : body !== undefined ? "application/json" : undefined;
     let res: Response;
     try {
       res = await doFetch(`${baseUrl}${path}`, {
         method,
-        headers,
+        headers: authHeaders(method, ct),
         body: raw ? body : body === undefined ? undefined : JSON.stringify(body),
         credentials: "same-origin",
       });
     } catch {
       throw new HoardApiError(0, "network", "Could not reach the server. Check your connection and retry.");
     }
-    const text = await res.text();
-    let data: unknown = undefined;
-    if (text) {
-      try {
-        data = JSON.parse(text);
-      } catch {
-        data = undefined;
-      }
-    }
-    if (!res.ok) {
-      const err = (data as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
-      throw new HoardApiError(
-        res.status,
-        typeof err?.code === "string" ? err.code : "http_" + res.status,
-        typeof err?.message === "string" ? err.message : "Something went wrong. Try again.",
-      );
-    }
-    return data as T;
+    return parseResponse<T>(res.status, await res.text(), "Something went wrong. Try again.");
   }
-
-  const enc = encodeURIComponent;
 
   function sendBlobWithProgress<T>(
     method: Method,
@@ -102,57 +99,32 @@ export function createHoardClient(options: ClientOptions = {}) {
     signal?: AbortSignal,
     onProgress?: (loaded: number, total: number) => void,
   ): Promise<T> {
-    if (typeof XMLHttpRequest === "undefined" || options.fetch) {
-      return request<T>(method, path, blob);
-    }
+    if (typeof XMLHttpRequest === "undefined" || options.fetch) return request<T>(method, path, blob);
     return new Promise<T>((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       xhr.open(method, `${baseUrl}${path}`, true);
       xhr.withCredentials = false;
-      xhr.setRequestHeader("Accept", "application/json");
-      xhr.setRequestHeader("Content-Type", contentType || "application/octet-stream");
-      if (options.apiKey) xhr.setRequestHeader("Authorization", `Bearer ${options.apiKey}`);
-      else if (method !== "GET") xhr.setRequestHeader(CSRF_HEADER, "1");
-
+      for (const [k, v] of Object.entries(authHeaders(method, contentType || "application/octet-stream"))) {
+        xhr.setRequestHeader(k, v);
+      }
       const onAbort = () => {
         xhr.abort();
         reject(new HoardApiError(0, "aborted", "Upload canceled."));
       };
-      if (signal?.aborted) {
-        onAbort();
-        return;
-      }
+      if (signal?.aborted) return onAbort();
       signal?.addEventListener("abort", onAbort, { once: true });
-
-      xhr.upload.onprogress = (ev) => {
-        if (onProgress) onProgress(ev.loaded, ev.lengthComputable ? ev.total : blob.size);
-      };
+      xhr.upload.onprogress = (ev) => onProgress?.(ev.loaded, ev.lengthComputable ? ev.total : blob.size);
       xhr.onerror = () => {
         signal?.removeEventListener("abort", onAbort);
         reject(new HoardApiError(0, "network", "Could not reach the server. Check your connection and retry."));
       };
       xhr.onload = () => {
         signal?.removeEventListener("abort", onAbort);
-        let data: unknown = undefined;
-        if (xhr.responseText) {
-          try {
-            data = JSON.parse(xhr.responseText);
-          } catch {
-            data = undefined;
-          }
+        try {
+          resolve(parseResponse<T>(xhr.status, xhr.responseText, "Upload failed. Try again."));
+        } catch (err) {
+          reject(err);
         }
-        if (xhr.status < 200 || xhr.status >= 300) {
-          const err = (data as { error?: { code?: unknown; message?: unknown } } | undefined)?.error;
-          reject(
-            new HoardApiError(
-              xhr.status,
-              typeof err?.code === "string" ? err.code : "http_" + xhr.status,
-              typeof err?.message === "string" ? err.message : "Upload failed. Try again.",
-            ),
-          );
-          return;
-        }
-        resolve(data as T);
       };
       xhr.send(blob);
     });
@@ -176,7 +148,6 @@ export function createHoardClient(options: ClientOptions = {}) {
       create: (body: { name: string; slug?: string }) => request<{ org: Membership }>("POST", "/orgs", body),
     },
     org: {
-      get: () => request<{ org: Membership }>("GET", "/org"),
       rename: (name: string) => request<{ ok: true }>("PATCH", "/org", { name }),
       setDefaultFileTtl: (defaultFileTtl: string) =>
         request<{ defaultFileTtl: string }>("PATCH", "/org/file-settings", { defaultFileTtl }),
@@ -194,11 +165,6 @@ export function createHoardClient(options: ClientOptions = {}) {
     },
     files: {
       list: () => request<{ files: FileItem[] }>("GET", "/files"),
-      /**
-       * Upload a file with progress reporting. Automatically switches to
-       * chunked uploads (50 MiB default) for large files so videos > 100 MB
-       * upload cleanly behind Cloudflare Tunnel.
-       */
       upload: async (
         file: File,
         opts: {
@@ -214,9 +180,7 @@ export function createHoardClient(options: ClientOptions = {}) {
         const total = file.size;
 
         if (total <= chunkSize) {
-          const q = new URLSearchParams();
-          if (opts.ttl) q.set("ttl", opts.ttl);
-          const qs = q.toString() ? `?${q.toString()}` : "";
+          const qs = opts.ttl ? `?ttl=${enc(opts.ttl)}` : "";
           const res = await sendBlobWithProgress<{ file: FileItem }>(
             "PUT",
             `/files/upload/${enc(filename)}${qs}`,
@@ -232,12 +196,7 @@ export function createHoardClient(options: ClientOptions = {}) {
         const init = await request<{ uploadId: string; chunkSize: number; expiresAt: number }>(
           "POST",
           "/files/uploads",
-          {
-            filename,
-            size: total,
-            contentType: file.type || "",
-            ttl: opts.ttl || "",
-          },
+          { filename, size: total, contentType: file.type || "", ttl: opts.ttl || "" },
         );
         const partSize = Math.min(chunkSize, init.chunkSize || chunkSize);
         const totalChunks = Math.ceil(total / partSize);
@@ -245,13 +204,9 @@ export function createHoardClient(options: ClientOptions = {}) {
 
         try {
           for (let i = 0; i < totalChunks; i++) {
-            if (opts.signal?.aborted) {
-              throw new HoardApiError(0, "aborted", "Upload canceled.");
-            }
-            const start = i * partSize;
-            const end = Math.min(start + partSize, total);
-            const slice = file.slice(start, end);
-
+            if (opts.signal?.aborted) throw new HoardApiError(0, "aborted", "Upload canceled.");
+            const end = Math.min((i + 1) * partSize, total);
+            const slice = file.slice(i * partSize, end);
             let lastErr: unknown;
             for (let attempt = 0; attempt < 3; attempt++) {
               try {
@@ -282,7 +237,6 @@ export function createHoardClient(options: ClientOptions = {}) {
             uploadedBase = end;
             opts.onProgress?.({ loaded: uploadedBase, total, chunkIndex: i + 1, totalChunks });
           }
-
           return await request<{ file: FileItem }>("POST", `/files/uploads/${enc(init.uploadId)}/complete`, {
             chunks: totalChunks,
           });
@@ -315,5 +269,3 @@ export function createHoardClient(options: ClientOptions = {}) {
     },
   };
 }
-
-export type HoardClient = ReturnType<typeof createHoardClient>;

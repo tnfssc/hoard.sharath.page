@@ -1,19 +1,18 @@
+import { PageHeader } from "@/components/page-header";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
-import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
+import { allowedTtlOptions, formatTtlLabel } from "@/lib/files";
+import { configQuery, hoard, meQuery } from "@/lib/hoard";
 import { humanError } from "@/lib/human-error";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
-
-import { PageHeader } from "@/components/page-header";
-import { allowedTtlOptions, formatTtlLabel } from "@/lib/files";
-import { configQuery, hoard, meQuery } from "@/lib/hoard";
 
 export const Route = createFileRoute("/app/settings")({
   component: Settings,
@@ -80,8 +79,8 @@ function DefaultFileExpiry({ stored, canEdit }: { stored: string; canEdit: boole
             <AlertDescription>{humanError(save.error)}</AlertDescription>
           </Alert>
         ) : null}
-        <Field>
-          <FieldLabel htmlFor="org-default-ttl">Default lifetime</FieldLabel>
+        <div className="grid gap-2">
+          <Label htmlFor="org-default-ttl">Default lifetime</Label>
           <Select value={value} onValueChange={setValue} disabled={!canEdit || save.isPending}>
             <SelectTrigger id="org-default-ttl">
               <SelectValue />
@@ -95,14 +94,14 @@ function DefaultFileExpiry({ stored, canEdit }: { stored: string; canEdit: boole
               ))}
             </SelectContent>
           </Select>
-          <FieldDescription>
+          <p className="text-xs text-muted-foreground">
             {config?.maxFileTtl
               ? `Server maximum: ${formatTtlLabel(config.maxFileTtl)}.`
               : config?.allowNeverExpire
                 ? "Members can also choose Never expire per upload."
                 : "Files must expire on this server."}
-          </FieldDescription>
-        </Field>
+          </p>
+        </div>
       </CardContent>
       {canEdit ? (
         <CardFooter className="justify-end">
@@ -147,8 +146,8 @@ function OrgName({ name: stored, slug, canEdit }: { name: string; slug: string; 
               <AlertDescription>{humanError(rename.error)}</AlertDescription>
             </Alert>
           ) : null}
-          <Field>
-            <FieldLabel htmlFor="org-name-input">Name</FieldLabel>
+          <div className="grid gap-2">
+            <Label htmlFor="org-name-input">Name</Label>
             <Input
               id="org-name-input"
               value={name}
@@ -156,10 +155,10 @@ function OrgName({ name: stored, slug, canEdit }: { name: string; slug: string; 
               disabled={!canEdit}
               onChange={(e) => setName(e.target.value)}
             />
-            <FieldDescription>
+            <p className="text-xs text-muted-foreground">
               Slug <code>{slug}</code> (fixed).
-            </FieldDescription>
-          </Field>
+            </p>
+          </div>
         </form>
       </CardContent>
       {canEdit ? (

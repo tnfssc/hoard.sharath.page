@@ -1,15 +1,14 @@
+import { AuthShell } from "@/components/auth-shell";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { configQuery, hoard, principalChanged } from "@/lib/hoard";
 import { humanError } from "@/lib/human-error";
 import { safeReturnPath } from "@/lib/return-path";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
-
-import { AuthShell } from "@/components/auth-shell";
-import { configQuery, hoard, principalChanged } from "@/lib/hoard";
 
 type Search = { redirect?: string; invitation?: string; email?: string };
 
@@ -51,7 +50,7 @@ function SignUp() {
       description={
         bootstrap
           ? "This is a fresh install. The first account becomes the platform admin."
-          : "Deploy sites, apps and files with your team."
+          : "Upload and share files and media with your team."
       }
       footer={
         <>
@@ -74,58 +73,57 @@ function SignUp() {
         </Alert>
       ) : (
         <form
+          className="grid gap-5"
           onSubmit={(e) => {
             e.preventDefault();
             signUp.mutate();
           }}
         >
-          <FieldGroup>
-            {signUp.isError ? (
-              <Alert variant="destructive">
-                <AlertDescription>{humanError(signUp.error)}</AlertDescription>
-              </Alert>
-            ) : null}
-            <Field>
-              <FieldLabel htmlFor="name">Name</FieldLabel>
-              <Input
-                id="name"
-                autoComplete="name"
-                required
-                maxLength={100}
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="email">Email</FieldLabel>
-              <Input
-                id="email"
-                type="email"
-                autoComplete="email"
-                required
-                readOnly={Boolean(search.invitation && search.email)}
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </Field>
-            <Field>
-              <FieldLabel htmlFor="password">Password</FieldLabel>
-              <Input
-                id="password"
-                type="password"
-                autoComplete="new-password"
-                required
-                minLength={8}
-                maxLength={256}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-              />
-              <FieldDescription>At least 8 characters.</FieldDescription>
-            </Field>
-            <Button type="submit" disabled={signUp.isPending}>
-              {signUp.isPending ? "Creating account…" : "Create account"}
-            </Button>
-          </FieldGroup>
+          {signUp.isError ? (
+            <Alert variant="destructive">
+              <AlertDescription>{humanError(signUp.error)}</AlertDescription>
+            </Alert>
+          ) : null}
+          <div className="grid gap-2">
+            <Label htmlFor="name">Name</Label>
+            <Input
+              id="name"
+              autoComplete="name"
+              required
+              maxLength={100}
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="email">Email</Label>
+            <Input
+              id="email"
+              type="email"
+              autoComplete="email"
+              required
+              readOnly={Boolean(search.invitation && search.email)}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+          <div className="grid gap-2">
+            <Label htmlFor="password">Password</Label>
+            <Input
+              id="password"
+              type="password"
+              autoComplete="new-password"
+              required
+              minLength={8}
+              maxLength={256}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            <p className="text-xs text-muted-foreground">At least 8 characters.</p>
+          </div>
+          <Button type="submit" disabled={signUp.isPending}>
+            {signUp.isPending ? "Creating account…" : "Create account"}
+          </Button>
         </form>
       )}
     </AuthShell>
