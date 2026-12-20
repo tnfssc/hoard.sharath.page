@@ -36,28 +36,13 @@ export interface PublicConfig {
   signupMode: "open" | "invite";
   needsBootstrap: boolean;
   baseUrl: string;
-  /** Apps, functions and connectors are parked unless ENABLE_APPS=true. */
-  appsEnabled: boolean;
-  /**
-   * App URL with `{label}` and `{org}` (org slug) placeholders, e.g. `http://{label}.{org}.hoard.localhost:3000/`;
-   * "" when hosting is off.
-   */
-  appUrlTemplate: string;
-  /** SMTP is configured: "Forgot password" works and invites are emailed. */
   mailEnabled: boolean;
-  /** Origin where /f/... public file links are served (same as baseUrl unless FILES_DOMAIN is set). */
   filesBaseUrl: string;
-  /** Server default TTL for uploaded files ("3d", "7d", "never", ...). */
   defaultFileTtl: string;
-  /** Server maximum TTL ("" when unlimited). */
   maxFileTtl: string;
-  /** Whether uploads may opt into never expiring. */
   allowNeverExpire: boolean;
-  /** Max size of one uploaded file in bytes. */
   maxFileUploadBytes: number;
-  /** Max size of a single upload request / chunk in bytes. */
   maxChunkBytes: number;
-  /** Recommended chunk size for large browser/CLI uploads in bytes. */
   chunkSizeBytes: number;
 }
 
@@ -105,9 +90,6 @@ export interface ApiKey {
 
 export interface QuotaLimits {
   storageBytes: number;
-  maxApps: number;
-  fnRequestsPerDay: number;
-  cpuMsPerRequest: number;
 }
 
 /** Per-field admin override; null = platform default. */
@@ -115,8 +97,6 @@ export type QuotaOverrides = { [K in keyof QuotaLimits]: number | null };
 
 export interface Usage {
   storageBytes: number;
-  apps: number;
-  fnRequestsToday: number;
 }
 
 export interface AdminStats {
@@ -128,7 +108,6 @@ export interface AdminStats {
   activeApiKeys: number;
   pendingInvitations: number;
   storageBytes: number;
-  apps: number;
   files: number;
 }
 
@@ -200,190 +179,7 @@ export interface AdminOrgRow extends Org {
   usage: Usage;
 }
 
-// Apps (data plane).
-
-/**
- * Who may open an app. Stored as JSON on the app; enforced by the access
- * gateway. `@domain` entries in `emails` match every address at that domain.
- */
-export type AccessPolicy =
-  { mode: "public" } | { mode: "org" } | { mode: "allowlist"; emails?: string[]; orgMembers?: boolean };
-
-export interface App {
-  id: string;
-  orgId: string;
-  /** Whole first DNS label of the app host, globally unique. */
-  label: string;
-  name: string;
-  accessPolicy: AccessPolicy;
-  activeDeploymentId: string | null;
-  kvBytes: number;
-  /** Function logs are recorded (off by default; see docs/logs.md). */
-  logsEnabled: boolean;
-  createdBy: string;
-  createdAt: number;
-  updatedAt: number;
-  /** Public URL; "" or absent when app hosting is off. */
-  url?: string;
-}
-
-export interface Deployment {
-  id: string;
-  appId: string;
-  orgId: string;
-  createdBy: string;
-  createdAt: number;
-  fileCount: number;
-  size: number;
-  /** `pruned` deployments have no files left and can't be activated. */
-  status: "ready" | "pruned";
-  source: "bundle" | "file" | "delete";
-  note: string;
-  /** Only on REST lists; live rows compare with the app's activeDeploymentId. */
-  active?: boolean;
-}
-
-export interface DeployResult extends TxResult {
-  app: App;
-  deployment: Deployment;
-}
-
-export interface UsageCounters {
-  /** Function invocations (what the daily request quota counts). */
-  requests: number;
-  staticRequests: number;
-  wallMs: number;
-  cpuMs: number;
-  /** Bytes sent to visitors plus bytes moved by outbound subrequests. */
-  egressBytes: number;
-  subrequests: number;
-}
-
-/** `GET /usage/daily` and `GET /apps/{id}/usage` row. */
-export interface UsageDay extends UsageCounters {
-  appId: string;
-  /** UTC day, `YYYY-MM-DD`. */
-  day: string;
-}
-
-/** `usage_daily` shape: keyed `${appId}/${day}`, last 31 UTC days. */
-export type UsageDailyRow = UsageDay;
-
-/** `apps` / `admin_apps` shapes. */
-export interface AppRow extends App {
-  url: string;
-  activeDeployment: { id: string; createdAt: number; size: number; fileCount: number } | null;
-  /** Today's (UTC) counters; announced at most once a minute. */
-  today: Pick<UsageCounters, "requests" | "staticRequests" | "cpuMs" | "egressBytes">;
-}
-
 /** Change-log position a mutation produced; the sync feed confirms it. */
 export interface TxResult {
   txid: number;
-}
-
-// Access (docs/access.md).
-
-/** One browser signed in to one protected app (`GET /access/sessions`). */
-export interface AppSession {
-  id: string;
-  appId: string;
-  /** `<label>.<org>.<APPS_DOMAIN>`; absent when the app was deleted or app hosting is off. */
-  appHost?: string;
-  appName: string;
-  createdAt: number;
-  expiresAt: number;
-  ip: string;
-  userAgent: string;
-}
-
-// Connectors (docs/connectors.md). No response ever carries a secret.
-
-export type ConnectionScope = "org" | "owner";
-export type ConnectionKind = "secret" | "composio" | "mcp";
-/** Connections are usable as soon as they are stored. */
-export type ConnectionStatus = "ready";
-
-/** How a secret connection attaches its credential upstream. */
-export type ConnectionAuth =
-  { type: "bearer" } | { type: "header"; header: string; prefix?: string } | { type: "basic"; username?: string };
-
-/** `connections` shape row and REST connection (metadata only). */
-export interface Connection {
-  id: string;
-  orgId: string;
-  scope: ConnectionScope;
-  /** Set for owner connections: the member whose account it is. */
-  ownerId?: string;
-  /** Live rows only: the owner's name and email (admins list members' connections). */
-  ownerName?: string;
-  ownerEmail?: string;
-  name: string;
-  /** `org:<name>` or `owner:<name>`, what hoard.json references. */
-  ref: string;
-  kind: ConnectionKind;
-  baseUrl: string;
-  auth?: ConnectionAuth;
-  status: ConnectionStatus;
-  lastError?: string;
-  createdBy: string;
-  createdAt: number;
-  updatedAt: number;
-  lastUsedAt: number | null;
-}
-
-export type CreateConnectionBody =
-  | {
-      name: string;
-      scope: ConnectionScope;
-      kind: "secret";
-      baseUrl: string;
-      secret: string;
-      auth?: ConnectionAuth;
-    }
-  | {
-      name: string;
-      scope: ConnectionScope;
-      /** A Composio project API key; hoard pins the URL and header. */
-      kind: "composio";
-      secret: string;
-    };
-
-export interface ApiProblem {
-  code: string;
-  message: string;
-}
-
-/** `POST /connectors/connections/{id}/test`: never the upstream body. */
-export interface ConnectionTestResult {
-  ok: boolean;
-  status?: number;
-  error?: ApiProblem;
-  durationMs: number;
-}
-
-/** One hoard.json binding of an app's active deployment, resolved now. */
-export interface BindingStatus {
-  name: string;
-  connection: string;
-  allow: string[];
-  readOnly: boolean;
-  /** Composio bindings: who calls act as (one identity per app, or the signed-in visitor). */
-  as?: "app" | "viewer";
-  /** A call through this binding would reach the upstream. */
-  ok: boolean;
-  /** Only when the caller may see the connection. */
-  connectionId?: string;
-  status?: ConnectionStatus;
-  error?: ApiProblem;
-}
-
-/** `GET /apps/{id}/connectors`. */
-export interface AppConnectors {
-  deploymentId: string | null;
-  deployerId?: string;
-  publicData: boolean;
-  /** An app-wide problem that fails every call. */
-  error?: ApiProblem;
-  bindings: BindingStatus[];
 }

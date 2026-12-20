@@ -23,9 +23,6 @@ func TestFilesDefaults(t *testing.T) {
 	if cfg.FilesBaseURL() != "http://localhost:3000" {
 		t.Fatalf("FilesBaseURL = %q", cfg.FilesBaseURL())
 	}
-	if cfg.AppsEnabled {
-		t.Fatalf("AppsEnabled should default to false (parked)")
-	}
 }
 
 func TestFilesConfigCustom(t *testing.T) {
@@ -36,7 +33,6 @@ func TestFilesConfigCustom(t *testing.T) {
 		"FILES_ALLOW_NEVER_EXPIRE": "true",
 		"FILES_MAX_UPLOAD_BYTES":   "1073741824",
 		"FILES_DOMAIN":             "f.sharath.page",
-		"ENABLE_APPS":              "true",
 	}))
 	if err != nil {
 		t.Fatal(err)
@@ -53,9 +49,6 @@ func TestFilesConfigCustom(t *testing.T) {
 	if got := cfg.FileURL("abc123", "my video.mp4"); got != "https://f.sharath.page/f/abc123/my%20video.mp4" {
 		t.Fatalf("FileURL = %q", got)
 	}
-	if !cfg.AppsEnabled {
-		t.Fatalf("expected AppsEnabled=true")
-	}
 }
 
 func TestFilesConfigValidation(t *testing.T) {
@@ -67,7 +60,6 @@ func TestFilesConfigValidation(t *testing.T) {
 		{map[string]string{"FILES_DEFAULT_TTL": "never", "FILES_ALLOW_NEVER_EXPIRE": "false"}, "FILES_DEFAULT_TTL"},
 		{map[string]string{"FILES_DOMAIN": "https://f.example.com"}, "FILES_DOMAIN"},
 		{map[string]string{"FILES_CHUNK_MAX_BYTES": "100"}, "FILES_CHUNK_MAX_BYTES"},
-		{map[string]string{"ENABLE_APPS": "maybe"}, "ENABLE_APPS"},
 	} {
 		_, err := Load(env(tc.env))
 		if err == nil || !strings.Contains(err.Error(), tc.want) {

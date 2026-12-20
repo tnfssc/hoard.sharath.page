@@ -2,52 +2,29 @@
 #
 #   docker compose up -d                     # local trial: http://localhost:3000
 #   docker compose --profile tunnel up -d    # + Cloudflare Tunnel (docs/cloudflare-tunnel.md)
-#
-# Values come from .env (copy .env.example). Hoard speaks plain HTTP; TLS is
-# done in front of it (cloudflared, Caddy, ...).
 services:
   hoard:
     build: .
     image: ${HOARD_IMAGE:-ghcr.io/tnfssc/hoard.sharath.page:latest}
     restart: unless-stopped
     ports:
-      # Loopback only by default. In tunnel mode nothing needs to be published;
-      # set HOARD_BIND=0.0.0.0 only if clients reach this port directly.
       - "${HOARD_BIND:-127.0.0.1}:${HOARD_PORT:-3000}:3000"
-    # Every other setting in .env (HOARD_SECRET, quotas, ...) reaches hoard too.
     env_file:
       - path: .env
         required: false
     environment:
-      # Public URL of the control plane (console, admin, API), e.g.
-      # https://hoard.example.com. https turns on Secure cookies and HSTS.
       BASE_URL: ${BASE_URL:-http://localhost:3000}
-      # Parent domain of app hosts: <label>.<org>.<APPS_DOMAIN>. Empty with a
-      # non-localhost BASE_URL turns app hosting off. Tunnel: example-apps.com.
-      APPS_DOMAIN: ${APPS_DOMAIN:-}
-      # nested: <label>.<org>.<APPS_DOMAIN> (certificate per org); flat:
-      # <label>--<org>.<APPS_DOMAIN> (one wildcard; free Cloudflare plan).
-      HOSTNAME_SCHEME: ${HOSTNAME_SCHEME:-nested}
-      # Peers whose X-Forwarded-Proto / CF-Connecting-IP are believed. With the
-      # tunnel profile cloudflared shares hoard's network namespace and
-      # connects from loopback: 127.0.0.1,::1.
+      FILES_DEFAULT_TTL: ${FILES_DEFAULT_TTL:-3d}
+      FILES_MAX_TTL: ${FILES_MAX_TTL:-}
+      FILES_ALLOW_NEVER_EXPIRE: ${FILES_ALLOW_NEVER_EXPIRE:-true}
+      FILES_DOMAIN: ${FILES_DOMAIN:-}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-      # Comma-separated emails that are always platform admins.
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
-      # open | invite. The first account is always allowed and becomes admin:
-      # sign up before exposing the URL, or use invite + ADMIN_EMAILS.
       SIGNUP_MODE: ${SIGNUP_MODE:-open}
-      # sqlite (default, pure Go) | turso (tursogo, same file format).
       DB_DRIVER: ${DB_DRIVER:-}
-      # required (default): functions refuse to run without the Landlock
-      # network sandbox (Linux 6.7+). optional: run them unconfined instead.
-      FN_SANDBOX: ${FN_SANDBOX:-}
     volumes:
       - data:/data
 
-  # Cloudflare Tunnel, off unless started with --profile tunnel. Create the
-  # tunnel and its public hostnames in Cloudflare first (docs/cloudflare-tunnel.md);
-  # each hostname's service is http://localhost:3000.
   cloudflared:
     profiles: [tunnel]
     image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-latest}
@@ -55,8 +32,6 @@ services:
     command: tunnel --no-autoupdate run
     environment:
       TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
-    # Shares hoard's network namespace: localhost:3000 is hoard, and hoard sees
-    # the tunnel's requests from 127.0.0.1 (TRUSTED_PROXIES=127.0.0.1,::1).
     network_mode: service:hoard
     depends_on:
       hoard:

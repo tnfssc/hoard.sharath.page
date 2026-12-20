@@ -85,11 +85,6 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 			if err := store.SetBanned(ctx, tx, id, *b.Banned, reason, now); err != nil {
 				return err
 			}
-			if *b.Banned {
-				if err := s.revokeUser(ctx, tx, id); err != nil {
-					return err
-				}
-			}
 		}
 		return nil
 	})

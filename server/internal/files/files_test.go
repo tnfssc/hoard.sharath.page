@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -136,18 +135,11 @@ func TestUploadServeTTLAndQuota(t *testing.T) {
 				"FILES_DEFAULT_TTL":           "3d",
 			})
 
-			// 1. Multipart upload with default TTL (3d).
-			var buf bytes.Buffer
-			mw := multipart.NewWriter(&buf)
-			_ = mw.WriteField("ttl", "")
-			part, _ := mw.CreateFormFile("file", "clip.mp4")
+			// 1. Direct upload with default TTL (3d).
 			videoBytes := bytes.Repeat([]byte("V"), 400)
-			_, _ = part.Write(videoBytes)
-			_ = mw.Close()
-
-			w := te.do("POST", api.Prefix+"/files", &buf, mw.FormDataContentType())
+			w := te.do("PUT", api.Prefix+"/files/upload/clip.mp4", bytes.NewReader(videoBytes), "video/mp4")
 			if w.Code != http.StatusCreated {
-				t.Fatalf("multipart upload: %d %s", w.Code, w.Body.String())
+				t.Fatalf("direct upload: %d %s", w.Code, w.Body.String())
 			}
 			var up struct {
 				File File  `json:"file"`

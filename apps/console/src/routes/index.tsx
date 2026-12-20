@@ -3,15 +3,15 @@ import { ThemeToggle } from "@hoard/ui/components/theme-toggle";
 import { Button } from "@hoard/ui/components/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
-import { Boxes, Clock, Film, Globe, KeyRound, ShieldCheck, Upload } from "lucide-react";
+import { Clock, Film, KeyRound, Upload } from "lucide-react";
 
-import { configQuery, meQuery } from "@/lib/hoard";
+import { meQuery } from "@/lib/hoard";
 
 export const Route = createFileRoute("/")({
   component: Landing,
 });
 
-const FILE_FEATURES = [
+const FEATURES = [
   {
     icon: Upload,
     title: "Drop and share",
@@ -34,30 +34,8 @@ const FILE_FEATURES = [
   },
 ];
 
-const PLATFORM_FEATURES = [
-  {
-    icon: Boxes,
-    title: "Sites and apps",
-    body: "Static files plus small server functions, deployed from one directory.",
-  },
-  { icon: Globe, title: "Your domains", body: "Every org gets its own subdomain; every app gets a hostname." },
-  {
-    icon: ShieldCheck,
-    title: "Access control",
-    body: "Org members, roles and per-app allowlists, like an access gateway.",
-  },
-  {
-    icon: KeyRound,
-    title: "Built for agents",
-    body: "API keys so coding agents can deploy and update on your behalf.",
-  },
-];
-
 function Landing() {
-  const me = useQuery(meQuery);
-  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
-  const signedIn = Boolean(me.data?.user);
-  const features = appsEnabled ? PLATFORM_FEATURES : FILE_FEATURES;
+  const signedIn = Boolean(useQuery(meQuery).data?.user);
 
   return (
     <div className="dropzone-surface min-h-dvh bg-background">
@@ -70,7 +48,7 @@ function Landing() {
           <ThemeToggle className="size-8" />
           {signedIn ? (
             <Button asChild size="sm" className="rounded-full px-4 font-semibold">
-              <Link to="/app">{appsEnabled ? "Open console" : "Open files"}</Link>
+              <Link to="/app">Open files</Link>
             </Button>
           ) : (
             <>
@@ -87,27 +65,18 @@ function Landing() {
       <main id="main-content" className="mx-auto max-w-5xl px-4 pt-16 pb-24 content-enter">
         <div className="max-w-2xl space-y-6">
           <span className="inline-flex items-center gap-2 rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-medium text-primary">
-            {appsEnabled ? "Self-hosted little cloud" : "Self-hosted media & file vault"}
+            Self-hosted media & file vault
           </span>
           <h1 className="text-4xl font-semibold tracking-tight text-balance sm:text-5xl">
-            {appsEnabled ? (
-              "Your own little cloud for sites, apps and files."
-            ) : (
-              <>
-                Drop a video, photo, or file. <span className="text-primary">Share the link.</span>
-              </>
-            )}
+            Drop a video, photo, or file. <span className="text-primary">Share the link.</span>
           </h1>
           <p className="text-lg text-muted-foreground text-pretty">
-            {appsEnabled
-              ? "Hoard is a self-hostable platform in one binary: host static sites and lightweight apps for your team, with orgs, roles, quotas and API keys built in."
-              : "Upload from your browser or CLI, stream large videos with seeking, and share unguessable links with automatic expiry — all in one binary."}
+            Upload from your browser or CLI, stream large videos with seeking, and share unguessable links with
+            automatic expiry — all in one binary.
           </p>
           <div className="flex flex-wrap gap-3 pt-1">
             <Button asChild size="lg" className="rounded-full px-6 font-semibold">
-              <Link to={signedIn ? "/app" : "/sign-up"}>
-                {signedIn ? (appsEnabled ? "Open console" : "Open files") : "Get started"}
-              </Link>
+              <Link to={signedIn ? "/app" : "/sign-up"}>{signedIn ? "Open files" : "Get started"}</Link>
             </Button>
             {!signedIn ? (
               <Button asChild size="lg" variant="outline" className="rounded-full px-6">
@@ -117,7 +86,7 @@ function Landing() {
           </div>
         </div>
         <ul className="mt-16 grid gap-4 sm:grid-cols-2">
-          {features.map((f) => (
+          {FEATURES.map((f) => (
             <li
               key={f.title}
               className="rounded-2xl border bg-card/80 p-5 transition-[border-color,transform] duration-[var(--dur-fast)] ease-[var(--ease)] hover:-translate-y-0.5 hover:border-primary/40"

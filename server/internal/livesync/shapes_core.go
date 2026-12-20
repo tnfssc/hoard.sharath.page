@@ -18,14 +18,10 @@ type Env struct {
 	IsAdminEmail  func(email string) bool
 	QuotaDefaults quota.Limits
 	Now           func() time.Time
-	// AppURL is an app's public URL from its label and org slug ("" when app
-	// hosting is off).
-	AppURL func(label, org string) string
-	// FileURL builds a standalone file's public share URL.
-	FileURL func(id, filename string) string
+	FileURL       func(id, filename string) string
 }
 
-// CoreShapes are the control-plane shapes; AppShapes holds the data plane's.
+// CoreShapes are the control-plane shapes.
 func CoreShapes(env Env) []Shape {
 	return []Shape{
 		// Org-scoped.
@@ -154,13 +150,13 @@ type quotaRow struct {
 	UpdatedAt int64           `json:"updatedAt"`
 }
 
-const quotaCols = `org_id, storage_bytes, max_apps, fn_requests_per_day, cpu_ms_per_request, updated_at`
+const quotaCols = `org_id, storage_bytes, updated_at`
 
 func (env Env) scanQuota(rows *sql.Rows) (quotaRow, error) {
 	var r quotaRow
-	var sb, ma, fr, cpu sql.NullInt64
-	err := rows.Scan(&r.OrgID, &sb, &ma, &fr, &cpu, &r.UpdatedAt)
-	r.Overrides = quota.Overrides{StorageBytes: nullInt(sb), MaxApps: nullInt(ma), FnRequestsPerDay: nullInt(fr), CPUMsPerRequest: nullInt(cpu)}
+	var sb sql.NullInt64
+	err := rows.Scan(&r.OrgID, &sb, &r.UpdatedAt)
+	r.Overrides = quota.Overrides{StorageBytes: nullInt(sb)}
 	r.Limits = quota.Effective(r.Overrides, env.QuotaDefaults)
 	return r, err
 }
@@ -193,11 +189,11 @@ type usageRow struct {
 }
 
 func loadUsage(ctx context.Context, q store.Q, s Scope, keys []string) ([]Row, error) {
-	return query(ctx, q, keys, "org_id", `SELECT org_id, storage_bytes, apps, fn_requests_today, updated_at
+	return query(ctx, q, keys, "org_id", `SELECT org_id, storage_bytes, updated_at
 		FROM org_usage WHERE org_id = ? AND %s`,
 		[]any{s.OrgID}, func(rows *sql.Rows) (Row, error) {
 			var u usageRow
-			err := rows.Scan(&u.OrgID, &u.StorageBytes, &u.Apps, &u.FnRequestsDay, &u.UpdatedAt)
+			err := rows.Scan(&u.OrgID, &u.StorageBytes, &u.UpdatedAt)
 			return Row{u.OrgID, u}, err
 		})
 }
@@ -252,12 +248,12 @@ type adminOrgRow struct {
 func loadAdminOrgs(ctx context.Context, q store.Q, _ Scope, keys []string) ([]Row, error) {
 	return query(ctx, q, keys, "o.id", `SELECT o.id, o.slug, o.name, o.default_file_ttl, o.created_at, o.updated_at,
 		(SELECT count(*) FROM members m WHERE m.org_id = o.id),
-		COALESCE(u.storage_bytes, 0), COALESCE(u.apps, 0), COALESCE(u.fn_requests_today, 0)
+		COALESCE(u.storage_bytes, 0)
 		FROM orgs o LEFT JOIN org_usage u ON u.org_id = o.id WHERE %s ORDER BY o.created_at`,
 		nil, func(rows *sql.Rows) (Row, error) {
 			var o adminOrgRow
 			err := rows.Scan(&o.ID, &o.Slug, &o.Name, &o.DefaultFileTTL, &o.CreatedAt, &o.UpdatedAt, &o.Members,
-				&o.Usage.StorageBytes, &o.Usage.Apps, &o.Usage.FnRequestsDay)
+				&o.Usage.StorageBytes)
 			return Row{o.ID, o}, err
 		})
 }

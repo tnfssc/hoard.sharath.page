@@ -5,12 +5,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@hoar
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
 import { Input } from "@hoard/ui/components/ui/input";
 import { humanError } from "@hoard/ui/lib/human-error";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { appHost } from "@/lib/apps";
-import { configQuery, hoard, principalChanged } from "@/lib/hoard";
+import { hoard, principalChanged } from "@/lib/hoard";
 
 export const Route = createFileRoute("/app/orgs/new")({
   component: NewOrg,
@@ -23,8 +22,6 @@ function NewOrg() {
   const [customSlug, setCustomSlug] = useState<string | null>(null);
   const slug = customSlug ?? slugFromName(name);
   const problem = slug ? slugProblem(slug) : null;
-  const config = useQuery(configQuery);
-  const host = appHost(config.data?.appUrlTemplate ?? "", "<app>", slug || "<slug>");
 
   const create = useMutation({
     mutationFn: () => hoard.orgs.create({ name, slug }),
@@ -39,9 +36,7 @@ function NewOrg() {
       <Card>
         <CardHeader>
           <CardTitle>Create an organization</CardTitle>
-          <CardDescription>
-            Organizations own apps, files and API keys. Invite your team after creating it.
-          </CardDescription>
+          <CardDescription>Organizations own files and API keys. Invite your team after creating it.</CardDescription>
         </CardHeader>
         <CardContent>
           <form
@@ -72,17 +67,7 @@ function NewOrg() {
                 {problem ? (
                   <FieldError>{problem}</FieldError>
                 ) : (
-                  <FieldDescription>
-                    {host ? (
-                      <>
-                        Your apps will be served at <span className="font-mono break-all text-foreground">{host}</span>
-                        .{" "}
-                      </>
-                    ) : (
-                      "Used in your apps' hostnames. "
-                    )}
-                    Can't be changed later.
-                  </FieldDescription>
+                  <FieldDescription>Unique identifier for your organization. Can't be changed later.</FieldDescription>
                 )}
               </Field>
               <Button type="submit" disabled={create.isPending || !name || Boolean(problem)}>

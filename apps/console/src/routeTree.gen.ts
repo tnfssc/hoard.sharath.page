@@ -16,17 +16,11 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SignInRouteImport } from './routes/sign-in'
 import { Route as SignUpRouteImport } from './routes/sign-up'
 import { Route as AppIndexRouteImport } from './routes/app/index'
-import { Route as AppAccountRouteImport } from './routes/app/account'
 import { Route as AppApiKeysRouteImport } from './routes/app/api-keys'
-import { Route as AppConnectorsRouteImport } from './routes/app/connectors'
-import { Route as AppFilesRouteImport } from './routes/app/files'
 import { Route as AppMembersRouteImport } from './routes/app/members'
 import { Route as AppSettingsRouteImport } from './routes/app/settings'
 import { Route as InviteIdRouteImport } from './routes/invite.$id'
-import { Route as AppAppsIndexRouteImport } from './routes/app/apps.index'
-import { Route as AppAppsAppIdRouteImport } from './routes/app/apps.$appId'
 import { Route as AppOrgsNewRouteImport } from './routes/app/orgs.new'
-import { Route as AppAppsAppIdLogsRouteImport } from './routes/app/apps.$appId_.logs'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -63,24 +57,9 @@ const AppIndexRoute = AppIndexRouteImport.update({
   path: '/',
   getParentRoute: () => AppRoute,
 } as any)
-const AppAccountRoute = AppAccountRouteImport.update({
-  id: '/account',
-  path: '/account',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppApiKeysRoute = AppApiKeysRouteImport.update({
   id: '/api-keys',
   path: '/api-keys',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppConnectorsRoute = AppConnectorsRouteImport.update({
-  id: '/connectors',
-  path: '/connectors',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppFilesRoute = AppFilesRouteImport.update({
-  id: '/files',
-  path: '/files',
   getParentRoute: () => AppRoute,
 } as any)
 const AppMembersRoute = AppMembersRouteImport.update({
@@ -98,24 +77,9 @@ const InviteIdRoute = InviteIdRouteImport.update({
   path: '/invite/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
-const AppAppsIndexRoute = AppAppsIndexRouteImport.update({
-  id: '/apps/',
-  path: '/apps/',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAppsAppIdRoute = AppAppsAppIdRouteImport.update({
-  id: '/apps/$appId',
-  path: '/apps/$appId',
-  getParentRoute: () => AppRoute,
-} as any)
 const AppOrgsNewRoute = AppOrgsNewRouteImport.update({
   id: '/orgs/new',
   path: '/orgs/new',
-  getParentRoute: () => AppRoute,
-} as any)
-const AppAppsAppIdLogsRoute = AppAppsAppIdLogsRouteImport.update({
-  id: '/apps/$appId_/logs',
-  path: '/apps/$appId/logs',
   getParentRoute: () => AppRoute,
 } as any)
 
@@ -126,18 +90,12 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
-  '/app/account': typeof AppAccountRoute
   '/app/api-keys': typeof AppApiKeysRoute
-  '/app/connectors': typeof AppConnectorsRoute
-  '/app/files': typeof AppFilesRoute
   '/app/members': typeof AppMembersRoute
   '/app/settings': typeof AppSettingsRoute
   '/invite/$id': typeof InviteIdRoute
   '/app/': typeof AppIndexRoute
-  '/app/apps/$appId': typeof AppAppsAppIdRoute
   '/app/orgs/new': typeof AppOrgsNewRoute
-  '/app/apps/': typeof AppAppsIndexRoute
-  '/app/apps/$appId/logs': typeof AppAppsAppIdLogsRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -145,18 +103,12 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
-  '/app/account': typeof AppAccountRoute
   '/app/api-keys': typeof AppApiKeysRoute
-  '/app/connectors': typeof AppConnectorsRoute
-  '/app/files': typeof AppFilesRoute
   '/app/members': typeof AppMembersRoute
   '/app/settings': typeof AppSettingsRoute
   '/invite/$id': typeof InviteIdRoute
   '/app': typeof AppIndexRoute
-  '/app/apps/$appId': typeof AppAppsAppIdRoute
   '/app/orgs/new': typeof AppOrgsNewRoute
-  '/app/apps': typeof AppAppsIndexRoute
-  '/app/apps/$appId/logs': typeof AppAppsAppIdLogsRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -166,18 +118,12 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/sign-in': typeof SignInRoute
   '/sign-up': typeof SignUpRoute
-  '/app/account': typeof AppAccountRoute
   '/app/api-keys': typeof AppApiKeysRoute
-  '/app/connectors': typeof AppConnectorsRoute
-  '/app/files': typeof AppFilesRoute
   '/app/members': typeof AppMembersRoute
   '/app/settings': typeof AppSettingsRoute
   '/invite/$id': typeof InviteIdRoute
   '/app/': typeof AppIndexRoute
-  '/app/apps/$appId': typeof AppAppsAppIdRoute
   '/app/orgs/new': typeof AppOrgsNewRoute
-  '/app/apps/': typeof AppAppsIndexRoute
-  '/app/apps/$appId_/logs': typeof AppAppsAppIdLogsRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -188,18 +134,12 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
-    | '/app/account'
     | '/app/api-keys'
-    | '/app/connectors'
-    | '/app/files'
     | '/app/members'
     | '/app/settings'
     | '/invite/$id'
     | '/app/'
-    | '/app/apps/$appId'
     | '/app/orgs/new'
-    | '/app/apps/'
-    | '/app/apps/$appId/logs'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -207,18 +147,12 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
-    | '/app/account'
     | '/app/api-keys'
-    | '/app/connectors'
-    | '/app/files'
     | '/app/members'
     | '/app/settings'
     | '/invite/$id'
     | '/app'
-    | '/app/apps/$appId'
     | '/app/orgs/new'
-    | '/app/apps'
-    | '/app/apps/$appId/logs'
   id:
     | '__root__'
     | '/'
@@ -227,18 +161,12 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/sign-in'
     | '/sign-up'
-    | '/app/account'
     | '/app/api-keys'
-    | '/app/connectors'
-    | '/app/files'
     | '/app/members'
     | '/app/settings'
     | '/invite/$id'
     | '/app/'
-    | '/app/apps/$appId'
     | '/app/orgs/new'
-    | '/app/apps/'
-    | '/app/apps/$appId_/logs'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -302,32 +230,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppIndexRouteImport
       parentRoute: typeof AppRoute
     }
-    '/app/account': {
-      id: '/app/account'
-      path: '/account'
-      fullPath: '/app/account'
-      preLoaderRoute: typeof AppAccountRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/app/api-keys': {
       id: '/app/api-keys'
       path: '/api-keys'
       fullPath: '/app/api-keys'
       preLoaderRoute: typeof AppApiKeysRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/connectors': {
-      id: '/app/connectors'
-      path: '/connectors'
-      fullPath: '/app/connectors'
-      preLoaderRoute: typeof AppConnectorsRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/files': {
-      id: '/app/files'
-      path: '/files'
-      fullPath: '/app/files'
-      preLoaderRoute: typeof AppFilesRouteImport
       parentRoute: typeof AppRoute
     }
     '/app/members': {
@@ -351,20 +258,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof InviteIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/app/apps/': {
-      id: '/app/apps/'
-      path: '/apps'
-      fullPath: '/app/apps/'
-      preLoaderRoute: typeof AppAppsIndexRouteImport
-      parentRoute: typeof AppRoute
-    }
-    '/app/apps/$appId': {
-      id: '/app/apps/$appId'
-      path: '/apps/$appId'
-      fullPath: '/app/apps/$appId'
-      preLoaderRoute: typeof AppAppsAppIdRouteImport
-      parentRoute: typeof AppRoute
-    }
     '/app/orgs/new': {
       id: '/app/orgs/new'
       path: '/orgs/new'
@@ -372,42 +265,23 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppOrgsNewRouteImport
       parentRoute: typeof AppRoute
     }
-    '/app/apps/$appId_/logs': {
-      id: '/app/apps/$appId_/logs'
-      path: '/apps/$appId/logs'
-      fullPath: '/app/apps/$appId/logs'
-      preLoaderRoute: typeof AppAppsAppIdLogsRouteImport
-      parentRoute: typeof AppRoute
-    }
   }
 }
 
 interface AppRouteChildren {
-  AppAccountRoute: typeof AppAccountRoute
   AppApiKeysRoute: typeof AppApiKeysRoute
-  AppConnectorsRoute: typeof AppConnectorsRoute
-  AppFilesRoute: typeof AppFilesRoute
   AppMembersRoute: typeof AppMembersRoute
   AppSettingsRoute: typeof AppSettingsRoute
   AppIndexRoute: typeof AppIndexRoute
-  AppAppsAppIdRoute: typeof AppAppsAppIdRoute
   AppOrgsNewRoute: typeof AppOrgsNewRoute
-  AppAppsIndexRoute: typeof AppAppsIndexRoute
-  AppAppsAppIdLogsRoute: typeof AppAppsAppIdLogsRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
-  AppAccountRoute: AppAccountRoute,
   AppApiKeysRoute: AppApiKeysRoute,
-  AppConnectorsRoute: AppConnectorsRoute,
-  AppFilesRoute: AppFilesRoute,
   AppMembersRoute: AppMembersRoute,
   AppSettingsRoute: AppSettingsRoute,
   AppIndexRoute: AppIndexRoute,
-  AppAppsAppIdRoute: AppAppsAppIdRoute,
   AppOrgsNewRoute: AppOrgsNewRoute,
-  AppAppsIndexRoute: AppAppsIndexRoute,
-  AppAppsAppIdLogsRoute: AppAppsAppIdLogsRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

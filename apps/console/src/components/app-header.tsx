@@ -8,52 +8,25 @@ import {
 } from "@hoard/ui/components/ui/breadcrumb";
 import { Separator } from "@hoard/ui/components/ui/separator";
 import { SidebarTrigger } from "@hoard/ui/components/ui/sidebar";
-import { useLiveQuery } from "@tanstack/react-db";
-import { useQuery } from "@tanstack/react-query";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Fragment, useMemo } from "react";
+import { Fragment } from "react";
 
-import { configQuery } from "@/lib/hoard";
-import { useActiveMembership, useLive } from "@/lib/live";
+import { useActiveMembership } from "@/lib/live";
 
 const LABELS: Record<string, string> = {
-  app: "Overview",
-  files: "Files",
-  apps: "Apps",
+  app: "Files",
   members: "Members",
   "api-keys": "API keys",
-  connectors: "Connectors",
   settings: "Settings",
-  account: "Account",
   orgs: "Organizations",
   new: "New",
 };
 
-// Path segments with no page of their own render as plain text.
 const NO_PAGE = new Set(["orgs"]);
 
-function labelFor(segment: string) {
-  return LABELS[segment] ?? segment.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-}
-
 export function AppHeader() {
-  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
-  return appsEnabled ? <AppHeaderWithApps /> : <AppHeaderBar appsEnabled={false} appLabels={EMPTY_MAP} />;
-}
-
-const EMPTY_MAP = new Map<string, string>();
-
-function AppHeaderWithApps() {
-  const { apps } = useLive();
-  const appList = useLiveQuery((q) => q.from({ a: apps }));
-  const appLabels = useMemo(() => new Map((appList.data ?? []).map((a) => [a.id, a.label])), [appList.data]);
-  return <AppHeaderBar appsEnabled appLabels={appLabels} />;
-}
-
-function AppHeaderBar({ appsEnabled, appLabels }: { appsEnabled: boolean; appLabels: Map<string, string> }) {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const segments = pathname.split("/").filter(Boolean);
-  // Deeper pages hang off the org ("Acme / Settings"); /app reads "Files" when apps are parked.
   const orgName = useActiveMembership()?.name;
   const crumbs = segments.map((segment, index) => ({
     href: `/${segments.slice(0, index + 1).join("/")}`,
@@ -61,9 +34,7 @@ function AppHeaderBar({ appsEnabled, appLabels }: { appsEnabled: boolean; appLab
     label:
       index === 0 && segments.length > 1 && orgName
         ? orgName
-        : index === 0 && segment === "app" && !appsEnabled
-          ? "Files"
-          : (appLabels.get(segment) ?? (segment.startsWith("app_") ? "App" : labelFor(segment))),
+        : (LABELS[segment] ?? segment.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())),
     linkable: !NO_PAGE.has(segment),
   }));
 

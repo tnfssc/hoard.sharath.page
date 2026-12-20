@@ -66,7 +66,7 @@ func (c *ctx) upload(args []string) error {
 		var res struct {
 			File cliFile `json:"file"`
 		}
-		if err := cl.doStream("PUT", endpoint, f, info.Size(), "application/octet-stream", &res); err != nil {
+		if err := cl.do("PUT", endpoint, streamBody{r: f, size: info.Size(), contentType: "application/octet-stream"}, &res); err != nil {
 			return err
 		}
 		uploaded = res.File
@@ -92,7 +92,7 @@ func (c *ctx) upload(args []string) error {
 			n := min(chunkSize, info.Size()-off)
 			sr := io.NewSectionReader(f, off, n)
 			path := fmt.Sprintf("/files/uploads/%s/chunks/%d", initRes.UploadID, i)
-			if err := cl.doStream("PUT", path, sr, n, "application/octet-stream", nil); err != nil {
+			if err := cl.do("PUT", path, streamBody{r: sr, size: n, contentType: "application/octet-stream"}, nil); err != nil {
 				_ = cl.do("DELETE", "/files/uploads/"+initRes.UploadID, nil, nil)
 				return err
 			}

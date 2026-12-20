@@ -1,18 +1,8 @@
 import type {
-  AccessPolicy,
-  AppConnectors,
-  AppSession,
-  Connection,
-  ConnectionAuth,
-  ConnectionTestResult,
-  CreateConnectionBody,
   AdminOrg,
   AdminStats,
   AdminUser,
   ApiKey,
-  App,
-  DeployResult,
-  Deployment,
   FileItem,
   Invitation,
   Me,
@@ -26,10 +16,7 @@ import type {
   TxResult,
   UploadProgress,
   Usage,
-  UsageCounters,
-  UsageDay,
 } from "./types";
-import { logsQueryString, type LogQuery, type LogsResponse } from "./logs";
 
 export const DEFAULT_BASE_URL = "/_hoard/api/v1";
 export const CSRF_HEADER = "X-Hoard-CSRF";
@@ -54,8 +41,6 @@ export interface ClientOptions {
   apiKey?: string;
   fetch?: typeof fetch;
 }
-
-type UsageResponse = { since: string; days: UsageDay[]; total: UsageCounters };
 
 type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -312,61 +297,9 @@ export function createHoardClient(options: ClientOptions = {}) {
           throw err;
         }
       },
-      update: (id: string, body: { filename?: string; ttl?: string }) =>
-        request<{ file: FileItem } & TxResult>("PATCH", `/files/${enc(id)}`, body),
+      updateExpiry: (id: string, ttl: string) =>
+        request<{ file: FileItem } & TxResult>("PATCH", `/files/${enc(id)}`, { ttl }),
       delete: (id: string) => request<TxResult>("DELETE", `/files/${enc(id)}`),
-    },
-    apps: {
-      list: () => request<{ apps: App[] }>("GET", "/apps"),
-      /** Empty label = random. */
-      create: (body: { label?: string; name?: string }) => request<{ app: App } & TxResult>("POST", "/apps", body),
-      get: (id: string) => request<{ app: App }>("GET", `/apps/${enc(id)}`),
-      rename: (id: string, name: string) => request<TxResult>("PATCH", `/apps/${enc(id)}`, { name }),
-      delete: (id: string) => request<TxResult>("DELETE", `/apps/${enc(id)}`),
-      deployments: (id: string) => request<{ deployments: Deployment[] }>("GET", `/apps/${enc(id)}/deployments`),
-      /** A zip or tar.gz bundle; becomes the active deployment. */
-      deploy: (id: string, bundle: Blob) => request<DeployResult>("POST", `/apps/${enc(id)}/deployments`, bundle),
-      /** No deploymentId = the deployment before the active one. */
-      rollback: (id: string, deploymentId?: string) =>
-        request<DeployResult>("POST", `/apps/${enc(id)}/rollback`, deploymentId ? { deploymentId } : undefined),
-      setAccess: (id: string, policy: AccessPolicy) =>
-        request<{ accessPolicy: AccessPolicy } & TxResult>("PUT", `/apps/${enc(id)}/access`, policy),
-      usage: (id: string, days = 30) => request<UsageResponse>("GET", `/apps/${enc(id)}/usage?days=${days}`),
-      setLogsEnabled: (id: string, logsEnabled: boolean) =>
-        request<TxResult>("PATCH", `/apps/${enc(id)}`, { logsEnabled }),
-      logs: (id: string, query?: LogQuery) =>
-        request<LogsResponse>("GET", `/apps/${enc(id)}/logs${logsQueryString(query)}`),
-      clearLogs: (id: string) => request<{ deleted: number }>("DELETE", `/apps/${enc(id)}/logs`),
-      /** URL for an EventSource live tail (cookie auth; see docs/core-api.md#function-logs). */
-      logsStreamUrl: (id: string, query?: LogQuery) => `${baseUrl}/apps/${enc(id)}/logs${logsQueryString(query, true)}`,
-    },
-    access: {
-      /** Your app sessions: browsers signed in to protected apps. */
-      sessions: () => request<{ sessions: AppSession[] }>("GET", "/access/sessions"),
-      revokeSession: (id: string) => request<{ ok: true }>("DELETE", `/access/sessions/${enc(id)}`),
-      revokeAllSessions: () => request<{ ok: true }>("DELETE", "/access/sessions"),
-      /** The org's default policy for new apps (`public` when unset). */
-      orgPolicy: () => request<{ accessPolicy: AccessPolicy }>("GET", "/org/access-policy"),
-      setOrgPolicy: (policy: AccessPolicy) =>
-        request<{ accessPolicy: AccessPolicy } & TxResult>("PUT", "/org/access-policy", policy),
-    },
-    connectors: {
-      connections: () => request<{ connections: Connection[] }>("GET", "/connectors/connections"),
-      createConnection: (body: CreateConnectionBody) =>
-        request<{ connection: Connection } & TxResult>("POST", "/connectors/connections", body),
-      /** composio connections take only `secret`. */
-      updateConnection: (id: string, body: { baseUrl?: string; auth?: ConnectionAuth; secret?: string }) =>
-        request<{ connection: Connection } & TxResult>("PATCH", `/connectors/connections/${enc(id)}`, body),
-      deleteConnection: (id: string) =>
-        request<{ ok: true } & TxResult>("DELETE", `/connectors/connections/${enc(id)}`),
-      test: (id: string, body?: { method?: "GET" | "HEAD" | "POST"; path?: string }) =>
-        request<ConnectionTestResult>("POST", `/connectors/connections/${enc(id)}/test`, body),
-      /** The app's active deployment's hoard.json bindings and whether each resolves. */
-      appStatus: (appId: string) => request<AppConnectors>("GET", `/apps/${enc(appId)}/connectors`),
-    },
-    usage: {
-      daily: (days = 30, appId?: string) =>
-        request<UsageResponse>("GET", `/usage/daily?days=${days}${appId ? `&appId=${enc(appId)}` : ""}`),
     },
     invitations: {
       get: (id: string) => request<PublicInvitation>("GET", `/invitations/${enc(id)}`),

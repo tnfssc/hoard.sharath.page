@@ -22,10 +22,6 @@ func (s *Server) Mount(routes ...Route) { s.extra = append(s.extra, routes...) }
 // PrincipalOf returns the caller resolved by the API middleware, or nil.
 func PrincipalOf(r *http.Request) *auth.Principal { return principal(r) }
 
-// Resolve re-reads the caller from r's credentials without side effects, for
-// long-lived streams that must notice a sign-out, revoked key or org switch.
-func (s *Server) Resolve(r *http.Request) (*auth.Principal, error) { return s.resolve(r.Context(), r) }
-
 // Error builds an API error with a stable code and a user-safe message.
 func Error(status int, code, message string) error { return &apiError{status, code, message} }
 

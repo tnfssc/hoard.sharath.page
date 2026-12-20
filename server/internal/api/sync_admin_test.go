@@ -33,11 +33,11 @@ func TestSyncAdminAndQuotaShapes(t *testing.T) {
 	bob.must(200, "PUT", "/me/active-org", map[string]string{"orgId": orgB})
 	bobQuota = open(bob, "org_quotas")
 
-	q := alice.must(200, "PUT", "/admin/orgs/"+orgB+"/quota", map[string]any{"maxApps": 3})
+	q := alice.must(200, "PUT", "/admin/orgs/"+orgB+"/quota", map[string]any{"storageBytes": 4096})
 	for _, s := range []*sseStream{quotas, bobQuota} {
 		ch := changes(s.upTo(txid(q)))
 		last := ch[len(ch)-1]
-		if last["key"] != orgB || last["value"].(map[string]any)["limits"].(map[string]any)["maxApps"].(float64) != 3 {
+		if last["key"] != orgB || last["value"].(map[string]any)["limits"].(map[string]any)["storageBytes"].(float64) != 4096 {
 			t.Fatalf("quota row: %v", ch)
 		}
 	}

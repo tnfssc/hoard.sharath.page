@@ -136,10 +136,7 @@ func (s *Server) resetPassword(w http.ResponseWriter, r *http.Request) error {
 		if err := store.SetPasswordHash(ctx, tx, userID, hash, now.UnixMilli()); err != nil {
 			return err
 		}
-		if err := store.DeleteUserSessions(ctx, tx, userID); err != nil {
-			return err
-		}
-		return s.revokeUser(ctx, tx, userID)
+		return store.DeleteUserSessions(ctx, tx, userID)
 	})
 	if err != nil {
 		return err

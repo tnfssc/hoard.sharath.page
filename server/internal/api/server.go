@@ -35,7 +35,6 @@ type Server struct {
 	now          func() time.Time
 	extra        []Route
 	feed         *livesync.Feed
-	revoke       []func(ctx context.Context, tx store.Tx, userID string) error
 }
 
 func New(cfg config.Config, st *store.Store) *Server {
@@ -50,12 +49,9 @@ func New(cfg config.Config, st *store.Store) *Server {
 		IsAdminEmail:  cfg.IsAdminEmail,
 		QuotaDefaults: cfg.QuotaDefaults,
 		Now:           func() time.Time { return s.now() },
-		AppURL:        cfg.AppURL,
 		FileURL:       cfg.FileURL,
 	}
-	shapes := append(livesync.CoreShapes(env), livesync.FileShapes(env)...)
-	shapes = append(shapes, livesync.AppShapes(env)...)
-	s.feed = livesync.New(st, append(shapes, livesync.ConnectorShapes()...)...)
+	s.feed = livesync.New(st, append(livesync.CoreShapes(env), livesync.FileShapes(env)...)...)
 	return s
 }
 
@@ -121,10 +117,6 @@ func (s *Server) Handler() http.Handler {
 	route("GET /sync", s.syncMux)
 	route("GET /sync/{shape}", s.sync)
 
-	// Seams for work being designed in parallel. Each will mount here:
-	//   /apps, /apps/{id}/deploy   app bundles (data plane)
-	//   /domains                   custom hostnames + TLS
-	//   /connectors                connections apps call through env.CONNECTORS
 	for _, rt := range s.extra {
 		route(rt.Pattern, rt.Handler)
 	}

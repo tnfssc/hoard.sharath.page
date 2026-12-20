@@ -42,16 +42,10 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) error {
 		chunkSize = s.cfg.Files.MaxChunkBytes
 	}
 	return okNil(w, map[string]any{
-		"signupMode":     s.cfg.SignupMode,
-		"needsBootstrap": n == 0,
-		// Sign-in offers "Forgot password" and invites are emailed only when true.
-		"mailEnabled": s.mailer.Enabled(),
-		"baseUrl":     s.cfg.BaseURL.String(),
-		// Apps, functions and connectors are parked unless ENABLE_APPS=true.
-		"appsEnabled": s.cfg.AppsEnabled,
-		// e.g. "http://{label}.{org}.hoard.localhost:3000/"; "" when app hosting
-		// is off.
-		"appUrlTemplate":     s.cfg.AppURL("{label}", "{org}"),
+		"signupMode":         s.cfg.SignupMode,
+		"needsBootstrap":     n == 0,
+		"mailEnabled":        s.mailer.Enabled(),
+		"baseUrl":            s.cfg.BaseURL.String(),
 		"filesBaseUrl":       s.cfg.FilesBaseURL(),
 		"defaultFileTtl":     s.cfg.Files.DefaultTTLSpec,
 		"maxFileTtl":         maxTTL,
@@ -257,9 +251,14 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) error {
-	if err := s.EndSession(w, r, principal(r)); err != nil {
-		return err
+	if p := principal(r); p != nil && p.SessionID != "" {
+		if _, err := s.st.Write(r.Context(), func(tx store.Tx) error {
+			return store.DeleteSession(r.Context(), tx, p.SessionID)
+		}); err != nil {
+			return err
+		}
 	}
+	s.clearCookie(w)
 	return okNil(w, map[string]any{"ok": true})
 }
 

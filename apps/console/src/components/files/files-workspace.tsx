@@ -25,7 +25,6 @@ import {
   FileIcon,
   FileText,
   Film,
-  Image as ImageIcon,
   Play,
   Search,
   Sparkles,
@@ -33,7 +32,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
@@ -45,6 +44,7 @@ import {
   matchesFilter,
   mediaKind,
   type MediaFilter,
+  type TtlOption,
 } from "@/lib/files";
 import { configQuery, hoard } from "@/lib/hoard";
 import { toastOnFailure, useActiveMembership, useLive } from "@/lib/live";
@@ -58,12 +58,11 @@ interface ActiveUpload {
   loaded: number;
   chunkIndex?: number;
   totalChunks?: number;
-  status: "uploading" | "error";
   error?: string;
   controller: AbortController;
 }
 
-const DEFAULT_TTL_SENTINEL = "__default__";
+const DEFAULT_TTL = "__default__";
 
 export function FilesWorkspace() {
   const { files: filesCol, usage: usageCol, quotas: quotasCol } = useLive();
@@ -74,7 +73,7 @@ export function FilesWorkspace() {
   const usageQ = useLiveQuery((q) => q.from({ u: usageCol }).findOne());
   const quotaQ = useLiveQuery((q) => q.from({ q: quotasCol }).findOne());
 
-  const [ttlChoice, setTtlChoice] = useState<string>(DEFAULT_TTL_SENTINEL);
+  const [ttlChoice, setTtlChoice] = useState(DEFAULT_TTL);
   const [dragging, setDragging] = useState(false);
   const [uploads, setUploads] = useState<ActiveUpload[]>([]);
   const [justUploadedId, setJustUploadedId] = useState<string | null>(null);
@@ -85,101 +84,86 @@ export function FilesWorkspace() {
   const [now, setNow] = useState(() => Date.now());
 
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const dragDepthRef = useRef(0);
-  const justUploadedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const dragDepth = useRef(0);
+  const freshTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  useEffect(() => {
     return () => {
-      clearTimeout(justUploadedTimer.current);
+      window.clearInterval(id);
+      clearTimeout(freshTimer.current);
     };
   }, []);
 
   const ttlOptions = useMemo(() => allowedTtlOptions(config), [config]);
-  const effectiveDefaultTtl = org?.defaultFileTtl || config?.defaultFileTtl || "3d";
-  const effectiveDefaultLabel = formatTtlLabel(effectiveDefaultTtl);
+  const defaultTtlLabel = formatTtlLabel(org?.defaultFileTtl || config?.defaultFileTtl || "3d");
 
   const removeUpload = useCallback((id: string) => {
     setUploads((prev) => {
-      const target = prev.find((u) => u.id === id);
-      if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+      const hit = prev.find((u) => u.id === id);
+      if (hit?.previewUrl) URL.revokeObjectURL(hit.previewUrl);
       return prev.filter((u) => u.id !== id);
     });
   }, []);
 
   const startUploads = useCallback(
     (incoming: File[]) => {
-      if (incoming.length === 0) return;
-      const ttl = ttlChoice === DEFAULT_TTL_SENTINEL ? undefined : ttlChoice;
+      const ttl = ttlChoice === DEFAULT_TTL ? undefined : ttlChoice;
       const chunkSizeBytes = config?.chunkSizeBytes ?? 50 * 1024 * 1024;
       const maxBytes = config?.maxFileUploadBytes ?? 5 * 1024 * 1024 * 1024;
 
-      const entries: { file: File; entry: ActiveUpload }[] = [];
+      const batch: { file: File; entry: ActiveUpload }[] = [];
       for (const file of incoming) {
         if (file.size > maxBytes) {
           toast.error(`${file.name} exceeds the ${formatBytes(maxBytes)} upload limit.`);
           continue;
         }
-        const localId = `up-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
         const kind = mediaKind(file.type || "");
-        const previewUrl = kind === "image" || kind === "video" ? URL.createObjectURL(file) : null;
-        entries.push({
+        batch.push({
           file,
           entry: {
-            id: localId,
+            id: `up-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
             filename: file.name || "pasted-file",
             contentType: file.type || "application/octet-stream",
-            previewUrl,
+            previewUrl: kind === "image" || kind === "video" ? URL.createObjectURL(file) : null,
             size: file.size,
             loaded: 0,
-            status: "uploading",
             controller: new AbortController(),
           },
         });
       }
-      if (entries.length === 0) return;
+      if (batch.length === 0) return;
 
-      // Smoothly glide existing cards aside as the new uploading card lands in slot #1.
-      runViewTransition(() => {
-        setUploads((prev) => [...entries.map((e) => e.entry), ...prev]);
-      });
+      runViewTransition(() => setUploads((prev) => [...batch.map((b) => b.entry), ...prev]));
 
-      for (const { file, entry } of entries) {
+      for (const { file, entry } of batch) {
         void (async () => {
           try {
             const res = await hoard.files.upload(file, {
               ttl,
               chunkSizeBytes,
               signal: entry.controller.signal,
-              onProgress: (p: UploadProgress) => {
+              onProgress: (p: UploadProgress) =>
                 setUploads((prev) =>
                   prev.map((u) =>
                     u.id === entry.id
                       ? { ...u, loaded: p.loaded, chunkIndex: p.chunkIndex, totalChunks: p.totalChunks }
                       : u,
                   ),
-                );
-              },
+                ),
             });
             await filesCol.utils.awaitTxId(res.txid);
             runViewTransition(() => {
               removeUpload(entry.id);
               setJustUploadedId(res.file.id);
             });
-            clearTimeout(justUploadedTimer.current);
-            justUploadedTimer.current = setTimeout(() => setJustUploadedId(null), 2200);
+            clearTimeout(freshTimer.current);
+            freshTimer.current = setTimeout(() => setJustUploadedId(null), 2200);
             toast.success(`Uploaded ${res.file.filename}`, {
               action: {
                 label: "Copy link",
-                onClick: () => {
-                  void navigator.clipboard.writeText(res.file.url).catch(() => {
-                    toast.error("Copy failed. Use the Copy button on the file card.");
-                  });
-                },
+                onClick: () =>
+                  void navigator.clipboard.writeText(res.file.url).catch(() => toast.error("Copy failed.")),
               },
             });
           } catch (err) {
@@ -188,7 +172,7 @@ export function FilesWorkspace() {
               return;
             }
             const msg = humanError(err, "Upload failed.");
-            setUploads((prev) => prev.map((u) => (u.id === entry.id ? { ...u, status: "error", error: msg } : u)));
+            setUploads((prev) => prev.map((u) => (u.id === entry.id ? { ...u, error: msg } : u)));
           }
         })();
       }
@@ -196,129 +180,89 @@ export function FilesWorkspace() {
     [ttlChoice, config?.chunkSizeBytes, config?.maxFileUploadBytes, filesCol, removeUpload],
   );
 
-  // Paste images/videos/files directly from clipboard anywhere on the page.
   useEffect(() => {
-    function onPaste(e: ClipboardEvent) {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-        return;
-      }
+    const onPaste = (e: ClipboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.isContentEditable)) return;
       const items = Array.from(e.clipboardData?.files ?? []);
       if (items.length === 0) return;
       e.preventDefault();
-      const named = items.map((f, idx) => {
-        if (f.name && f.name !== "image.png") return f;
-        const ext = f.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "bin";
-        const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
-        const name = items.length > 1 ? `paste-${stamp}-${idx + 1}.${ext}` : `paste-${stamp}.${ext}`;
-        return new File([f], name, { type: f.type });
-      });
-      startUploads(named);
-    }
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
+      startUploads(
+        items.map((f, i) => {
+          if (f.name && f.name !== "image.png") return f;
+          const ext = f.type.split("/")[1]?.replace(/[^a-z0-9]/gi, "") || "bin";
+          return new File([f], `paste-${stamp}${items.length > 1 ? `-${i + 1}` : ""}.${ext}`, { type: f.type });
+        }),
+      );
+    };
     window.addEventListener("paste", onPaste);
     return () => window.removeEventListener("paste", onPaste);
   }, [startUploads]);
 
-  function onDragEnter(e: DragEvent) {
+  const onDragEnter = (e: DragEvent) => {
     e.preventDefault();
-    dragDepthRef.current++;
-    if (!dragging) {
-      runViewTransition(() => setDragging(true));
-    }
-  }
-
-  function onDragOver(e: DragEvent) {
+    if (++dragDepth.current === 1) runViewTransition(() => setDragging(true));
+  };
+  const onDragLeave = (e: DragEvent) => {
     e.preventDefault();
-  }
-
-  function onDragLeave(e: DragEvent) {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) runViewTransition(() => setDragging(false));
+  };
+  const onDrop = (e: DragEvent) => {
     e.preventDefault();
-    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
-    if (dragDepthRef.current === 0) {
-      runViewTransition(() => setDragging(false));
-    }
-  }
-
-  function onDrop(e: DragEvent) {
-    e.preventDefault();
-    dragDepthRef.current = 0;
+    dragDepth.current = 0;
     setDragging(false);
-    const dropped = Array.from(e.dataTransfer.files ?? []);
-    startUploads(dropped);
-  }
+    startUploads(Array.from(e.dataTransfer.files ?? []));
+  };
 
   const allFiles = useMemo(
     () => (filesQ.data ?? []).filter((f) => f.expiresAt === null || f.expiresAt > now),
     [filesQ.data, now],
   );
-
   const counts = useMemo(() => {
     let video = 0;
     let image = 0;
-    let other = 0;
     for (const f of allFiles) {
       const k = mediaKind(f.contentType);
       if (k === "video") video++;
       else if (k === "image") image++;
-      else other++;
     }
-    return { all: allFiles.length, video, image, other };
+    return { all: allFiles.length, video, image, other: allFiles.length - video - image };
   }, [allFiles]);
-
   const visibleFiles = useMemo(
     () => allFiles.filter((f) => matchesFilter(f, filter, search)),
     [allFiles, filter, search],
   );
 
-  const activePreviewIndex = useMemo(
+  const previewIndex = useMemo(
     () => (previewId ? visibleFiles.findIndex((f) => f.id === previewId) : -1),
     [previewId, visibleFiles],
   );
-  const activePreview = activePreviewIndex >= 0 ? visibleFiles[activePreviewIndex] : null;
+  const activePreview = previewIndex >= 0 ? visibleFiles[previewIndex] : null;
 
   const openPreview = useCallback((id: string) => {
-    // Tag the source card BEFORE the view-transition snapshot so it morphs directly into the stage.
     setMorphId(id);
-    requestAnimationFrame(() => {
-      runViewTransition(() => {
-        setPreviewId(id);
-      });
-    });
+    requestAnimationFrame(() => runViewTransition(() => setPreviewId(id)));
   }, []);
 
   const closePreview = useCallback(() => {
     if (!previewId) return;
-    const closingId = previewId;
-    setMorphId(closingId);
-    runViewTransition(() => {
-      setPreviewId(null);
-    });
-    window.setTimeout(() => {
-      setMorphId((cur) => (cur === closingId ? null : cur));
-    }, 450);
+    const id = previewId;
+    setMorphId(id);
+    runViewTransition(() => setPreviewId(null));
+    window.setTimeout(() => setMorphId((cur) => (cur === id ? null : cur)), 450);
   }, [previewId]);
 
   const stepPreview = useCallback(
     (delta: number) => {
-      if (activePreviewIndex < 0 || visibleFiles.length <= 1) return;
-      const next = visibleFiles[(activePreviewIndex + delta + visibleFiles.length) % visibleFiles.length];
+      if (previewIndex < 0 || visibleFiles.length <= 1) return;
+      const next = visibleFiles[(previewIndex + delta + visibleFiles.length) % visibleFiles.length];
       if (!next) return;
       setMorphId(next.id);
-      runViewTransition(() => {
-        setPreviewId(next.id);
-      });
+      runViewTransition(() => setPreviewId(next.id));
     },
-    [activePreviewIndex, visibleFiles],
-  );
-
-  const handleFilterChange = useCallback(
-    (next: MediaFilter) => {
-      if (next === filter) return;
-      runViewTransition(() => {
-        setFilter(next);
-      });
-    },
-    [filter],
+    [previewIndex, visibleFiles],
   );
 
   const handleDelete = useCallback(
@@ -327,9 +271,7 @@ export function FilesWorkspace() {
         setPreviewId(null);
         setMorphId(null);
       }
-      runViewTransition(() => {
-        toastOnFailure(filesCol.delete(id), "Could not delete file.");
-      });
+      runViewTransition(() => toastOnFailure(filesCol.delete(id), "Could not delete file."));
     },
     [filesCol, previewId],
   );
@@ -338,7 +280,7 @@ export function FilesWorkspace() {
   const limitBytes = quotaQ.data?.limits.storageBytes ?? 0;
   const pct = limitBytes > 0 ? percentUsed(usedBytes, limitBytes) : 0;
   const hasItems = allFiles.length > 0 || uploads.length > 0;
-  const compactDropzone = hasItems && !dragging;
+  const compact = hasItems && !dragging;
 
   return (
     <>
@@ -346,11 +288,10 @@ export function FilesWorkspace() {
         inert={Boolean(activePreview) || undefined}
         className="flex flex-col gap-6"
         onDragEnter={onDragEnter}
-        onDragOver={onDragOver}
+        onDragOver={(e) => e.preventDefault()}
         onDragLeave={onDragLeave}
         onDrop={onDrop}
       >
-        {/* Clean header with live storage meter — no duplicate upload button */}
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
@@ -387,7 +328,6 @@ export function FilesWorkspace() {
           ) : null}
         </header>
 
-        {/* Hidden multi-file picker */}
         <input
           ref={fileInputRef}
           type="file"
@@ -402,7 +342,7 @@ export function FilesWorkspace() {
           }}
         />
 
-        {/* Adaptive Playful Dropzone: expands on empty/drag, compacts neatly once files live below */}
+        {/* Adaptive Dropzone */}
         <div
           data-dragging={dragging ? "true" : "false"}
           style={{ viewTransitionName: "upload-dock" }}
@@ -410,12 +350,12 @@ export function FilesWorkspace() {
             "dropzone-surface relative overflow-hidden rounded-2xl border border-dashed transition-[border-color,padding,transform,box-shadow] duration-[var(--dur-base)] ease-[var(--ease)]",
             dragging
               ? "scale-[1.008] border-primary py-12"
-              : compactDropzone
+              : compact
                 ? "border-border/90 px-5 py-4 hover:border-primary/45"
                 : "border-border/90 px-6 py-12 hover:border-primary/45",
           )}
         >
-          {compactDropzone ? (
+          {compact ? (
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex min-w-0 items-center gap-3">
                 <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary/15 text-primary">
@@ -430,10 +370,10 @@ export function FilesWorkspace() {
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <ExpirySelect
+                <UploadExpiryPicker
                   value={ttlChoice}
                   onChange={setTtlChoice}
-                  defaultLabel={effectiveDefaultLabel}
+                  defaultLabel={defaultTtlLabel}
                   options={ttlOptions}
                 />
                 <Button
@@ -479,10 +419,10 @@ export function FilesWorkspace() {
                   <Upload />
                   Choose files
                 </Button>
-                <ExpirySelect
+                <UploadExpiryPicker
                   value={ttlChoice}
                   onChange={setTtlChoice}
-                  defaultLabel={effectiveDefaultLabel}
+                  defaultLabel={defaultTtlLabel}
                   options={ttlOptions}
                 />
               </div>
@@ -490,7 +430,7 @@ export function FilesWorkspace() {
           )}
         </div>
 
-        {/* Filter Pills (with gliding active pill) + Search */}
+        {/* Filter Pills + Search */}
         {allFiles.length > 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div
@@ -511,8 +451,8 @@ export function FilesWorkspace() {
                   <button
                     key={key}
                     type="button"
-                    onClick={() => handleFilterChange(key)}
                     aria-pressed={active}
+                    onClick={() => key !== filter && runViewTransition(() => setFilter(key))}
                     className={cn(
                       "relative inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50",
                       active ? "text-primary-foreground" : "text-muted-foreground hover:text-foreground",
@@ -538,7 +478,6 @@ export function FilesWorkspace() {
                 );
               })}
             </div>
-
             <div className="relative min-w-52 flex-1 sm:max-w-xs">
               <Search
                 className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
@@ -556,7 +495,7 @@ export function FilesWorkspace() {
           </div>
         ) : null}
 
-        {/* Unified Live Media Grid (in-flight uploads sit seamlessly in the same grid!) */}
+        {/* Unified Live Grid */}
         {filesQ.isLoadingError ? (
           <Alert variant="destructive">
             <CircleAlert />
@@ -593,10 +532,7 @@ export function FilesWorkspace() {
               <UploadingCard
                 key={u.id}
                 upload={u}
-                onCancel={() => {
-                  if (u.status === "uploading") u.controller.abort();
-                  else runViewTransition(() => removeUpload(u.id));
-                }}
+                onCancel={() => (u.error ? runViewTransition(() => removeUpload(u.id)) : u.controller.abort())}
               />
             ))}
             {visibleFiles.map((file) => (
@@ -613,14 +549,13 @@ export function FilesWorkspace() {
             ))}
           </div>
         )}
-
-        {/* Cinema Full-Stage Preview with Shared-Element Morph */}
       </div>
+
       {activePreview
         ? createPortal(
             <CinemaPreviewStage
               file={activePreview}
-              index={activePreviewIndex}
+              index={previewIndex}
               total={visibleFiles.length}
               ttlOptions={ttlOptions}
               onClose={closePreview}
@@ -635,19 +570,19 @@ export function FilesWorkspace() {
   );
 }
 
-function ExpirySelect({
+function UploadExpiryPicker({
   value,
   onChange,
   defaultLabel,
   options,
 }: {
   value: string;
-  onChange: (next: string) => void;
+  onChange: (v: string) => void;
   defaultLabel: string;
-  options: ReturnType<typeof allowedTtlOptions>;
+  options: TtlOption[];
 }) {
   return (
-    <div className="flex items-center gap-1.5 rounded-full border bg-card/90 pl-3 pr-1 py-0.5">
+    <div className="flex items-center gap-1.5 rounded-full border bg-card/90 py-0.5 pr-1 pl-3">
       <Clock className="size-3.5 text-primary" aria-hidden="true" />
       <Select value={value} onValueChange={onChange}>
         <SelectTrigger
@@ -658,7 +593,7 @@ function ExpirySelect({
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
-          <SelectItem value={DEFAULT_TTL_SENTINEL}>Default ({defaultLabel})</SelectItem>
+          <SelectItem value={DEFAULT_TTL}>Default ({defaultLabel})</SelectItem>
           {options.map((opt) => (
             <SelectItem key={opt.value} value={opt.value}>
               {opt.label}
@@ -670,6 +605,64 @@ function ExpirySelect({
   );
 }
 
+function FileExpiryMenu({
+  file,
+  options,
+  variant,
+}: {
+  file: FileItem;
+  options: TtlOption[];
+  variant: "inline" | "pill";
+}) {
+  const { files: filesCol } = useLive();
+  const update = useMutation({
+    mutationFn: async (ttl: string) => {
+      const res = await hoard.files.updateExpiry(file.id, ttl);
+      await filesCol.utils.awaitTxId(res.txid);
+    },
+    onSuccess: () => toast.success("Expiry updated."),
+    onError: (err) => toast.error(humanError(err, "Could not update expiry.")),
+  });
+
+  return (
+    <Select value="" disabled={update.isPending} onValueChange={(ttl) => update.mutate(ttl)}>
+      <SelectTrigger
+        size="sm"
+        aria-label={
+          variant === "pill" ? "Change expiry" : `Expiry for ${file.filename}: ${expiryLabel(file.expiresAt)}`
+        }
+        className={
+          variant === "pill"
+            ? "h-8 w-36 rounded-full"
+            : "h-5 gap-1 border-0 bg-transparent p-0 text-xs text-muted-foreground shadow-none hover:text-primary focus-visible:ring-0"
+        }
+      >
+        {variant === "pill" ? (
+          <SelectValue placeholder="Change expiry" />
+        ) : (
+          <span className={file.expiresAt === null ? "text-primary/90" : undefined}>{expiryLabel(file.expiresAt)}</span>
+        )}
+      </SelectTrigger>
+      <SelectContent>
+        {options.map((opt) => (
+          <SelectItem key={opt.value} value={opt.value}>
+            {opt.label}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function FileFallbackGlyph({ contentType, className }: { contentType: string; className?: string }) {
+  const kind = mediaKind(contentType);
+  if (kind === "audio") return <FileAudio className={className} aria-hidden="true" />;
+  if (contentType.startsWith("text/") || contentType === "application/pdf") {
+    return <FileText className={className} aria-hidden="true" />;
+  }
+  return <FileIcon className={className} aria-hidden="true" />;
+}
+
 function UploadingCard({ upload: u, onCancel }: { upload: ActiveUpload; onCancel: () => void }) {
   const kind = mediaKind(u.contentType);
   const percent = u.size > 0 ? Math.min(100, Math.round((u.loaded / u.size) * 100)) : 100;
@@ -679,7 +672,7 @@ function UploadingCard({ upload: u, onCancel }: { upload: ActiveUpload; onCancel
       style={{ viewTransitionName: `file-card-${u.id}` }}
       className={cn(
         "relative flex flex-col overflow-hidden rounded-2xl border bg-card",
-        u.status === "error" ? "border-destructive/60" : "border-primary/45",
+        u.error ? "border-destructive/60" : "border-primary/45",
       )}
     >
       <div className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-muted">
@@ -694,9 +687,8 @@ function UploadingCard({ upload: u, onCancel }: { upload: ActiveUpload; onCancel
             className="size-full object-cover opacity-55"
           />
         ) : null}
-
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-background/60 p-4 backdrop-blur-xs">
-          {u.status === "error" ? (
+          {u.error ? (
             <>
               <CircleAlert className="size-6 text-destructive" aria-hidden="true" />
               <p className="line-clamp-2 text-center text-xs text-destructive">{u.error}</p>
@@ -720,17 +712,16 @@ function UploadingCard({ upload: u, onCancel }: { upload: ActiveUpload; onCancel
           )}
         </div>
       </div>
-
       <div className="flex items-center justify-between gap-2 p-3.5">
         <div className="min-w-0">
           <div className="truncate text-sm font-medium">{u.filename}</div>
-          <div className="text-xs text-muted-foreground">{u.status === "error" ? "Upload failed" : "Uploading…"}</div>
+          <div className="text-xs text-muted-foreground">{u.error ? "Upload failed" : "Uploading…"}</div>
         </div>
         <Button
           type="button"
           variant="ghost"
           size="icon-sm"
-          aria-label={u.status === "error" ? `Dismiss ${u.filename}` : `Cancel ${u.filename}`}
+          aria-label={u.error ? `Dismiss ${u.filename}` : `Cancel ${u.filename}`}
           onClick={onCancel}
         >
           <X className="size-4" />
@@ -753,31 +744,15 @@ function FileCard({
   isFresh: boolean;
   isMorphTarget: boolean;
   isHiddenBehindStage: boolean;
-  ttlOptions: ReturnType<typeof allowedTtlOptions>;
+  ttlOptions: TtlOption[];
   onPreview: () => void;
   onDelete: () => void;
 }) {
   const kind = mediaKind(file.contentType);
-  const ext = fileExtension(file.filename);
-  const { files: filesCol } = useLive();
-
-  const updateExpiry = useMutation({
-    mutationFn: async (ttl: string) => {
-      const res = await hoard.files.update(file.id, { ttl });
-      await filesCol.utils.awaitTxId(res.txid);
-      return res;
-    },
-    onSuccess: () => toast.success("Expiry updated."),
-    onError: (err) => toast.error(humanError(err, "Could not update expiry.")),
-  });
-
-  const cardStyle: CSSProperties = isMorphTarget ? {} : { viewTransitionName: `file-card-${file.id}` };
-
-  const mediaStyle: CSSProperties = isMorphTarget ? { viewTransitionName: "active-file-media" } : {};
 
   return (
     <article
-      style={cardStyle}
+      style={isMorphTarget ? undefined : { viewTransitionName: `file-card-${file.id}` }}
       className={cn(
         "group flex flex-col overflow-hidden rounded-2xl border bg-card transition-[border-color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease)] hover:-translate-y-0.5 hover:border-primary/40",
         isFresh && "animate-success-pop border-success/60 ring-2 ring-success/25",
@@ -788,7 +763,7 @@ function FileCard({
         type="button"
         onClick={onPreview}
         aria-label={`Preview ${file.filename}`}
-        style={mediaStyle}
+        style={isMorphTarget ? { viewTransitionName: "active-file-media" } : undefined}
         className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-muted text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       >
         {kind === "image" ? (
@@ -807,28 +782,17 @@ function FileCard({
           </>
         ) : (
           <div className="flex flex-col items-center gap-2">
-            {kind === "audio" ? (
-              <FileAudio className="size-8 text-primary/85" aria-hidden="true" />
-            ) : file.contentType.startsWith("text/") || file.contentType === "application/pdf" ? (
-              <FileText className="size-8 text-primary/85" aria-hidden="true" />
-            ) : (
-              <FileIcon className="size-8 text-primary/85" aria-hidden="true" />
-            )}
+            <FileFallbackGlyph contentType={file.contentType} className="size-8 text-primary/85" />
             <Badge variant="secondary" className="rounded-full font-mono text-[11px]">
-              {ext}
+              {fileExtension(file.filename)}
             </Badge>
           </div>
         )}
 
-        {/* Corner media type + fresh badge */}
         <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
-          {kind === "video" ? (
+          {kind === "video" || kind === "image" ? (
             <span className="rounded-full bg-background/80 px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-foreground backdrop-blur-xs">
-              Video
-            </span>
-          ) : kind === "image" ? (
-            <span className="rounded-full bg-background/80 px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-foreground backdrop-blur-xs">
-              Photo
+              {kind === "video" ? "Video" : "Photo"}
             </span>
           ) : null}
           {isFresh ? (
@@ -858,24 +822,7 @@ function FileCard({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span>{relativeTime(file.createdAt)}</span>
             <span aria-hidden="true">·</span>
-            <Select value="" disabled={updateExpiry.isPending} onValueChange={(ttl) => updateExpiry.mutate(ttl)}>
-              <SelectTrigger
-                size="sm"
-                aria-label={`Expiry for ${file.filename}: ${expiryLabel(file.expiresAt)}`}
-                className="h-5 gap-1 border-0 bg-transparent p-0 text-xs text-muted-foreground shadow-none hover:text-primary focus-visible:ring-0"
-              >
-                <span className={file.expiresAt === null ? "text-primary/90" : undefined}>
-                  {expiryLabel(file.expiresAt)}
-                </span>
-              </SelectTrigger>
-              <SelectContent>
-                {ttlOptions.map((opt) => (
-                  <SelectItem key={opt.value} value={opt.value}>
-                    Set: {opt.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            <FileExpiryMenu file={file} options={ttlOptions} variant="inline" />
           </div>
         </div>
 
@@ -893,10 +840,6 @@ function FileCard({
   );
 }
 
-/**
- * Two-step inline delete pill: morphs in-place right under the user's cursor
- * instead of popping a disconnected full-screen confirmation modal.
- */
 function InlineDeleteButton({ filename, onConfirm }: { filename: string; onConfirm: () => void }) {
   const [armed, setArmed] = useState(false);
 
@@ -948,11 +891,6 @@ function InlineDeleteButton({ filename, onConfirm }: { filename: string; onConfi
   );
 }
 
-/**
- * Cinema-black preview stage with shared-element View Transition morphing from
- * the clicked card's media surface straight to center stage and back, plus
- * keyboard arrow gliding between files.
- */
 function CinemaPreviewStage({
   file,
   index,
@@ -966,29 +904,18 @@ function CinemaPreviewStage({
   file: FileItem;
   index: number;
   total: number;
-  ttlOptions: ReturnType<typeof allowedTtlOptions>;
+  ttlOptions: TtlOption[];
   onClose: () => void;
   onPrev: () => void;
   onNext: () => void;
   onDelete: () => void;
 }) {
-  const { files: filesCol } = useLive();
-  const updateExpiry = useMutation({
-    mutationFn: async (ttl: string) => {
-      const res = await hoard.files.update(file.id, { ttl });
-      await filesCol.utils.awaitTxId(res.txid);
-      return res;
-    },
-    onSuccess: () => toast.success("Expiry updated."),
-    onError: (err) => toast.error(humanError(err, "Could not update expiry.")),
-  });
-
   useEffect(() => {
-    function onKeyDown(e: KeyboardEvent) {
+    const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
       else if (e.key === "ArrowLeft") onPrev();
       else if (e.key === "ArrowRight") onNext();
-    }
+    };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, onPrev, onNext]);
@@ -1004,10 +931,8 @@ function CinemaPreviewStage({
       style={{ viewTransitionName: "preview-backdrop" }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-between bg-background/92 p-4 backdrop-blur-md sm:p-6"
     >
-      {/* Clickable backdrop area */}
       <div aria-hidden="true" onClick={onClose} className="absolute inset-0 cursor-default bg-transparent" />
 
-      {/* Top bar */}
       <div className="relative z-10 flex w-full max-w-5xl items-center justify-between gap-4">
         <div className="min-w-0">
           <h2 className="truncate text-base font-semibold tracking-tight">{file.filename}</h2>
@@ -1028,7 +953,6 @@ function CinemaPreviewStage({
         </Button>
       </div>
 
-      {/* Center media stage (shared element morph target!) */}
       <div className="relative z-10 my-4 flex min-h-0 w-full max-w-5xl flex-1 items-center justify-center gap-3">
         {total > 1 ? (
           <Button
@@ -1062,11 +986,7 @@ function CinemaPreviewStage({
             </div>
           ) : (
             <div className="flex flex-col items-center gap-3 p-14 text-center text-muted-foreground">
-              {file.contentType.startsWith("image/") ? (
-                <ImageIcon className="size-12 text-primary" aria-hidden="true" />
-              ) : (
-                <FileIcon className="size-12 text-primary" aria-hidden="true" />
-              )}
+              <FileFallbackGlyph contentType={file.contentType} className="size-12 text-primary" />
               <p className="text-sm">Open or download to view this file.</p>
             </div>
           )}
@@ -1086,7 +1006,6 @@ function CinemaPreviewStage({
         ) : null}
       </div>
 
-      {/* Floating bottom action dock */}
       <div className="relative z-10 flex w-full max-w-3xl flex-wrap items-center justify-between gap-2 rounded-2xl border bg-card/95 p-2.5 shadow-xl backdrop-blur-md">
         <div className="flex flex-wrap items-center gap-1.5">
           <CopyButton text={file.url} label="Copy link" variant="default" className="rounded-full font-semibold" />
@@ -1103,20 +1022,8 @@ function CinemaPreviewStage({
             </a>
           </Button>
         </div>
-
         <div className="flex items-center gap-2">
-          <Select value="" disabled={updateExpiry.isPending} onValueChange={(ttl) => updateExpiry.mutate(ttl)}>
-            <SelectTrigger size="sm" className="h-8 w-36 rounded-full" aria-label="Change expiry">
-              <SelectValue placeholder="Change expiry" />
-            </SelectTrigger>
-            <SelectContent>
-              {ttlOptions.map((opt) => (
-                <SelectItem key={opt.value} value={opt.value}>
-                  {opt.label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <FileExpiryMenu file={file} options={ttlOptions} variant="pill" />
           <InlineDeleteButton filename={file.filename} onConfirm={onDelete} />
         </div>
       </div>

@@ -3,7 +3,6 @@ package files
 import (
 	"errors"
 	"fmt"
-	"io"
 	"mime"
 	"net"
 	"net/http"
@@ -156,12 +155,4 @@ func isViewableSandboxed(ct string) bool {
 		return true
 	}
 	return false
-}
-
-// WritePlainNotFound writes a simple 404 for unknown hosts/paths on dedicated files domains.
-func WritePlainNotFound(w http.ResponseWriter) {
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.WriteHeader(http.StatusNotFound)
-	_, _ = io.WriteString(w, "Not found.\n")
 }

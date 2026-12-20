@@ -1,9 +1,7 @@
-// Package files implements standalone per-org file hosting (direct and chunked
-// uploads, configurable TTL expiry, storage quota enforcement, and safe public
-// /f/{id}/{filename} serving).
 package files
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -31,12 +29,8 @@ const (
 	idLength   = 10
 )
 
-var (
-	// ErrTooLarge marks an upload or chunk exceeding its configured byte cap.
-	ErrTooLarge = errors.New("upload too large")
-	// ErrInvalid marks a user-fixable validation error.
-	ErrInvalid = errors.New("invalid request")
-)
+// ErrTooLarge marks an upload or chunk exceeding its configured byte cap.
+var ErrTooLarge = errors.New("upload too large")
 
 // UserError carries a safe API error code and human message.
 type UserError struct {
@@ -60,27 +54,21 @@ type Service struct {
 	now      func() time.Time
 }
 
-// NewService prepares DATA_DIR/files directories and returns a ready Service.
 func NewService(st *store.Store, root string, cfg config.Files, defaults quota.Limits, urlFor func(id, filename string) string) (*Service, error) {
 	for _, sub := range []string{"blobs", "tmp", "uploads"} {
 		if err := os.MkdirAll(filepath.Join(root, sub), 0o750); err != nil {
 			return nil, err
 		}
 	}
-	return &Service{
-		st:       st,
-		root:     root,
-		cfg:      cfg,
-		defaults: defaults,
-		urlFor:   urlFor,
-		now:      time.Now,
-	}, nil
+	return &Service{st: st, root: root, cfg: cfg, defaults: defaults, urlFor: urlFor, now: time.Now}, nil
 }
 
 func (s *Service) blobPath(id string) string  { return filepath.Join(s.root, "blobs", id) }
 func (s *Service) tmpDir() string             { return filepath.Join(s.root, "tmp") }
 func (s *Service) uploadsDir() string         { return filepath.Join(s.root, "uploads") }
 func (s *Service) uploadDir(id string) string { return filepath.Join(s.root, "uploads", id) }
+func (s *Service) Config() config.Files       { return s.cfg }
+
 func (s *Service) decorate(f *File) *File {
 	if f != nil && s.urlFor != nil {
 		f.URL = s.urlFor(f.ID, f.Filename)
@@ -88,23 +76,17 @@ func (s *Service) decorate(f *File) *File {
 	return f
 }
 
-// Config returns the active file configuration.
-func (s *Service) Config() config.Files { return s.cfg }
-
-// RandomID generates a 10-character base62 unguessable identifier (~59.5 bits).
 func RandomID() string {
 	b := make([]byte, idLength)
 	if _, err := rand.Read(b); err != nil {
 		panic(err)
 	}
-	out := make([]byte, idLength)
-	for i := range out {
-		out[i] = idAlphabet[int(b[i])%len(idAlphabet)]
+	for i := range b {
+		b[i] = idAlphabet[int(b[i])%len(idAlphabet)]
 	}
-	return string(out)
+	return string(b)
 }
 
-// ValidID reports whether id has the shape produced by RandomID (alphanumeric, 6..32 chars).
 func ValidID(id string) bool {
 	if len(id) < 6 || len(id) > 32 {
 		return false
@@ -118,23 +100,21 @@ func ValidID(id string) bool {
 	return true
 }
 
-// CleanFilename sanitizes an arbitrary filename into a safe single path segment.
 func CleanFilename(raw string) string {
-	s := strings.ReplaceAll(raw, "\\", "/")
-	s = path.Base(strings.TrimSpace(s))
+	s := path.Base(strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/")))
 	if s == "." || s == ".." || s == "/" || s == "" {
 		return "file"
 	}
 	var b strings.Builder
 	for _, r := range s {
-		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' || r == '"' || r == '\r' || r == '\n' {
+		if r < 0x20 || r == 0x7f || r == '/' || r == '\\' || r == '"' {
 			continue
 		}
 		if unicode.IsSpace(r) {
 			b.WriteByte(' ')
-			continue
+		} else {
+			b.WriteRune(r)
 		}
-		b.WriteRune(r)
 	}
 	clean := strings.TrimSpace(strings.TrimLeft(b.String(), "."))
 	if clean == "" {
@@ -142,19 +122,15 @@ func CleanFilename(raw string) string {
 	}
 	runes := []rune(clean)
 	if len(runes) > 180 {
-		ext := path.Ext(clean)
-		extRunes := []rune(ext)
-		if len(extRunes) > 0 && len(extRunes) <= 24 {
-			clean = string(runes[:180-len(extRunes)]) + ext
-		} else {
-			clean = string(runes[:180])
+		ext := []rune(path.Ext(clean))
+		if len(ext) > 0 && len(ext) <= 24 {
+			return string(runes[:180-len(ext)]) + string(ext)
 		}
+		return string(runes[:180])
 	}
 	return clean
 }
 
-// ValidateTTL checks a TTL string against server policy and returns the
-// normalized spec ("never", "3d", "24h", ...) and duration (0 for never).
 func (s *Service) ValidateTTL(raw string) (time.Duration, string, error) {
 	dur, never, err := config.ParseTTL(raw)
 	if err != nil {
@@ -175,28 +151,21 @@ func (s *Service) ValidateTTL(raw string) (time.Duration, string, error) {
 	return dur, config.FormatTTL(dur), nil
 }
 
-// resolveExpiry computes expires_at (unix ms, or nil for never) from an
-// optional per-upload ttl, falling back to the org's default, then server default.
 func (s *Service) resolveExpiry(ctx context.Context, q store.Q, orgID, requestedTTL string, now time.Time) (*int64, error) {
 	if strings.TrimSpace(requestedTTL) != "" {
 		dur, _, err := s.ValidateTTL(requestedTTL)
-		if err != nil {
+		if err != nil || dur == 0 {
 			return nil, err
-		}
-		if dur == 0 {
-			return nil, nil
 		}
 		exp := now.Add(dur).UnixMilli()
 		return &exp, nil
 	}
-	// Check org-level default override.
 	if org, err := store.OrgByID(ctx, q, orgID); err == nil && strings.TrimSpace(org.DefaultFileTTL) != "" {
 		if dur, never, perr := config.ParseTTL(org.DefaultFileTTL); perr == nil {
-			if never {
-				if s.cfg.AllowNeverExpire {
-					return nil, nil
-				}
-			} else {
+			if never && s.cfg.AllowNeverExpire {
+				return nil, nil
+			}
+			if !never {
 				if s.cfg.MaxTTL > 0 && dur > s.cfg.MaxTTL {
 					dur = s.cfg.MaxTTL
 				}
@@ -221,23 +190,17 @@ func (s *Service) checkQuota(ctx context.Context, q store.Q, orgID string, addin
 	if err != nil {
 		return err
 	}
-	limits := quota.Effective(o, s.defaults)
-	return quota.CheckAdd(u, limits, quota.Storage, adding)
+	return quota.CheckAdd(u, quota.Effective(o, s.defaults), quota.Storage, adding)
 }
 
-// List returns active (unexpired) files in orgID, newest first.
 func (s *Service) List(ctx context.Context, orgID string) ([]*File, error) {
 	list, err := listOrgFiles(ctx, s.st.DB(), orgID, s.now().UnixMilli())
-	if err != nil {
-		return nil, err
-	}
 	for _, f := range list {
 		s.decorate(f)
 	}
-	return list, nil
+	return list, err
 }
 
-// GetPublic returns a file for public serving if it exists and has not expired.
 func (s *Service) GetPublic(ctx context.Context, id string) (*File, string, error) {
 	if !ValidID(id) {
 		return nil, "", store.ErrNotFound
@@ -252,8 +215,6 @@ func (s *Service) GetPublic(ctx context.Context, id string) (*File, string, erro
 	return s.decorate(f), s.blobPath(f.ID), nil
 }
 
-// Upload streams body to disk, validates size/TTL/quota, commits the file row,
-// and returns the saved file plus change-log txid.
 func (s *Service) Upload(ctx context.Context, orgID, userID, filename, declaredCT, ttlSpec string, body io.Reader, maxBytes int64) (*File, int64, error) {
 	cleanName := CleanFilename(filename)
 	now := s.now()
@@ -264,17 +225,27 @@ func (s *Service) Upload(ctx context.Context, orgID, userID, filename, declaredC
 	if maxBytes <= 0 || maxBytes > s.cfg.MaxUploadBytes {
 		maxBytes = s.cfg.MaxUploadBytes
 	}
-
-	tmpPath, size, sum, head, err := s.spoolFile(body, maxBytes)
+	tmpPath, size, sum, head, err := s.spoolReader(body, maxBytes)
 	if err != nil {
 		return nil, 0, err
 	}
-	ct := DetectContentType(cleanName, declaredCT, head)
-	return s.commitStaged(ctx, orgID, userID, cleanName, ct, size, sum, exp, tmpPath, now)
+	return s.commitStaged(ctx, orgID, userID, cleanName, DetectContentType(cleanName, declaredCT, head), size, sum, exp, tmpPath, now)
 }
 
-func (s *Service) spoolFile(body io.Reader, maxBytes int64) (tmpPath string, size int64, sum string, head []byte, err error) {
-	tmp, err := os.CreateTemp(s.tmpDir(), "upload-*")
+// headCapture retains the first 512 bytes written to it for MIME sniffing.
+type headCapture struct{ buf bytes.Buffer }
+
+func (h *headCapture) Write(p []byte) (int, error) {
+	if rem := 512 - h.buf.Len(); rem > 0 {
+		h.buf.Write(p[:min(len(p), rem)])
+	}
+	return len(p), nil
+}
+
+// spoolReader streams r to a temp file while hashing and capturing the first
+// 512 bytes for sniffing. Shared by direct uploads and chunk assembly.
+func (s *Service) spoolReader(r io.Reader, maxBytes int64) (tmpPath string, size int64, sum string, head []byte, err error) {
+	tmp, err := os.CreateTemp(s.tmpDir(), "blob-*")
 	if err != nil {
 		return "", 0, "", nil, err
 	}
@@ -286,46 +257,24 @@ func (s *Service) spoolFile(body io.Reader, maxBytes int64) (tmpPath string, siz
 		}
 	}()
 
-	h := sha256.New()
-	var sniffBuf [512]byte
-	sniffN := 0
-	buf := make([]byte, 64*1024)
-	limited := io.LimitReader(body, maxBytes+1)
-	for {
-		n, rerr := limited.Read(buf)
-		if n > 0 {
-			if sniffN < len(sniffBuf) {
-				cp := copy(sniffBuf[sniffN:], buf[:n])
-				sniffN += cp
-			}
-			size += int64(n)
-			if size > maxBytes {
-				_ = tmp.Close()
-				return "", 0, "", nil, ErrTooLarge
-			}
-			if _, werr := tmp.Write(buf[:n]); werr != nil {
-				_ = tmp.Close()
-				return "", 0, "", nil, werr
-			}
-			_, _ = h.Write(buf[:n])
-		}
-		if rerr == io.EOF {
-			break
-		}
-		if rerr != nil {
-			_ = tmp.Close()
-			var mbe *http.MaxBytesError
-			if errors.As(rerr, &mbe) {
-				return "", 0, "", nil, ErrTooLarge
-			}
-			return "", 0, "", nil, rerr
-		}
+	hasher := sha256.New()
+	var hc headCapture
+	n, err := io.Copy(io.MultiWriter(tmp, hasher, &hc), io.LimitReader(r, maxBytes+1))
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
 	}
-	if err := tmp.Close(); err != nil {
+	if err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			return "", 0, "", nil, ErrTooLarge
+		}
 		return "", 0, "", nil, err
 	}
+	if n > maxBytes {
+		return "", 0, "", nil, ErrTooLarge
+	}
 	cleanup = false
-	return tmpPath, size, hex.EncodeToString(h.Sum(nil)), sniffBuf[:sniffN], nil
+	return tmpPath, n, hex.EncodeToString(hasher.Sum(nil)), hc.buf.Bytes(), nil
 }
 
 func (s *Service) commitStaged(ctx context.Context, orgID, userID, filename, contentType string, size int64, sum string, expiresAt *int64, stagedPath string, now time.Time) (*File, int64, error) {
@@ -337,16 +286,8 @@ func (s *Service) commitStaged(ctx context.Context, orgID, userID, filename, con
 	}
 	nowMs := now.UnixMilli()
 	rec := &File{
-		ID:          id,
-		OrgID:       orgID,
-		UploadedBy:  userID,
-		Filename:    filename,
-		ContentType: contentType,
-		Size:        size,
-		SHA256:      sum,
-		ExpiresAt:   expiresAt,
-		CreatedAt:   nowMs,
-		UpdatedAt:   nowMs,
+		ID: id, OrgID: orgID, UploadedBy: userID, Filename: filename, ContentType: contentType,
+		Size: size, SHA256: sum, ExpiresAt: expiresAt, CreatedAt: nowMs, UpdatedAt: nowMs,
 	}
 	var loaded *File
 	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
@@ -370,8 +311,7 @@ func (s *Service) commitStaged(ctx context.Context, orgID, userID, filename, con
 	return s.decorate(loaded), txid, nil
 }
 
-// Update edits a file's display filename and/or expiry.
-func (s *Service) Update(ctx context.Context, orgID, id string, filename *string, ttl *string) (*File, int64, error) {
+func (s *Service) UpdateExpiry(ctx context.Context, orgID, id, ttl string) (*File, int64, error) {
 	now := s.now()
 	nowMs := now.UnixMilli()
 	var updated *File
@@ -383,19 +323,11 @@ func (s *Service) Update(ctx context.Context, orgID, id string, filename *string
 		if cur.ExpiresAt != nil && *cur.ExpiresAt <= nowMs {
 			return store.ErrNotFound
 		}
-		nextName := cur.Filename
-		if filename != nil {
-			nextName = CleanFilename(*filename)
+		exp, err := s.resolveExpiry(ctx, tx, orgID, ttl, now)
+		if err != nil {
+			return err
 		}
-		nextExp := cur.ExpiresAt
-		if ttl != nil {
-			exp, err := s.resolveExpiry(ctx, tx, orgID, *ttl, now)
-			if err != nil {
-				return err
-			}
-			nextExp = exp
-		}
-		if err := updateFileRow(ctx, tx, orgID, id, nextName, nextExp, nowMs); err != nil {
+		if err := updateFileExpiry(ctx, tx, orgID, id, exp, nowMs); err != nil {
 			return err
 		}
 		updated, err = fileInOrg(ctx, tx, orgID, id)
@@ -407,7 +339,6 @@ func (s *Service) Update(ctx context.Context, orgID, id string, filename *string
 	return s.decorate(updated), txid, nil
 }
 
-// Delete permanently removes a file from orgID and releases its storage quota.
 func (s *Service) Delete(ctx context.Context, orgID, id string) (int64, error) {
 	nowMs := s.now().UnixMilli()
 	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
@@ -423,7 +354,6 @@ func (s *Service) Delete(ctx context.Context, orgID, id string) (int64, error) {
 	return txid, nil
 }
 
-// SetOrgDefaultTTL updates an org's default TTL override ("" inherits server default).
 func (s *Service) SetOrgDefaultTTL(ctx context.Context, orgID, rawTTL string) (string, int64, error) {
 	spec := strings.TrimSpace(rawTTL)
 	if spec != "" {
@@ -433,28 +363,22 @@ func (s *Service) SetOrgDefaultTTL(ctx context.Context, orgID, rawTTL string) (s
 		}
 		spec = normalized
 	}
-	nowMs := s.now().UnixMilli()
 	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
-		return store.SetOrgDefaultFileTTL(ctx, tx, orgID, spec, nowMs)
+		return store.SetOrgDefaultFileTTL(ctx, tx, orgID, spec, s.now().UnixMilli())
 	})
-	if err != nil {
-		return "", 0, err
-	}
-	return spec, txid, nil
+	return spec, txid, err
 }
 
-// Sweep deletes expired files (updating storage quotas) and stale chunked upload sessions.
 func (s *Service) Sweep(ctx context.Context) int {
 	now := s.now()
 	nowMs := now.UnixMilli()
 	removed := 0
 	for {
 		expired, err := listExpiredFiles(ctx, s.st.DB(), nowMs, 200)
-		if err != nil {
-			slog.Warn("files sweep list", "err", err)
-			break
-		}
-		if len(expired) == 0 {
+		if err != nil || len(expired) == 0 {
+			if err != nil {
+				slog.Warn("files sweep list", "err", err)
+			}
 			break
 		}
 		orgs := map[string]bool{}
@@ -488,12 +412,8 @@ func (s *Service) Sweep(ctx context.Context) int {
 	return removed
 }
 
-// Run sweeps expired files and abandoned upload sessions until ctx ends.
 func (s *Service) Run(ctx context.Context) {
-	interval := s.cfg.SweepInterval
-	if interval <= 0 {
-		interval = time.Minute
-	}
+	interval := max(s.cfg.SweepInterval, time.Second)
 	s.Sweep(ctx)
 	t := time.NewTicker(interval)
 	defer t.Stop()
@@ -508,48 +428,14 @@ func (s *Service) Run(ctx context.Context) {
 }
 
 var knownContentTypes = map[string]string{
-	".mp4":  "video/mp4",
-	".m4v":  "video/mp4",
-	".mov":  "video/quicktime",
-	".webm": "video/webm",
-	".mkv":  "video/x-matroska",
-	".avi":  "video/x-msvideo",
-	".ogv":  "video/ogg",
-	".png":  "image/png",
-	".jpg":  "image/jpeg",
-	".jpeg": "image/jpeg",
-	".gif":  "image/gif",
-	".webp": "image/webp",
-	".avif": "image/avif",
-	".heic": "image/heic",
-	".heif": "image/heif",
-	".ico":  "image/x-icon",
-	".svg":  "image/svg+xml",
-	".mp3":  "audio/mpeg",
-	".m4a":  "audio/mp4",
-	".ogg":  "audio/ogg",
-	".wav":  "audio/wav",
-	".flac": "audio/flac",
-	".aac":  "audio/aac",
-	".pdf":  "application/pdf",
-	".html": "text/html; charset=utf-8",
-	".htm":  "text/html; charset=utf-8",
-	".css":  "text/css; charset=utf-8",
-	".js":   "text/javascript; charset=utf-8",
-	".mjs":  "text/javascript; charset=utf-8",
-	".json": "application/json",
-	".txt":  "text/plain; charset=utf-8",
-	".log":  "text/plain; charset=utf-8",
-	".md":   "text/markdown; charset=utf-8",
-	".csv":  "text/csv; charset=utf-8",
-	".xml":  "application/xml",
-	".zip":  "application/zip",
-	".gz":   "application/gzip",
-	".tar":  "application/x-tar",
+	".mp4": "video/mp4", ".m4v": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm", ".mkv": "video/x-matroska",
+	".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".avif": "image/avif", ".heic": "image/heic", ".svg": "image/svg+xml",
+	".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".wav": "audio/wav", ".flac": "audio/flac",
+	".pdf": "application/pdf", ".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
+	".json": "application/json", ".txt": "text/plain; charset=utf-8", ".md": "text/markdown; charset=utf-8", ".csv": "text/csv; charset=utf-8",
+	".zip": "application/zip", ".gz": "application/gzip",
 }
 
-// DetectContentType resolves a file's MIME type from extension, Go's mime
-// table, sniffing, and finally a safe declared type if generic.
 func DetectContentType(filename, declared string, head []byte) string {
 	ext := strings.ToLower(path.Ext(filename))
 	if ct, ok := knownContentTypes[ext]; ok {
@@ -559,15 +445,12 @@ func DetectContentType(filename, declared string, head []byte) string {
 		return ct
 	}
 	if len(head) > 0 {
-		detected := http.DetectContentType(head)
-		if detected != "application/octet-stream" {
-			return detected
+		if d := http.DetectContentType(head); d != "application/octet-stream" {
+			return d
 		}
 	}
-	if d := strings.TrimSpace(declared); d != "" && d != "application/octet-stream" {
-		if mt, _, err := mime.ParseMediaType(d); err == nil && mt != "" {
-			return mt
-		}
+	if mt, _, err := mime.ParseMediaType(strings.TrimSpace(declared)); err == nil && mt != "" && mt != "application/octet-stream" {
+		return mt
 	}
 	return "application/octet-stream"
 }

@@ -187,7 +187,7 @@ func syncScope(t *testing.T, driver string) {
 	newClient(t, srv).must(401, "GET", "/sync/my_orgs", nil)
 
 	// Admin shapes: platform admins on a session only.
-	for _, shape := range []string{"admin_users", "admin_orgs", "admin_org_quotas", "admin_apps"} {
+	for _, shape := range []string{"admin_users", "admin_orgs", "admin_org_quotas"} {
 		bob.must(403, "GET", "/sync/"+shape, nil)
 		if s := bob.live(shape, 0, ""); s.status != 403 {
 			t.Fatalf("%s live for non-admin: %d", shape, s.status)

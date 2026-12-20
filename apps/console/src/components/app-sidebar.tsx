@@ -24,70 +24,32 @@ import {
   SidebarSeparator,
   useSidebar,
 } from "@hoard/ui/components/ui/sidebar";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import {
-  Boxes,
-  ChevronsUpDown,
-  FolderUp,
-  KeyRound,
-  LayoutDashboard,
-  LogOut,
-  Plug,
-  Settings,
-  Shield,
-  UserRound,
-  Users,
-} from "lucide-react";
-import { useEffect, useMemo, type MouseEvent } from "react";
+import { ChevronsUpDown, FolderUp, KeyRound, LogOut, Settings, Shield, Users } from "lucide-react";
+import { useEffect, type MouseEvent } from "react";
 
 import { OrgSwitcher } from "@/components/org-switcher";
-import { configQuery, hoard, principalChanged } from "@/lib/hoard";
+import { hoard, principalChanged } from "@/lib/hoard";
+
+const navGroups = [
+  {
+    label: "Files",
+    items: [{ title: "Uploads", to: "/app", icon: FolderUp, exact: true }],
+  },
+  {
+    label: "Organization",
+    items: [
+      { title: "Members", to: "/app/members", icon: Users, exact: false },
+      { title: "API keys", to: "/app/api-keys", icon: KeyRound, exact: false },
+      { title: "Settings", to: "/app/settings", icon: Settings, exact: false },
+    ],
+  },
+] as const;
+
+const navItems = navGroups.flatMap((g) => [...g.items]).sort((a, b) => b.to.length - a.to.length);
 
 export function AppSidebar({ me }: { me: Me }) {
-  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
-  const navGroups = useMemo(
-    () =>
-      appsEnabled
-        ? [
-            {
-              label: "Workspace",
-              items: [
-                { title: "Overview", to: "/app", icon: LayoutDashboard, exact: true },
-                { title: "Files", to: "/app/files", icon: FolderUp, exact: false },
-                { title: "Apps", to: "/app/apps", icon: Boxes, exact: false },
-              ],
-            },
-            {
-              label: "Organization",
-              items: [
-                { title: "Connectors", to: "/app/connectors", icon: Plug, exact: false },
-                { title: "Members", to: "/app/members", icon: Users, exact: false },
-                { title: "API keys", to: "/app/api-keys", icon: KeyRound, exact: false },
-                { title: "Settings", to: "/app/settings", icon: Settings, exact: false },
-              ],
-            },
-          ]
-        : [
-            {
-              label: "Files",
-              items: [{ title: "Uploads", to: "/app", icon: FolderUp, exact: true }],
-            },
-            {
-              label: "Organization",
-              items: [
-                { title: "Members", to: "/app/members", icon: Users, exact: false },
-                { title: "API keys", to: "/app/api-keys", icon: KeyRound, exact: false },
-                { title: "Settings", to: "/app/settings", icon: Settings, exact: false },
-              ],
-            },
-          ],
-    [appsEnabled],
-  );
-  const navItems = useMemo(
-    () => navGroups.flatMap((g) => [...g.items]).sort((a, b) => b.to.length - a.to.length),
-    [navGroups],
-  );
   const pathname = useRouterState({ select: (s) => s.location.pathname.replace(/\/$/, "") });
   const activeItem = navItems.find((item) =>
     item.exact ? pathname === item.to : pathname === item.to || pathname.startsWith(`${item.to}/`),
@@ -214,12 +176,6 @@ function UserMenu({ me }: { me: Me }) {
               <div className="truncate text-xs text-muted-foreground">{user.email}</div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem asChild>
-              <Link to="/app/account">
-                <UserRound />
-                Account
-              </Link>
-            </DropdownMenuItem>
             <DropdownMenuItem disabled={signOut.isPending} onSelect={() => signOut.mutate()}>
               <LogOut />
               Sign out

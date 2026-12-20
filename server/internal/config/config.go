@@ -30,15 +30,13 @@ type Config struct {
 	DatabaseURL   string
 	DatabaseToken string
 	BaseURL       *url.URL
+	ControlHost   string
 	AdminEmails   map[string]bool
 	SignupMode    SignupMode
 	SessionTTL    time.Duration
 	QuotaDefaults quota.Limits
-	DataPlane
-	Files      Files
-	Connectors Connectors
-	Mail       Mail
-	TLS        TLS
+	Files         Files
+	Mail          Mail
 }
 
 // Secure reports whether cookies must carry the Secure attribute.
@@ -79,6 +77,10 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	base.Path = strings.TrimRight(base.Path, "/")
 	cfg.BaseURL = base
+	cfg.ControlHost = strings.TrimSuffix(strings.ToLower(get("CONTROL_HOST", base.Hostname())), ".")
+	if strings.ContainsAny(cfg.ControlHost, ":/ ") {
+		errs = append(errs, fmt.Errorf("CONTROL_HOST must be a hostname without port, got %q", cfg.ControlHost))
+	}
 
 	for _, e := range strings.Split(getenv("ADMIN_EMAILS"), ",") {
 		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
@@ -105,25 +107,14 @@ func Load(getenv func(string) string) (Config, error) {
 		}
 		return n
 	}
-	d := quota.BuiltinDefaults
 	cfg.QuotaDefaults = quota.Limits{
-		StorageBytes:     num("DEFAULT_QUOTA_STORAGE_BYTES", d.StorageBytes),
-		MaxApps:          num("DEFAULT_QUOTA_MAX_APPS", d.MaxApps),
-		FnRequestsPerDay: num("DEFAULT_QUOTA_FN_REQUESTS_PER_DAY", d.FnRequestsPerDay),
-		CPUMsPerRequest:  num("DEFAULT_QUOTA_CPU_MS_PER_REQUEST", d.CPUMsPerRequest),
+		StorageBytes: num("DEFAULT_QUOTA_STORAGE_BYTES", quota.BuiltinDefaults.StorageBytes),
 	}
-	errs = append(errs, loadDataPlane(get, &cfg)...)
 	filesCfg, filesErrs := loadFiles(get)
 	cfg.Files = filesCfg
 	errs = append(errs, filesErrs...)
-	if cfg.Connectors, err = loadConnectors(get); err != nil {
-		errs = append(errs, err)
-	}
 	mailCfg, mailErrs := loadMail(get)
 	cfg.Mail = mailCfg
 	errs = append(errs, mailErrs...)
-	tlsCfg, tlsErrs := loadTLS(get, cfg.DataDir, cfg.BaseURL)
-	cfg.TLS = tlsCfg
-	errs = append(errs, tlsErrs...)
 	return cfg, errors.Join(errs...)
 }

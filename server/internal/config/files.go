@@ -170,7 +170,7 @@ func loadFiles(get func(key, def string) string) (Files, []error) {
 	}
 
 	if dom := strings.Trim(strings.ToLower(get("FILES_DOMAIN", "")), "."); dom != "" {
-		if strings.ContainsAny(dom, ":/ ") || !validAppsDomain(dom) {
+		if !validHostname(dom) {
 			errs = append(errs, fmt.Errorf("FILES_DOMAIN must be a hostname like files.example.com, got %q", dom))
 		} else {
 			f.Domain = dom
@@ -178,4 +178,22 @@ func loadFiles(get func(key, def string) string) (Files, []error) {
 	}
 
 	return f, errs
+}
+
+func validHostname(h string) bool {
+	if len(h) == 0 || len(h) > 253 || strings.ContainsAny(h, ":/ ") || !strings.Contains(h, ".") {
+		return false
+	}
+	for _, label := range strings.Split(h, ".") {
+		if len(label) == 0 || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			c := label[i]
+			if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }

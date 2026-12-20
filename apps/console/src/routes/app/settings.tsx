@@ -11,10 +11,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 import { toast } from "sonner";
 
-import { AccessPolicyEditor } from "@/components/access-policy-editor";
 import { PageHeader } from "@/components/page-header";
 import { allowedTtlOptions, formatTtlLabel } from "@/lib/files";
-import { configQuery, hoard, orgPolicyQuery } from "@/lib/hoard";
+import { configQuery, hoard } from "@/lib/hoard";
 import { useActiveMembership, useLive } from "@/lib/live";
 
 export const Route = createFileRoute("/app/settings")({
@@ -23,7 +22,6 @@ export const Route = createFileRoute("/app/settings")({
 
 function Settings() {
   const org = useActiveMembership();
-  const config = useQuery(configQuery).data;
   const isAdmin = org?.role === "admin";
   return (
     <>
@@ -45,7 +43,6 @@ function Settings() {
             <Skeleton className="h-48" />
           </>
         )}
-        {config?.appsEnabled ? <DefaultAccess canEdit={isAdmin} /> : null}
       </div>
     </>
   );
@@ -184,38 +181,5 @@ function OrgName({ name: stored, slug, canEdit }: { name: string; slug: string; 
         </CardFooter>
       ) : null}
     </Card>
-  );
-}
-
-function DefaultAccess({ canEdit }: { canEdit: boolean }) {
-  const policy = useQuery(orgPolicyQuery);
-  const queryClient = useQueryClient();
-  const save = useMutation({
-    mutationFn: hoard.access.setOrgPolicy,
-    onSuccess: (res) => {
-      queryClient.setQueryData(orgPolicyQuery.queryKey, { accessPolicy: res.accessPolicy });
-      toast.success("Default access saved. New apps start with it.");
-    },
-    onError: (err) => toast.error(humanError(err, "Could not save the default access policy.")),
-  });
-
-  if (policy.isError) {
-    return (
-      <p className="text-sm text-muted-foreground">The default access policy could not be loaded. Refresh to retry.</p>
-    );
-  }
-  if (!policy.data) return <Skeleton className="h-72" aria-label="Loading default access" />;
-  return (
-    <AccessPolicyEditor
-      key={JSON.stringify(policy.data.accessPolicy)}
-      stored={policy.data.accessPolicy}
-      canEdit={canEdit}
-      title="Default access for new apps"
-      description="New apps start with this policy. Existing apps keep theirs."
-      readOnlyNote="Only org admins can change it."
-      saveLabel="Save default"
-      pending={save.isPending}
-      onSave={(next) => save.mutate(next)}
-    />
   );
 }

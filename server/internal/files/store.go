@@ -86,9 +86,9 @@ func listOrgFiles(ctx context.Context, q store.Q, orgID string, now int64) ([]*F
 	return out, rows.Err()
 }
 
-func updateFileRow(ctx context.Context, q store.Q, orgID, id, filename string, expiresAt *int64, now int64) error {
-	res, err := q.ExecContext(ctx, `UPDATE files SET filename = ?, expires_at = ?, updated_at = ? WHERE id = ? AND org_id = ?`,
-		filename, expiresAt, now, id, orgID)
+func updateFileExpiry(ctx context.Context, q store.Q, orgID, id string, expiresAt *int64, now int64) error {
+	res, err := q.ExecContext(ctx, `UPDATE files SET expires_at = ?, updated_at = ? WHERE id = ? AND org_id = ?`,
+		expiresAt, now, id, orgID)
 	if err != nil {
 		return err
 	}

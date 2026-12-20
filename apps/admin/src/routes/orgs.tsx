@@ -1,4 +1,4 @@
-import type { AdminOrgRow, OrgQuotaRow, QuotaLimits, QuotaOverrides } from "@hoard/sdk";
+import type { AdminOrgRow, OrgQuotaRow, QuotaOverrides } from "@hoard/sdk";
 import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
 import { Button } from "@hoard/ui/components/ui/button";
 import {
@@ -14,16 +14,14 @@ import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@ho
 import { Input } from "@hoard/ui/components/ui/input";
 import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
-import { formatBytes, formatNumber } from "@hoard/ui/lib/format";
+import { formatBytes } from "@hoard/ui/lib/format";
 import { humanError } from "@hoard/ui/lib/human-error";
 import { eq, useLiveQuery } from "@tanstack/react-db";
-import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { configQuery } from "@/lib/hoard";
 import { useLive } from "@/lib/live";
-import { QUOTA_FIELDS, effectiveLimits, fromForm, toForm, type QuotaForm } from "@/lib/quota-form";
+import { effectiveLimits, fromForm, toForm, type QuotaForm } from "@/lib/quota-form";
 
 export const Route = createFileRoute("/orgs")({
   component: Orgs,
@@ -31,7 +29,6 @@ export const Route = createFileRoute("/orgs")({
 
 function Orgs() {
   const live = useLive();
-  const appsEnabled = useQuery(configQuery).data?.appsEnabled ?? false;
   // Live join: orgs (members, usage) with their quota rows.
   const orgs = useLiveQuery((q) =>
     q
@@ -62,8 +59,6 @@ function Orgs() {
                 <TableHead>Organization</TableHead>
                 <TableHead className="text-right">Members</TableHead>
                 <TableHead>Storage</TableHead>
-                {appsEnabled ? <TableHead>Apps</TableHead> : null}
-                {appsEnabled ? <TableHead>Functions</TableHead> : null}
                 <TableHead className="w-24">
                   <span className="sr-only">Actions</span>
                 </TableHead>
@@ -81,19 +76,7 @@ function Orgs() {
                   <TableCell className="tabular-nums">
                     {formatBytes(o.usage.storageBytes)} / {q ? formatBytes(q.limits.storageBytes) : "…"}
                   </TableCell>
-                  {appsEnabled ? (
-                    <TableCell className="tabular-nums">
-                      {o.usage.apps} / {q?.limits.maxApps ?? "…"}
-                    </TableCell>
-                  ) : null}
-                  {appsEnabled ? (
-                    <TableCell className="tabular-nums text-muted-foreground">
-                      {q ? `${formatNumber(q.limits.fnRequestsPerDay)}/day · ${q.limits.cpuMsPerRequest} ms` : "…"}
-                    </TableCell>
-                  ) : null}
-                  <TableCell className="text-right">
-                    {q ? <QuotaDialog org={o} quota={q} appsEnabled={appsEnabled} /> : null}
-                  </TableCell>
+                  <TableCell className="text-right">{q ? <QuotaDialog org={o} quota={q} /> : null}</TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -104,16 +87,8 @@ function Orgs() {
   );
 }
 
-function describeDefault(key: keyof QuotaLimits, d: QuotaLimits): string {
-  const v = d[key];
-  if (key === "storageBytes") return formatBytes(v);
-  if (key === "cpuMsPerRequest") return `${v} ms`;
-  return formatNumber(v);
-}
-
-function QuotaDialog({ org, quota, appsEnabled }: { org: AdminOrgRow; quota: OrgQuotaRow; appsEnabled: boolean }) {
+function QuotaDialog({ org, quota }: { org: AdminOrgRow; quota: OrgQuotaRow }) {
   const { quotas } = useLive();
-  const visibleFields = appsEnabled ? QUOTA_FIELDS : QUOTA_FIELDS.filter((f) => f.key === "storageBytes");
   const defaults = quota.defaults ?? quota.limits;
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState<QuotaForm>(() => toForm(quota.overrides));
@@ -177,30 +152,24 @@ function QuotaDialog({ org, quota, appsEnabled }: { org: AdminOrgRow; quota: Org
                 <AlertDescription>{humanError(saveError)}</AlertDescription>
               </Alert>
             ) : null}
-            {visibleFields.map((f) => {
-              const id = `${org.id}-${f.key}`;
-              const err = errors[f.key];
-              return (
-                <Field key={f.key} data-invalid={err ? true : undefined}>
-                  <FieldLabel htmlFor={id}>
-                    {f.label} <span className="font-normal text-muted-foreground">({f.unit})</span>
-                  </FieldLabel>
-                  <Input
-                    id={id}
-                    inputMode="numeric"
-                    placeholder={`Default: ${describeDefault(f.key, defaults)}`}
-                    aria-invalid={err ? true : undefined}
-                    value={form[f.key]}
-                    onChange={(e) => setForm({ ...form, [f.key]: e.target.value })}
-                  />
-                  {err ? (
-                    <FieldError>{err}</FieldError>
-                  ) : (
-                    <FieldDescription>Default: {describeDefault(f.key, defaults)}</FieldDescription>
-                  )}
-                </Field>
-              );
-            })}
+            <Field data-invalid={errors.storageBytes ? true : undefined}>
+              <FieldLabel htmlFor={`${org.id}-storageBytes`}>
+                Storage <span className="font-normal text-muted-foreground">(MiB)</span>
+              </FieldLabel>
+              <Input
+                id={`${org.id}-storageBytes`}
+                inputMode="numeric"
+                placeholder={`Default: ${formatBytes(defaults.storageBytes)}`}
+                aria-invalid={errors.storageBytes ? true : undefined}
+                value={form.storageBytes}
+                onChange={(e) => setForm({ storageBytes: e.target.value })}
+              />
+              {errors.storageBytes ? (
+                <FieldError>{errors.storageBytes}</FieldError>
+              ) : (
+                <FieldDescription>Default: {formatBytes(defaults.storageBytes)}</FieldDescription>
+              )}
+            </Field>
           </FieldGroup>
         </form>
         <DialogFooter>

@@ -40,16 +40,6 @@ body {
   --border: oklch(0.9 0.006 95);
   --input: oklch(0.9 0.006 95);
   --ring: oklch(0.78 0.16 95);
-  --chart-1: oklch(0.84 0.17 95);
-  --chart-2: oklch(0.556 0 0);
-  --chart-3: oklch(0.439 0 0);
-  --chart-4: oklch(0.371 0 0);
-  --chart-5: oklch(0.269 0 0);
-  --syntax-keyword: oklch(0.48 0.2 295);
-  --syntax-type: oklch(0.5 0.16 250);
-  --syntax-function: oklch(0.48 0.13 220);
-  --syntax-string: oklch(0.46 0.13 150);
-  --syntax-number: oklch(0.55 0.16 55);
   --radius: 0.75rem;
   --sidebar: oklch(0.97 0.006 95);
   --sidebar-foreground: oklch(0.13 0.008 260);
@@ -60,16 +50,13 @@ body {
   --sidebar-border: oklch(0.9 0.006 95);
   --sidebar-ring: oklch(0.78 0.16 95);
 
-  /* Motion tokens (.agents/notes/design/design-system.md) */
+  /* Motion tokens */
   --ease: cubic-bezier(0.16, 1, 0.3, 1);
   --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
   --dur-instant: 150ms;
   --dur-fast: 240ms;
   --dur-base: 340ms;
   --dur-page: 380ms;
-  --dist: 14px;
-  --dur-slow: 600ms;
-  --stagger: 45ms;
 }
 
 .dark {
@@ -97,16 +84,6 @@ body {
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 13%);
   --ring: oklch(0.88 0.175 95 / 65%);
-  --chart-1: oklch(0.88 0.175 95);
-  --chart-2: oklch(0.76 0.17 152);
-  --chart-3: oklch(0.74 0.16 250);
-  --chart-4: oklch(0.72 0.18 320);
-  --chart-5: oklch(0.68 0.18 35);
-  --syntax-keyword: oklch(0.78 0.16 295);
-  --syntax-type: oklch(0.78 0.13 250);
-  --syntax-function: oklch(0.82 0.15 95);
-  --syntax-string: oklch(0.76 0.16 152);
-  --syntax-number: oklch(0.82 0.15 70);
   --sidebar: oklch(0.08 0.003 260);
   --sidebar-foreground: oklch(0.95 0.004 95);
   --sidebar-primary: oklch(0.88 0.175 95);
@@ -143,11 +120,6 @@ body {
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
-  --color-chart-1: var(--chart-1);
-  --color-chart-2: var(--chart-2);
-  --color-chart-3: var(--chart-3);
-  --color-chart-4: var(--chart-4);
-  --color-chart-5: var(--chart-5);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar-primary: var(--sidebar-primary);
@@ -193,11 +165,6 @@ body {
 html[data-navigation="client"] .content-enter,
 html[data-view-transition="active"] .content-enter {
   animation: none;
-}
-
-html[data-view-transition="active"] .motion-entrance {
-  opacity: 1 !important;
-  transform: none !important;
 }
 
 @keyframes content-enter {
@@ -414,7 +381,6 @@ button:not(:disabled):active {
 [data-slot="sheet-overlay"],
 [data-slot="dropdown-menu-content"],
 [data-slot="dropdown-menu-sub-content"],
-[data-slot="popover-content"],
 [data-slot="select-content"],
 [data-slot="tooltip-content"] {
   animation-duration: var(--dur-fast);
@@ -425,10 +391,6 @@ button:not(:disabled):active {
 [data-slot="sheet-content"] {
   animation-duration: var(--dur-base);
   animation-timing-function: var(--ease);
-}
-
-[data-slot="tabs-content"][data-state="active"] {
-  animation: content-enter var(--dur-fast) var(--ease);
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
@@ -491,9 +453,4 @@ button:not(:disabled):active {
     inset: -0.75rem;
     content: "";
   }
-}
-
-/* Skeleton → content: opacity crossfade helper (paired with FadeIn) */
-.skeleton-crossfade {
-  transition: opacity var(--dur-fast) var(--ease);
 }

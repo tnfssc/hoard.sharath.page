@@ -1,5 +1,5 @@
--- Core control-plane schema. Plain SQLite so tursogo and modernc.org/sqlite
--- both run it. Times are unix milliseconds. Emails are stored lowercased.
+-- Hoard schema. Plain SQLite so modernc.org/sqlite and tursogo both run it.
+-- Times are unix milliseconds. Emails are stored lowercased.
 
 CREATE TABLE users (
   id TEXT PRIMARY KEY,
@@ -17,6 +17,7 @@ CREATE TABLE orgs (
   id TEXT PRIMARY KEY,
   slug TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
+  default_file_ttl TEXT NOT NULL DEFAULT '',
   created_by TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
@@ -45,6 +46,16 @@ CREATE TABLE sessions (
 );
 CREATE INDEX sessions_user ON sessions (user_id);
 
+-- Single-use password reset tokens (SHA-256 of token). No sync triggers.
+CREATE TABLE password_resets (
+  token_hash TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER
+);
+CREATE INDEX password_resets_user ON password_resets (user_id);
+
 -- id doubles as the invite link secret (128 random bits).
 CREATE TABLE invitations (
   id TEXT PRIMARY KEY,
@@ -72,30 +83,38 @@ CREATE TABLE api_keys (
 );
 CREATE INDEX api_keys_org ON api_keys (org_id);
 
--- NULL column = use the platform default from env.
+-- NULL storage_bytes = use the platform default from env.
 CREATE TABLE org_quotas (
   org_id TEXT PRIMARY KEY,
   storage_bytes INTEGER,
-  max_apps INTEGER,
-  fn_requests_per_day INTEGER,
-  cpu_ms_per_request INTEGER,
   updated_at INTEGER NOT NULL,
   updated_by TEXT
 );
 
--- Counters the data plane will maintain. Zero until apps/storage exist.
 CREATE TABLE org_usage (
   org_id TEXT PRIMARY KEY,
   storage_bytes INTEGER NOT NULL DEFAULT 0,
-  apps INTEGER NOT NULL DEFAULT 0,
-  fn_requests_today INTEGER NOT NULL DEFAULT 0,
   updated_at INTEGER NOT NULL
 );
 
--- Append-only, org-scoped change log for the live sync feed. Filled by
--- triggers so every write path is caught. Writes are serialized by the
--- store, so seq order equals commit order. row_json lists columns
--- explicitly: secrets (password and key hashes) never enter the log.
+-- Blobs live on disk at DATA_DIR/files/blobs/<id>; expires_at NULL = never.
+CREATE TABLE files (
+  id TEXT PRIMARY KEY,
+  org_id TEXT NOT NULL,
+  uploaded_by TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  content_type TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL DEFAULT '',
+  expires_at INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX files_org_created ON files (org_id, created_at DESC);
+CREATE INDEX files_expires ON files (expires_at);
+
+-- Append-only, org-scoped change log for the live sync feed. Secrets
+-- (password and key hashes) never enter the log.
 CREATE TABLE changes (
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   org_id TEXT NOT NULL,
@@ -107,14 +126,39 @@ CREATE TABLE changes (
 );
 CREATE INDEX changes_org_tbl_seq ON changes (org_id, tbl, seq);
 
+CREATE TABLE sync_checkpoints (
+  at INTEGER PRIMARY KEY,
+  seq INTEGER NOT NULL
+);
+CREATE TABLE sync_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  compacted_through INTEGER NOT NULL
+);
+INSERT INTO sync_state (id, compacted_through) VALUES (1, 0);
+
+CREATE TRIGGER users_ins AFTER INSERT ON users BEGIN
+  INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES ('', 'users', 'insert', NEW.id,
+    json_object('id', NEW.id, 'email', NEW.email, 'name', NEW.name, 'platformAdmin', NEW.platform_admin,
+      'bannedAt', NEW.banned_at, 'createdAt', NEW.created_at),
+    NEW.updated_at);
+END;
+CREATE TRIGGER users_upd AFTER UPDATE OF email, name, platform_admin, banned_at, ban_reason ON users BEGIN
+  INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES ('', 'users', 'update', NEW.id,
+    json_object('id', NEW.id, 'email', NEW.email, 'name', NEW.name, 'platformAdmin', NEW.platform_admin,
+      'bannedAt', NEW.banned_at, 'createdAt', NEW.created_at),
+    NEW.updated_at);
+END;
+
 CREATE TRIGGER orgs_ins AFTER INSERT ON orgs BEGIN
   INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (NEW.id, 'orgs', 'insert', NEW.id,
-    json_object('id', NEW.id, 'slug', NEW.slug, 'name', NEW.name, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    json_object('id', NEW.id, 'slug', NEW.slug, 'name', NEW.name, 'defaultFileTtl', NEW.default_file_ttl,
+      'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
     NEW.updated_at);
 END;
 CREATE TRIGGER orgs_upd AFTER UPDATE ON orgs BEGIN
   INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (NEW.id, 'orgs', 'update', NEW.id,
-    json_object('id', NEW.id, 'slug', NEW.slug, 'name', NEW.name, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    json_object('id', NEW.id, 'slug', NEW.slug, 'name', NEW.name, 'defaultFileTtl', NEW.default_file_ttl,
+      'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
     NEW.updated_at);
 END;
 
@@ -129,7 +173,8 @@ CREATE TRIGGER members_upd AFTER UPDATE ON members BEGIN
     NEW.created_at);
 END;
 CREATE TRIGGER members_del AFTER DELETE ON members BEGIN
-  INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (OLD.org_id, 'members', 'delete', OLD.id, NULL,
+  INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (OLD.org_id, 'members', 'delete', OLD.id,
+    json_object('id', OLD.id, 'orgId', OLD.org_id, 'userId', OLD.user_id, 'role', OLD.role, 'createdAt', OLD.created_at),
     OLD.created_at);
 END;
 
@@ -162,13 +207,42 @@ END;
 
 CREATE TRIGGER org_quotas_ins AFTER INSERT ON org_quotas BEGIN
   INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (NEW.org_id, 'org_quotas', 'insert', NEW.org_id,
-    json_object('orgId', NEW.org_id, 'storageBytes', NEW.storage_bytes, 'maxApps', NEW.max_apps,
-      'fnRequestsPerDay', NEW.fn_requests_per_day, 'cpuMsPerRequest', NEW.cpu_ms_per_request, 'updatedAt', NEW.updated_at),
+    json_object('orgId', NEW.org_id, 'storageBytes', NEW.storage_bytes, 'updatedAt', NEW.updated_at),
     NEW.updated_at);
 END;
 CREATE TRIGGER org_quotas_upd AFTER UPDATE ON org_quotas BEGIN
   INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (NEW.org_id, 'org_quotas', 'update', NEW.org_id,
-    json_object('orgId', NEW.org_id, 'storageBytes', NEW.storage_bytes, 'maxApps', NEW.max_apps,
-      'fnRequestsPerDay', NEW.fn_requests_per_day, 'cpuMsPerRequest', NEW.cpu_ms_per_request, 'updatedAt', NEW.updated_at),
+    json_object('orgId', NEW.org_id, 'storageBytes', NEW.storage_bytes, 'updatedAt', NEW.updated_at),
     NEW.updated_at);
+END;
+
+CREATE TRIGGER org_usage_ins AFTER INSERT ON org_usage BEGIN
+  INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (NEW.org_id, 'org_usage', 'insert', NEW.org_id,
+    json_object('orgId', NEW.org_id, 'storageBytes', NEW.storage_bytes, 'updatedAt', NEW.updated_at),
+    NEW.updated_at);
+END;
+CREATE TRIGGER org_usage_upd AFTER UPDATE OF storage_bytes ON org_usage
+WHEN OLD.storage_bytes IS NOT NEW.storage_bytes BEGIN
+  INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (NEW.org_id, 'org_usage', 'update', NEW.org_id,
+    json_object('orgId', NEW.org_id, 'storageBytes', NEW.storage_bytes, 'updatedAt', NEW.updated_at),
+    NEW.updated_at);
+END;
+
+CREATE TRIGGER files_ins AFTER INSERT ON files BEGIN
+  INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (NEW.org_id, 'files', 'insert', NEW.id,
+    json_object('id', NEW.id, 'orgId', NEW.org_id, 'uploadedBy', NEW.uploaded_by, 'filename', NEW.filename,
+      'contentType', NEW.content_type, 'size', NEW.size, 'sha256', NEW.sha256,
+      'expiresAt', NEW.expires_at, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    NEW.updated_at);
+END;
+CREATE TRIGGER files_upd AFTER UPDATE OF filename, expires_at ON files BEGIN
+  INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (NEW.org_id, 'files', 'update', NEW.id,
+    json_object('id', NEW.id, 'orgId', NEW.org_id, 'uploadedBy', NEW.uploaded_by, 'filename', NEW.filename,
+      'contentType', NEW.content_type, 'size', NEW.size, 'sha256', NEW.sha256,
+      'expiresAt', NEW.expires_at, 'createdAt', NEW.created_at, 'updatedAt', NEW.updated_at),
+    NEW.updated_at);
+END;
+CREATE TRIGGER files_del AFTER DELETE ON files BEGIN
+  INSERT INTO changes (org_id, tbl, op, row_id, row_json, at) VALUES (OLD.org_id, 'files', 'delete', OLD.id, NULL,
+    OLD.updated_at);
 END;

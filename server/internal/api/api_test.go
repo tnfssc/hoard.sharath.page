@@ -111,37 +111,6 @@ func TestPlatformFlow(t *testing.T) {
 	}
 }
 
-// The console and the apps may share a domain: panel.hoard.test and apps at
-// <label>.<org>.hoard.test. An org slugged "panel" would own the control
-// host's name, so it is refused even though "panel" isn't on the static list.
-func TestOrgSlugSharingControlDomain(t *testing.T) {
-	srv := newTestServer(t, db.DriverSQLite, map[string]string{"BASE_URL": "http://panel.hoard.test", "APPS_DOMAIN": "hoard.test"})
-	c := newClient(t, srv)
-	if tmpl := c.must(200, "GET", "/config", nil)["appUrlTemplate"]; tmpl != "http://{label}.{org}.hoard.test/" {
-		t.Fatalf("appUrlTemplate: %v", tmpl)
-	}
-	c.must(201, "POST", "/auth/sign-up", map[string]string{"name": "A", "email": "a@x.io", "password": "password1"})
-	if out := c.must(400, "POST", "/orgs", map[string]string{"name": "Panel"}); errCode(out) != "invalid_slug" {
-		t.Fatalf("control host's label as org slug: %v", out)
-	}
-	if out := c.must(201, "POST", "/orgs", map[string]string{"name": "Panels"}); str(out, "org", "slug") != "panels" {
-		t.Fatalf("neighbouring slug: %v", out)
-	}
-}
-
-// In the flat scheme orgs have no DNS name of their own, so "panel" is a fine
-// slug there, and the template joins label and org in one label.
-func TestFlatSchemeConfig(t *testing.T) {
-	srv := newTestServer(t, db.DriverSQLite, map[string]string{"BASE_URL": "http://panel.hoard.test", "APPS_DOMAIN": "hoard.test",
-		"HOSTNAME_SCHEME": "flat"})
-	c := newClient(t, srv)
-	if tmpl := c.must(200, "GET", "/config", nil)["appUrlTemplate"]; tmpl != "http://{label}--{org}.hoard.test/" {
-		t.Fatalf("appUrlTemplate: %v", tmpl)
-	}
-	c.must(201, "POST", "/auth/sign-up", map[string]string{"name": "A", "email": "a@x.io", "password": "password1"})
-	c.must(201, "POST", "/orgs", map[string]string{"name": "Panel"})
-}
-
 func platformFlow(t *testing.T, driver string) {
 	srv := newTestServer(t, driver, map[string]string{"BASE_URL": "http://hoard.test"})
 	alice := newClient(t, srv)
@@ -274,15 +243,19 @@ func platformFlow(t *testing.T, driver string) {
 		t.Fatalf("stats: %v", stats)
 	}
 
-	// Quotas: overrides per field, null = default.
-	out = alice.must(200, "PUT", "/admin/orgs/"+orgID+"/quota", map[string]any{"maxApps": 3, "storageBytes": nil})
-	if out["limits"].(map[string]any)["maxApps"].(float64) != 3 {
+	// Quotas: override storageBytes, null = default.
+	out = alice.must(200, "PUT", "/admin/orgs/"+orgID+"/quota", map[string]any{"storageBytes": 2 << 20})
+	if out["limits"].(map[string]any)["storageBytes"].(float64) != 2<<20 {
 		t.Fatalf("quota: %v", out)
 	}
-	alice.must(400, "PUT", "/admin/orgs/"+orgID+"/quota", map[string]any{"maxApps": -1})
+	alice.must(400, "PUT", "/admin/orgs/"+orgID+"/quota", map[string]any{"storageBytes": -1})
 	usage := bob.must(200, "GET", "/org/usage", nil)
-	if usage["limits"].(map[string]any)["maxApps"].(float64) != 3 || usage["limits"].(map[string]any)["storageBytes"].(float64) != 1<<30 {
+	if usage["limits"].(map[string]any)["storageBytes"].(float64) != 2<<20 {
 		t.Fatalf("usage: %v", usage)
+	}
+	out = alice.must(200, "PUT", "/admin/orgs/"+orgID+"/quota", map[string]any{"storageBytes": nil})
+	if out["limits"].(map[string]any)["storageBytes"].(float64) != 1<<30 {
+		t.Fatalf("quota reset: %v", out)
 	}
 
 	// Ban: sessions die, keys stop working, sign-in refused.

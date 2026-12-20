@@ -145,8 +145,7 @@ type AdminOrg struct {
 func ListOrgs(ctx context.Context, q Q) ([]AdminOrg, error) {
 	rows, err := q.QueryContext(ctx, `SELECT o.id, o.slug, o.name, o.default_file_ttl, o.created_at, o.updated_at,
 		(SELECT count(*) FROM members m WHERE m.org_id = o.id),
-		q.storage_bytes, q.max_apps, q.fn_requests_per_day, q.cpu_ms_per_request,
-		COALESCE(u.storage_bytes, 0), COALESCE(u.apps, 0), COALESCE(u.fn_requests_today, 0)
+		q.storage_bytes, COALESCE(u.storage_bytes, 0)
 		FROM orgs o LEFT JOIN org_quotas q ON q.org_id = o.id LEFT JOIN org_usage u ON u.org_id = o.id
 		ORDER BY o.created_at`)
 	if err != nil {
@@ -156,12 +155,12 @@ func ListOrgs(ctx context.Context, q Q) ([]AdminOrg, error) {
 	out := []AdminOrg{}
 	for rows.Next() {
 		var a AdminOrg
-		var sb, ma, fr, cpu sql.NullInt64
+		var sb sql.NullInt64
 		if err := rows.Scan(&a.ID, &a.Slug, &a.Name, &a.DefaultFileTTL, &a.CreatedAt, &a.UpdatedAt, &a.Members,
-			&sb, &ma, &fr, &cpu, &a.Usage.StorageBytes, &a.Usage.Apps, &a.Usage.FnRequestsDay); err != nil {
+			&sb, &a.Usage.StorageBytes); err != nil {
 			return nil, err
 		}
-		a.Overrides = Overrides{StorageBytes: nullInt(sb), MaxApps: nullInt(ma), FnRequestsPerDay: nullInt(fr), CPUMsPerRequest: nullInt(cpu)}
+		a.Overrides = Overrides{StorageBytes: nullInt(sb)}
 		out = append(out, a)
 	}
 	return out, rows.Err()

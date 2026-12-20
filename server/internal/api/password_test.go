@@ -95,16 +95,9 @@ func TestPasswordResetFlow(t *testing.T) { bothDrivers(t, passwordResetFlow) }
 
 func passwordResetFlow(t *testing.T, driver string) {
 	fake := mailtest.Start(t, false)
-	var revoked []string
-	env := newMailEnv(t, driver, fake.Addr, func(s *Server) {
-		s.OnRevokeUser(func(_ context.Context, _ store.Tx, userID string) error {
-			revoked = append(revoked, userID)
-			return nil
-		})
-	})
+	env := newMailEnv(t, driver, fake.Addr, nil)
 	_, bob := signUpTwo(t, env)
 	anon := newClient(t, env.srv)
-	bobID := userID(t, bob)
 
 	if cfg := anon.must(200, "GET", "/config", nil); cfg["mailEnabled"] != true {
 		t.Fatalf("config: %v", cfg)
@@ -128,9 +121,6 @@ func passwordResetFlow(t *testing.T, driver string) {
 	}
 	if out := bob.must(200, "GET", "/me", nil); out["user"] != nil {
 		t.Fatalf("old session survived reset: %v", out)
-	}
-	if len(revoked) != 1 || revoked[0] != bobID {
-		t.Fatalf("revoke hook: %v, want [%s]", revoked, bobID)
 	}
 	anon.must(401, "POST", "/auth/sign-in", map[string]string{"email": "bob@x.io", "password": "password2"})
 	anon.must(200, "POST", "/auth/sign-in", map[string]string{"email": "bob@x.io", "password": "newpassword3"})
