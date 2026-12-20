@@ -163,7 +163,7 @@ body {
   opacity: 1;
 }
 
-#main-content {
+html[data-vt-dir] #main-content {
   view-transition-name: main-content;
 }
 
@@ -214,7 +214,7 @@ html[data-vt-dir="back"]::view-transition-new(main-content) {
 
 /* Shared-element morph between grid card media and full-stage preview */
 ::view-transition-group(active-file-media) {
-  animation-duration: var(--dur-page);
+  animation-duration: var(--dur-fast);
   animation-timing-function: var(--ease);
   z-index: 60;
 }

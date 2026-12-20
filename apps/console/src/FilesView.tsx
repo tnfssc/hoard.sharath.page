@@ -11,7 +11,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
@@ -47,6 +47,156 @@ interface ActiveUpload {
 }
 
 const DEFAULT_TTL = "__default__";
+
+const MAX_POSTER_CACHE = 200;
+const MAX_CONCURRENT_THUMBS = 2;
+const videoPosterCache = new Map<string, string>();
+const failedPosterIds = new Set<string>();
+
+interface ThumbTask {
+  id: string;
+  url: string;
+  onDone: (poster: string | null) => void;
+  abort?: () => void;
+}
+
+const thumbPending: ThumbTask[] = [];
+const thumbRunning = new Set<ThumbTask>();
+let thumbPaused = false;
+
+function runThumbTask(task: ThumbTask): void {
+  thumbRunning.add(task);
+  let finished = false;
+  const video = document.createElement("video");
+  video.muted = true;
+  video.playsInline = true;
+  video.preload = "metadata";
+  video.crossOrigin = "anonymous";
+
+  let timer = 0;
+  const cleanup = () => {
+    window.clearTimeout(timer);
+    video.onloadedmetadata = null;
+    video.onloadeddata = null;
+    video.onseeked = null;
+    video.onerror = null;
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+  };
+
+  const finish = (poster: string | null, failed = false) => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    thumbRunning.delete(task);
+    if (poster) {
+      if (videoPosterCache.size >= MAX_POSTER_CACHE) {
+        const oldest = videoPosterCache.keys().next().value;
+        if (oldest) videoPosterCache.delete(oldest);
+      }
+      videoPosterCache.set(task.id, poster);
+      task.onDone(poster);
+    } else if (failed) {
+      failedPosterIds.add(task.id);
+      task.onDone(null);
+    }
+    drainThumbQueue();
+  };
+
+  task.abort = () => {
+    if (finished) return;
+    finished = true;
+    cleanup();
+    thumbRunning.delete(task);
+    // Re-queue at front so it resumes once the preview closes.
+    thumbPending.unshift(task);
+  };
+
+  const capture = () => {
+    if (finished || video.videoWidth === 0 || video.videoHeight === 0) return;
+    try {
+      const targetW = Math.min(480, video.videoWidth);
+      const targetH = Math.max(1, Math.round((video.videoHeight / video.videoWidth) * targetW));
+      const canvas = document.createElement("canvas");
+      canvas.width = targetW;
+      canvas.height = targetH;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) {
+        finish(null, true);
+        return;
+      }
+      ctx.drawImage(video, 0, 0, targetW, targetH);
+      finish(canvas.toDataURL("image/jpeg", 0.72));
+    } catch {
+      finish(null, true);
+    }
+  };
+
+  video.onloadedmetadata = () => {
+    if (finished) return;
+    if (video.readyState >= 2 && video.videoWidth > 0) {
+      capture();
+      return;
+    }
+    try {
+      video.currentTime =
+        Number.isFinite(video.duration) && video.duration > 0 ? Math.min(0.1, video.duration * 0.05) : 0.01;
+    } catch {
+      // Wait for loadeddata if seeking fails.
+    }
+  };
+  video.onloadeddata = capture;
+  video.onseeked = capture;
+  video.onerror = () => finish(null, true);
+  timer = window.setTimeout(() => finish(null, true), 8000);
+  video.src = `${task.url}#t=0.001`;
+}
+
+function drainThumbQueue(): void {
+  if (thumbPaused) return;
+  while (thumbRunning.size < MAX_CONCURRENT_THUMBS && thumbPending.length > 0) {
+    const next = thumbPending.shift();
+    if (!next) break;
+    if (videoPosterCache.has(next.id)) {
+      next.onDone(videoPosterCache.get(next.id) ?? null);
+      continue;
+    }
+    if (failedPosterIds.has(next.id)) {
+      next.onDone(null);
+      continue;
+    }
+    runThumbTask(next);
+  }
+}
+
+function enqueueThumb(task: ThumbTask): () => void {
+  thumbPending.push(task);
+  drainThumbQueue();
+  return () => {
+    const idx = thumbPending.indexOf(task);
+    if (idx >= 0) thumbPending.splice(idx, 1);
+    if (thumbRunning.has(task)) {
+      task.abort?.();
+      const requeued = thumbPending.indexOf(task);
+      if (requeued >= 0) thumbPending.splice(requeued, 1);
+      drainThumbQueue();
+    }
+  };
+}
+
+function pauseThumbQueue(): void {
+  thumbPaused = true;
+  for (const task of Array.from(thumbRunning)) {
+    task.abort?.();
+  }
+}
+
+function resumeThumbQueue(): void {
+  if (!thumbPaused) return;
+  thumbPaused = false;
+  drainThumbQueue();
+}
 
 export function FilesView({ config, user }: { config: ServerConfig; user: User }) {
   const [files, setFiles] = useState<FileItem[]>([]);
@@ -239,9 +389,16 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
   const activePreview = previewIndex >= 0 ? visibleFiles[previewIndex] : null;
 
   const openPreview = useCallback((id: string) => {
+    pauseThumbQueue();
     setMorphId(id);
     requestAnimationFrame(() => withViewTransition(() => setPreviewId(id)));
   }, []);
+
+  useEffect(() => {
+    if (!activePreview) resumeThumbQueue();
+  }, [activePreview]);
+
+  useEffect(() => () => resumeThumbQueue(), []);
 
   const closePreview = useCallback(() => {
     if (!previewId) return;
@@ -287,6 +444,8 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
       });
       try {
         await api.deleteFile(id);
+        videoPosterCache.delete(id);
+        failedPosterIds.delete(id);
       } catch (err) {
         setFiles(prevFiles);
         setStorageBytes(prevStorage);
@@ -294,6 +453,20 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
       }
     },
     [files, storageBytes, previewId],
+  );
+
+  const onCardChangeExpiry = useCallback(
+    (id: string, ttl: string) => {
+      void handleUpdateExpiry(id, ttl);
+    },
+    [handleUpdateExpiry],
+  );
+
+  const onCardDelete = useCallback(
+    (id: string) => {
+      void handleDelete(id);
+    },
+    [handleDelete],
   );
 
   const pct = limitBytes > 0 ? percentUsed(storageBytes, limitBytes) : 0;
@@ -557,9 +730,9 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
                 isMorphTarget={morphId === file.id && previewId !== file.id}
                 isHiddenBehindStage={previewId === file.id}
                 ttlOptions={ttlOptions}
-                onPreview={() => openPreview(file.id)}
-                onChangeExpiry={(ttl) => void handleUpdateExpiry(file.id, ttl)}
-                onDelete={() => void handleDelete(file.id)}
+                onPreview={openPreview}
+                onChangeExpiry={onCardChangeExpiry}
+                onDelete={onCardDelete}
               />
             ))}
           </div>
@@ -570,6 +743,7 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
         ? createPortal(
             <CinemaPreviewStage
               file={activePreview}
+              poster={videoPosterCache.get(activePreview.id)}
               index={previewIndex}
               total={visibleFiles.length}
               ttlOptions={ttlOptions}
@@ -688,7 +862,61 @@ function UploadingCard({ upload: u, onCancel }: { upload: ActiveUpload; onCancel
   );
 }
 
-function FileCard({
+function VideoThumb({ fileId, url, filename }: { fileId: string; url: string; filename: string }) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  const [poster, setPoster] = useState<string | null>(() => videoPosterCache.get(fileId) ?? null);
+  const [inView, setInView] = useState(false);
+
+  useEffect(() => {
+    if (poster || failedPosterIds.has(fileId)) return;
+    const node = hostRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setInView(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setInView(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "160px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [fileId, poster]);
+
+  useEffect(() => {
+    if (!inView || poster || failedPosterIds.has(fileId)) return;
+    return enqueueThumb({
+      id: fileId,
+      url,
+      onDone: (next) => {
+        if (next) setPoster(next);
+      },
+    });
+  }, [inView, fileId, url, poster]);
+
+  return (
+    <div ref={hostRef} className="relative flex size-full items-center justify-center bg-muted">
+      {poster ? (
+        <img
+          src={poster}
+          alt={filename}
+          className="size-full object-cover transition-transform duration-[var(--dur-base)] ease-[var(--ease)] group-hover:scale-[1.03]"
+        />
+      ) : (
+        <Film className="size-8 text-muted-foreground/35" aria-hidden="true" />
+      )}
+      <span className="absolute flex size-12 items-center justify-center rounded-full border border-primary/40 bg-background/85 text-primary shadow-md backdrop-blur-xs transition-transform duration-[var(--dur-fast)] ease-[var(--ease)] group-hover:scale-110">
+        <Play className="size-5 translate-x-0.5 fill-current" aria-hidden="true" />
+      </span>
+    </div>
+  );
+}
+
+const FileCard = memo(function FileCard({
   file,
   isFresh,
   isMorphTarget,
@@ -703,15 +931,14 @@ function FileCard({
   isMorphTarget: boolean;
   isHiddenBehindStage: boolean;
   ttlOptions: TtlOption[];
-  onPreview: () => void;
-  onChangeExpiry: (ttl: string) => void;
-  onDelete: () => void;
+  onPreview: (id: string) => void;
+  onChangeExpiry: (id: string, ttl: string) => void;
+  onDelete: (id: string) => void;
 }) {
   const kind = mediaKind(file.contentType);
 
   return (
     <article
-      style={isMorphTarget ? undefined : { viewTransitionName: `file-card-${file.id}` }}
       className={cn(
         "group flex flex-col overflow-hidden rounded-2xl border bg-card transition-[border-color,box-shadow,transform] duration-[var(--dur-fast)] ease-[var(--ease)] hover:-translate-y-0.5 hover:border-primary/40",
         isFresh && "animate-success-pop border-success/60 ring-2 ring-success/25",
@@ -720,7 +947,7 @@ function FileCard({
     >
       <button
         type="button"
-        onClick={onPreview}
+        onClick={() => onPreview(file.id)}
         aria-label={`Preview ${file.filename}`}
         style={isMorphTarget ? { viewTransitionName: "active-file-media" } : undefined}
         className="relative flex aspect-video w-full items-center justify-center overflow-hidden bg-muted text-muted-foreground outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -733,12 +960,7 @@ function FileCard({
             className="size-full object-cover transition-transform duration-[var(--dur-base)] ease-[var(--ease)] group-hover:scale-[1.03]"
           />
         ) : kind === "video" ? (
-          <>
-            <video src={file.url} preload="metadata" muted playsInline className="size-full object-cover" />
-            <span className="absolute flex size-12 items-center justify-center rounded-full border border-primary/40 bg-background/85 text-primary shadow-md backdrop-blur-xs transition-transform duration-[var(--dur-fast)] ease-[var(--ease)] group-hover:scale-110">
-              <Play className="size-5 translate-x-0.5 fill-current" aria-hidden="true" />
-            </span>
-          </>
+          <VideoThumb fileId={file.id} url={file.url} filename={file.filename} />
         ) : (
           <div className="flex flex-col items-center gap-2">
             <FileFallbackGlyph contentType={file.contentType} className="size-8 text-primary/85" />
@@ -767,7 +989,7 @@ function FileCard({
           <div className="flex items-start justify-between gap-2">
             <button
               type="button"
-              onClick={onPreview}
+              onClick={() => onPreview(file.id)}
               title={file.filename}
               className="truncate text-left text-sm font-medium underline-offset-4 hover:text-primary hover:underline"
             >
@@ -780,7 +1002,12 @@ function FileCard({
           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
             <span>{relativeTime(file.createdAt)}</span>
             <span aria-hidden="true">·</span>
-            <FileExpirySelect file={file} options={ttlOptions} variant="inline" onChange={onChangeExpiry} />
+            <FileExpirySelect
+              file={file}
+              options={ttlOptions}
+              variant="inline"
+              onChange={(ttl) => onChangeExpiry(file.id, ttl)}
+            />
           </div>
         </div>
         <div className="mt-auto flex items-center gap-1.5">
@@ -799,7 +1026,7 @@ function FileCard({
           <InlineConfirm
             confirmLabel="Delete"
             confirmAriaLabel={`Confirm delete ${file.filename}`}
-            onConfirm={onDelete}
+            onConfirm={() => onDelete(file.id)}
           >
             {(arm) => (
               <button
@@ -817,4 +1044,4 @@ function FileCard({
       </div>
     </article>
   );
-}
+});

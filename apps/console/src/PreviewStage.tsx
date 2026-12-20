@@ -7,10 +7,11 @@ import {
   FileAudio,
   FileIcon,
   FileText,
+  Loader2,
   Trash2,
   X,
 } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { FileItem } from "./api";
 import { BTN_ICON_GHOST, BTN_ICON_OUTLINE, BTN_OUTLINE, CopyButton, InlineConfirm } from "./ui";
@@ -83,6 +84,7 @@ export function FileFallbackGlyph({ contentType, className }: { contentType: str
 
 export function CinemaPreviewStage({
   file,
+  poster,
   index,
   total,
   ttlOptions,
@@ -93,6 +95,7 @@ export function CinemaPreviewStage({
   onDelete,
 }: {
   file: FileItem;
+  poster?: string;
   index: number;
   total: number;
   ttlOptions: TtlOption[];
@@ -102,6 +105,21 @@ export function CinemaPreviewStage({
   onChangeExpiry: (ttl: string) => void;
   onDelete: () => void;
 }) {
+  const kind = mediaKind(file.contentType);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [videoReady, setVideoReady] = useState(false);
+
+  useEffect(() => {
+    const el = videoRef.current;
+    setVideoReady(Boolean(el && el.readyState >= 2));
+    return () => {
+      if (!el) return;
+      el.pause();
+      el.removeAttribute("src");
+      el.load();
+    };
+  }, [file.id]);
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") onClose();
@@ -112,7 +130,6 @@ export function CinemaPreviewStage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, onPrev, onNext]);
 
-  const kind = mediaKind(file.contentType);
   const downloadUrl = `${file.url}${file.url.includes("?") ? "&" : "?"}download=1`;
 
   return (
@@ -157,9 +174,33 @@ export function CinemaPreviewStage({
           {kind === "image" ? (
             <img src={file.url} alt={file.filename} className="max-h-[68vh] w-auto object-contain" />
           ) : kind === "video" ? (
-            <video src={file.url} controls playsInline className="max-h-[68vh] w-full bg-background">
-              <track kind="captions" />
-            </video>
+            <div className="relative flex w-full items-center justify-center bg-background">
+              <video
+                ref={videoRef}
+                key={file.id}
+                src={file.url}
+                poster={poster}
+                controls
+                autoPlay
+                playsInline
+                preload="auto"
+                onLoadedData={() => setVideoReady(true)}
+                onCanPlay={() => setVideoReady(true)}
+                onError={() => setVideoReady(true)}
+                className="max-h-[68vh] w-full bg-background"
+              >
+                <track kind="captions" />
+              </video>
+              {!videoReady ? (
+                <div
+                  aria-label="Loading video"
+                  className="pointer-events-none absolute flex items-center gap-2 rounded-full border border-border/70 bg-background/80 px-3.5 py-2 text-xs text-foreground shadow-lg backdrop-blur-xs"
+                >
+                  <Loader2 className="size-4 animate-spin text-primary" aria-hidden="true" />
+                  <span>Loading video…</span>
+                </div>
+              ) : null}
+            </div>
           ) : kind === "audio" ? (
             <div className="flex w-full flex-col items-center gap-4 p-12">
               <FileAudio className="size-12 text-primary" aria-hidden="true" />
