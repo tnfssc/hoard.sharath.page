@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-var cliCommands = map[string]bool{
+var CLICommands = map[string]bool{
 	"login": true, "logout": true, "whoami": true, "upload": true, "files": true, "help": true,
 }
 
@@ -36,7 +36,7 @@ Files:
 Flags: --json prints JSON output. Env: HOARD_URL, HOARD_TOKEN, HOARD_CONFIG.
 `
 
-type cliEnv struct {
+type CLIEnv struct {
 	Stdout, Stderr io.Writer
 	Stdin          io.Reader
 	Getenv         func(string) string
@@ -50,18 +50,18 @@ type cliConfig struct {
 }
 
 type cliCtx struct {
-	cliEnv
+	CLIEnv
 	asJSON bool
 }
 
-func runCLI(args []string, env cliEnv) int {
+func RunCLI(args []string, env CLIEnv) int {
 	if env.Getenv == nil {
 		env.Getenv = os.Getenv
 	}
 	if env.HTTP == nil {
 		env.HTTP = &http.Client{Timeout: 10 * time.Minute}
 	}
-	c := &cliCtx{cliEnv: env}
+	c := &cliCtx{CLIEnv: env}
 	if err := c.run(args); err != nil {
 		if c.asJSON {
 			_ = json.NewEncoder(c.Stdout).Encode(map[string]any{"ok": false, "error": err.Error()})
@@ -115,7 +115,7 @@ func (c *cliCtx) run(args []string) error {
 			return err
 		}
 		var res struct {
-			User *userView `json:"user"`
+			User *User `json:"user"`
 		}
 		if err := c.apiCall(cfg, "GET", "/me", nil, "", -1, &res); err != nil {
 			return err
@@ -189,7 +189,7 @@ func normalizeBaseURL(raw string) (string, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return "", fmt.Errorf("invalid server URL %q", raw)
 	}
-	u.Path = strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), apiPrefix)
+	u.Path = strings.TrimSuffix(strings.TrimSuffix(u.Path, "/"), APIPrefix)
 	u.RawQuery, u.Fragment = "", ""
 	return strings.TrimSuffix(u.String(), "/"), nil
 }
@@ -229,7 +229,7 @@ func parseFlags(args []string, takesVal map[string]bool) (map[string]string, []s
 }
 
 func (c *cliCtx) apiCall(cfg cliConfig, method, p string, body io.Reader, ctype string, size int64, out any) error {
-	req, err := http.NewRequest(method, cfg.URL+apiPrefix+p, body)
+	req, err := http.NewRequest(method, cfg.URL+APIPrefix+p, body)
 	if err != nil {
 		return err
 	}
@@ -294,18 +294,19 @@ func (c *cliCtx) cmdLogin(args []string) error {
 	}
 	tok := f["token"]
 	if tok == "" && c.Stdin != nil {
-		tok, _ = bufio.NewReader(c.Stdin).ReadString('\n')
+		line, _ := bufio.NewReader(c.Stdin).ReadString('\n')
+		tok = line
 	}
 	if strings.TrimSpace(tok) == "" {
 		tok = c.Getenv("HOARD_TOKEN")
 	}
 	tok = strings.TrimSpace(tok)
-	if !strings.HasPrefix(tok, apiKeyPrefix) {
+	if !strings.HasPrefix(tok, APIKeyPrefix) {
 		return errors.New("API key must start with hrd_")
 	}
 	cfg := cliConfig{URL: base, Token: tok}
 	var res struct {
-		User *userView `json:"user"`
+		User *User `json:"user"`
 	}
 	if err := c.apiCall(cfg, "GET", "/me", nil, "", -1, &res); err != nil {
 		return err
@@ -356,9 +357,9 @@ func (c *cliCtx) cmdUpload(args []string) error {
 		return err
 	}
 	var res struct {
-		File fileRecord `json:"file"`
+		File File `json:"file"`
 	}
-	if info.Size() <= defaultChunkBytes {
+	if info.Size() <= DefaultChunkSizeBytes {
 		ep := "/files/upload/" + url.PathEscape(name)
 		if f["ttl"] != "" {
 			ep += "?ttl=" + url.QueryEscape(f["ttl"])
@@ -374,9 +375,9 @@ func (c *cliCtx) cmdUpload(args []string) error {
 		if err := c.apiJSON(cfg, "POST", "/files/uploads", map[string]any{"filename": name, "size": info.Size(), "ttl": f["ttl"]}, &initRes); err != nil {
 			return err
 		}
-		cs := min(int64(defaultChunkBytes), initRes.ChunkSize)
+		cs := min(int64(DefaultChunkSizeBytes), initRes.ChunkSize)
 		if cs <= 0 {
-			cs = defaultChunkBytes
+			cs = DefaultChunkSizeBytes
 		}
 		chunks := int((info.Size() + cs - 1) / cs)
 		for i := 0; i < chunks; i++ {
@@ -408,7 +409,7 @@ func (c *cliCtx) cmdFiles(args []string) error {
 	switch sub {
 	case "list":
 		var res struct {
-			Files []fileRecord `json:"files"`
+			Files []File `json:"files"`
 		}
 		if err := c.apiCall(cfg, "GET", "/files", nil, "", -1, &res); err != nil {
 			return err

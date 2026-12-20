@@ -1,4 +1,5 @@
 .DS_Store
+node_modules/
 .env
 .env.*
 !.env.example
@@ -6,5 +7,6 @@
 .data/
 data/
 dist/
-hoard
+server/dist/*
+!server/dist/.gitkeep
 *.log

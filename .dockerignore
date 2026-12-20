@@ -6,6 +6,10 @@
 .data
 data
 dist
+node_modules
+apps/console/node_modules
+server/dist/*
+!server/dist/.gitkeep
 .env
 .env.*
 *.log

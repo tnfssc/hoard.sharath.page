@@ -1,0 +1,11 @@
+pnpm-lock.yaml
+**/dist/
+**/.tmp/
+**/routeTree.gen.ts
+legacy/
+skills/
+wisdom/
+server/
+.agents/
+.github/
+README.md
