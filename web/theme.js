@@ -5,8 +5,8 @@
     var r = document.documentElement;
     r.classList.toggle("dark", dark);
     r.style.colorScheme = dark ? "dark" : "light";
-  } catch (_e) {
-    /* storage blocked: keep dark */
+  } catch (_) {
     document.documentElement.classList.add("dark");
+    document.documentElement.style.colorScheme = "dark";
   }
 })();

@@ -5,11 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Hoard</title>
     <link rel="icon" href="/logo.svg" type="image/svg+xml" />
-    <!-- Sets the theme class before paint. External file: CSP allows no inline scripts. -->
-    <script src="/theme-init.js"></script>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/style.css" />
   </head>
   <body>
-    <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <div id="app"></div>
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>

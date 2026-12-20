@@ -1,31 +1,31 @@
 ---
 name: files-host
-description: Radical lean standalone file/media host (2026-12-20 user decision); collapsed into one Go package (server/internal/hoard) and a tiny zero-bloat React 19 SPA (apps/console). Full platform prototype remains archived on sharath/platform.
+description: Zero-dependency standalone file/media host (2026-12-20 user decision); flat Go 1.27 stdlib package + atomic state.json + zero-build embedded web UI (~2,000 LOC total, ~6 MB static binary). Full platform prototype remains archived on sharath/platform.
 ---
 
 # Files host (2026-12-20 user decision)
 
 User decided on 2026-12-20 to replace `hoard.sharath.page` with a focused, minimal file/media host and aggressively
-delete all unnecessary code (`sharath/platform` retains the full platform prototype if ever resumed).
+delete every unnecessary layer (`sharath/platform` retains the full platform prototype if ever resumed).
 
-## Architecture (Radical Lean Pass)
+## Zero-Dependency Architecture (~2,000 LOC, 0 Go deps, 0 npm deps)
 
-- **One Go package (`server/internal/hoard` + `server/cmd/hoard/main.go`, ~1,500 LOC including tests):**
-  - Pure-Go `modernc.org/sqlite` + `golang.org/x/crypto` (2 direct Go deps; static `CGO_ENABLED=0` binary ~13 MB;
-    `distroless/static` Docker image).
-  - 4 SQLite tables (`schema.sql`): `users`, `sessions`, `api_keys`, `files`. No orgs, members, invitations,
-    admin panel, password resets, or separate quota tables. First account bootstraps; `SIGNUP_MODE=closed` default.
-  - Blobs stored at `DATA_DIR/files/blobs/<id>`; staged uploads at `DATA_DIR/files/uploads/<upload_id>/`; optional
-    per-user storage cap via `MAX_STORAGE_BYTES`; background sweeper removes expired files and stale uploads.
+- **Flat root Go 1.27 package (`main.go`, `store.go`, `api.go`, `cli.go`, `hoard_test.go`):**
+  - **0 external Go dependencies** (`go.mod` has no `require` lines): `crypto/pbkdf2` (PBKDF2-HMAC-SHA256, 210k
+    iterations), `net/http` + `CrossOriginProtection`, `embed`. Static `CGO_ENABLED=0` binary ~6 MB, wrapped in
+    `distroless/static`.
+  - **Atomic JSON store (`DATA_DIR/state.json`):** mutex-protected in-memory maps (`users`, `sessions`, `apiKeys`,
+    `files`) persisted atomically via temp file + `Sync` + `os.Rename` (`0600`). No SQLite, no migrations.
+  - First account bootstraps; `SIGNUP_MODE=closed` by default; optional `MAX_STORAGE_BYTES`; background sweeper
+    removes expired files, expired sessions, and stale chunked upload directories.
   - Direct (`PUT /files/upload/{filename}`) and chunked (`POST /files/uploads` → `PUT .../chunks/{i}` →
     `POST .../complete`, `DELETE ...`) uploads, plus `PATCH /files/{id}` (expiry) and `DELETE /files/{id}`.
   - Public `/f/{id}/{filename}` serving with full HTTP `Range` seeking, `Cross-Origin-Resource-Policy: cross-origin`,
     `?download=1`, and same-origin `Content-Security-Policy: sandbox` for HTML/SVG (or `302` redirect to `FILES_DOMAIN`).
   - Built-in CLI (`hoard login`, `logout`, `whoami`, `upload`, `files [list|delete]`, `--json`, `HOARD_URL`/`HOARD_TOKEN`).
-- **One tiny React 19 SPA (`apps/console/src/`, 8 source files + unit tests):**
-  - Only 4 runtime dependencies (`react`, `react-dom`, `lucide-react`, `sonner` — no TanStack Router, TanStack Query,
-    Radix UI, CVA, or `tw-animate-css`).
-  - Obsidian-black playful theme with Hoard butter-gold yellow (`--primary: oklch(0.88 0.175 95)`), sticky top header
-    with gliding active pill, and watchdog-hardened native View Transitions (`withViewTransition` with `data-vt-dir`,
-    adaptive hero↔compact dropzone dock, in-grid uploading cards, shared-element Card ↔ Cinema Preview Stage morph
-    with `←`/`→`/`Esc` stepping, gliding filter pills, styled native `<select>` expiry pickers, inline two-step delete).
+- **Zero-build embedded web UI (`web/index.html`, `theme.js`, `style.css`, `app.js`, `logo.svg`):**
+  - Zero Node/pnpm/Vite/React/Tailwind — ~5 KB gzipped total, served via `//go:embed web` with CSP `script-src 'self'`.
+  - Obsidian-black + butter-gold yellow theme, sticky top header with gliding `nav-pill`, watchdog-hardened
+    directional native View Transitions (`withVT`), adaptive hero↔compact dropzone dock, clipboard paste (`Cmd/Ctrl+V`),
+    in-grid uploading cards with progress & chunk counter, shared-element Card ↔ Cinema Preview Stage (`←`/`→`/`Esc`),
+    gliding filter pills, inline expiry `<select>`, inline two-step delete, API keys, and Settings.

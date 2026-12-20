@@ -1,20 +1,20 @@
 # Hoard
 
-A self-hostable file and media host in **one binary**. Drop, paste, or upload videos, images, and artifacts from the web UI or CLI, and get instant unguessable share links with configurable expiry (including optional never-expire).
+A self-hostable file and media host in **one zero-dependency Go binary** (~6 MB). Drop, paste, or upload videos, images, and artifacts from the web UI or CLI, and get instant unguessable share links with configurable expiry (including optional never-expire).
 
-- **Web console:** obsidian-black UI with drag-and-drop, file picker, clipboard paste (`Cmd/Ctrl+V`), media gallery, shared-element Cinema Preview Stage, one-click Copy Link, inline expiry updates, and native View Transitions.
+- **Zero dependencies, zero build step:** pure Go 1.27 stdlib + embedded vanilla ES module UI (`web/`). No Node, no npm, no SQLite, no CGO.
+- **Obsidian-black web UI:** drag-and-drop, file picker, clipboard paste (`Cmd/Ctrl+V`), media gallery, shared-element Cinema Preview Stage (`←`/`→`/`Esc`), one-click Copy Link, inline expiry updates, and native View Transitions.
 - **Large video support:** files >50 MiB automatically stream in resumable chunks so multi-gigabyte videos upload cleanly behind Cloudflare Tunnel's 100 MB request cap.
 - **Safe public serving (`/f/{id}/{filename}`):** full HTTP `Range` seeking for video/audio, `Cross-Origin-Resource-Policy: cross-origin`, same-origin CSP sandboxing for HTML/SVG (or serve on a dedicated `FILES_DOMAIN`).
-- **API keys & CLI:** `hrd_…` API keys and a built-in CLI (`hoard login`, `hoard upload`, `hoard files`) in the same static binary.
+- **Built-in CLI:** `hrd_…` API keys and `hoard login`, `hoard upload`, `hoard files` in the same static binary.
 
 ## Quick start
 
 ### Binary
 
 ```sh
-mise install && pnpm install
-pnpm build           # console SPA -> embedded -> dist/hoard
-./dist/hoard         # serves on :3000, data in ./data
+CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o hoard .
+./hoard            # serves on :3000, data in ./data
 ```
 
 Open http://localhost:3000 and create your account (first account bootstraps; `SIGNUP_MODE=closed` by default so strangers cannot register).
@@ -45,8 +45,7 @@ The CLI reads `~/.config/hoard/config.json` (`HOARD_CONFIG` moves it), or `HOARD
 | -------------------------- | ------------------------- | ------------------------------------------------------------------- |
 | `PORT` / `ADDR`            | `3000` / `:$PORT`         | Listen address                                                      |
 | `BASE_URL`                 | `http://localhost:$PORT`  | Public URL: links, cookie security (`https` → `Secure` + `__Host-`) |
-| `DATA_DIR`                 | `./data` (`/data` Docker) | Database and uploaded blobs                                         |
-| `DATABASE_URL`             | `file:$DATA_DIR/hoard.db` | Local SQLite database file                                          |
+| `DATA_DIR`                 | `./data` (`/data` Docker) | State (`state.json`) and uploaded blobs                             |
 | `FILES_DEFAULT_TTL`        | `3d`                      | Default file lifetime (`24h`, `3d`, `7d`, `30d`, `never`)           |
 | `FILES_MAX_TTL`            | —                         | Optional cap on file lifetime                                       |
 | `FILES_ALLOW_NEVER_EXPIRE` | `true`                    | Allow uploads with no expiry                                        |
@@ -54,15 +53,15 @@ The CLI reads `~/.config/hoard/config.json` (`HOARD_CONFIG` moves it), or `HOARD
 | `FILES_DOMAIN`             | —                         | Optional separate hostname for `/f/...` public file links           |
 | `MAX_STORAGE_BYTES`        | `0` (unlimited)           | Optional per-user storage cap in bytes                              |
 | `SIGNUP_MODE`              | `closed`                  | `closed` (bootstrap first account only) or `open`                   |
-| `TRUSTED_PROXIES`          | —                         | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted         |
+| `TRUSTED_PROXIES`          | —                         | IPs/CIDRs whose `X-Forwarded-For` client IP is trusted              |
 | `SESSION_TTL`              | `720h`                    | Sliding browser session lifetime (minimum `1h`)                     |
 
 ## Develop
 
 ```sh
-mise install && pnpm install
-pnpm dev       # http://localhost:3000 — Go server proxying Vite HMR
-pnpm run ci    # format:check, typecheck, lint, test (Go + Vitest), build
+go test -race ./...
+go vet ./...
+go run .
 ```
 
 Layout and conventions: [AGENTS.md](AGENTS.md). Core API: [docs/core-api.md](docs/core-api.md).

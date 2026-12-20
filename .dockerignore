@@ -1,17 +1,11 @@
 .git
-**/node_modules
-**/dist
-**/.turbo
+.github
+.agents
+.claude
 .tmp
 .data
 data
+dist
 .env
 .env.*
-legacy
-.agents
-.claude
-server/internal/hoard/dist/*
-!server/internal/hoard/dist/.gitkeep
-
-# Built per arch inside the image (and by scripts/fetch-edge-runtime.sh locally).
-server/internal/edge/blob/*.zst
+*.log
