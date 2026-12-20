@@ -11,7 +11,7 @@ COPY . .
 RUN pnpm install --offline --frozen-lockfile --trust-lockfile \
     && pnpm --filter @hoard/console build
 
-FROM --platform=$BUILDPLATFORM golang:1.27.3-trixie AS server
+FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie AS server
 ARG TARGETARCH
 ARG HOARD_VERSION=dev
 WORKDIR /src/server
