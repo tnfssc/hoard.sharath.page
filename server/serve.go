@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -12,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -22,6 +24,10 @@ var spaDist embed.FS
 func (s *Server) servePublicFile(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	if !validID(id) {
+		if validLegacyToken(id) {
+			s.serveLegacyFile(w, r, "", id)
+			return
+		}
 		http.Error(w, "Not found.", http.StatusNotFound)
 		return
 	}
@@ -29,7 +35,15 @@ func (s *Server) servePublicFile(w http.ResponseWriter, r *http.Request) {
 	var exp sql.NullInt64
 	err := s.db.sql.QueryRowContext(r.Context(), `SELECT id, filename, content_type, size, sha256, expires_at, created_at FROM files WHERE id = ?`, id).
 		Scan(&f.ID, &f.Filename, &f.ContentType, &f.Size, &f.SHA256, &exp, &f.CreatedAt)
-	if errors.Is(err, sql.ErrNoRows) || (exp.Valid && exp.Int64 <= s.now().UnixMilli()) {
+	if errors.Is(err, sql.ErrNoRows) {
+		if validLegacyToken(id) {
+			s.serveLegacyFile(w, r, "", id)
+			return
+		}
+		http.Error(w, "Not found.", http.StatusNotFound)
+		return
+	}
+	if exp.Valid && exp.Int64 <= s.now().UnixMilli() {
 		http.Error(w, "Not found.", http.StatusNotFound)
 		return
 	}
@@ -50,8 +64,67 @@ func (s *Server) servePublicFile(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target, http.StatusFound)
 		return
 	}
+	s.serveBlob(w, r, f.Filename, f.ContentType, f.SHA256, f.ExpiresAt, s.blobPath(f.ID))
+}
 
-	fp, err := os.Open(s.blobPath(f.ID))
+func (s *Server) serveLegacyTenantFile(w http.ResponseWriter, r *http.Request) {
+	tenant, id := r.PathValue("tenant"), r.PathValue("id")
+	if !validLegacyToken(tenant) || !validLegacyToken(id) {
+		http.Error(w, "Not found.", http.StatusNotFound)
+		return
+	}
+	s.serveLegacyFile(w, r, tenant, id)
+}
+
+func validLegacyToken(s string) bool {
+	if len(s) == 0 || len(s) > 32 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// serveLegacyFile serves read-only files created by the previous flat-file Hoard
+// (/data/<id>/{meta.json,blob} or /data/t/<tenant>/<id>/{meta.json,blob}) so
+// already-shared links stay alive until their original expires_at passes.
+func (s *Server) serveLegacyFile(w http.ResponseWriter, r *http.Request, tenant, id string) {
+	dir := filepath.Join(s.cfg.DataDir, id)
+	if tenant != "" {
+		dir = filepath.Join(s.cfg.DataDir, "t", tenant, id)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "meta.json"))
+	if err != nil {
+		http.Error(w, "Not found.", http.StatusNotFound)
+		return
+	}
+	var m struct {
+		Filename    string    `json:"filename"`
+		ContentType string    `json:"content_type"`
+		ExpiresAt   time.Time `json:"expires_at"`
+	}
+	if json.Unmarshal(raw, &m) != nil || (!m.ExpiresAt.IsZero() && !s.now().Before(m.ExpiresAt)) {
+		http.Error(w, "Not found.", http.StatusNotFound)
+		return
+	}
+	ct := m.ContentType
+	if ct == "" {
+		ct = "application/octet-stream"
+	}
+	var expMs *int64
+	if !m.ExpiresAt.IsZero() {
+		v := m.ExpiresAt.UnixMilli()
+		expMs = &v
+	}
+	s.serveBlob(w, r, CleanFilename(m.Filename), ct, "", expMs, filepath.Join(dir, "blob"))
+}
+
+func (s *Server) serveBlob(w http.ResponseWriter, r *http.Request, filename, contentType, sum string, expiresAt *int64, blobPath string) {
+	fp, err := os.Open(blobPath)
 	if err != nil {
 		http.Error(w, "Not found.", http.StatusNotFound)
 		return
@@ -64,7 +137,7 @@ func (s *Server) servePublicFile(w http.ResponseWriter, r *http.Request) {
 	}
 
 	h := w.Header()
-	h.Set("Content-Type", f.ContentType)
+	h.Set("Content-Type", contentType)
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("Cross-Origin-Resource-Policy", "cross-origin")
@@ -75,7 +148,7 @@ func (s *Server) servePublicFile(w http.ResponseWriter, r *http.Request) {
 		disp = "attachment"
 	}
 	if s.cfg.FilesDomain == "" {
-		mt := mediaBaseType(f.ContentType)
+		mt := mediaBaseType(contentType)
 		if isSafeInlineMedia(mt) {
 			if mt == "application/pdf" {
 				h.Set("Content-Security-Policy", "default-src 'none'; object-src 'self'; style-src 'unsafe-inline'")
@@ -89,18 +162,18 @@ func (s *Server) servePublicFile(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	h.Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": f.Filename}))
-	if len(f.SHA256) >= 32 {
-		h.Set("ETag", fmt.Sprintf(`"%s"`, f.SHA256[:32]))
+	h.Set("Content-Disposition", mime.FormatMediaType(disp, map[string]string{"filename": filename}))
+	if len(sum) >= 32 {
+		h.Set("ETag", fmt.Sprintf(`"%s"`, sum[:32]))
 	}
-	if f.ExpiresAt == nil {
+	if expiresAt == nil {
 		h.Set("Cache-Control", "public, max-age=3600")
-	} else if time.Until(time.UnixMilli(*f.ExpiresAt)) > 5*time.Minute {
+	} else if time.Until(time.UnixMilli(*expiresAt)) > 5*time.Minute {
 		h.Set("Cache-Control", "public, max-age=300")
 	} else {
 		h.Set("Cache-Control", "no-cache")
 	}
-	http.ServeContent(w, r, f.Filename, info.ModTime(), fp)
+	http.ServeContent(w, r, filename, info.ModTime(), fp)
 }
 
 func mediaBaseType(ct string) string {

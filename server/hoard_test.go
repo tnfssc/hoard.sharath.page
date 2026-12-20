@@ -284,3 +284,46 @@ func TestCLIFlow(t *testing.T) {
 		t.Fatalf("delete: %d %s", code, errb)
 	}
 }
+
+func TestLegacyFileLinks(t *testing.T) {
+	srv, ts, _ := newTestServer(t, nil)
+	writeLegacy := func(dir, name, ct, body string, exp time.Time) {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		meta, _ := json.Marshal(map[string]any{"filename": name, "content_type": ct, "expires_at": exp})
+		_ = os.WriteFile(filepath.Join(dir, "meta.json"), meta, 0o600)
+		_ = os.WriteFile(filepath.Join(dir, "blob"), []byte(body), 0o600)
+	}
+
+	now := srv.now()
+	writeLegacy(filepath.Join(srv.cfg.DataDir, "t", "s", "mlosz"), "bone.apk", "application/vnd.android.package-archive", "apk-bytes", now.Add(time.Hour))
+	writeLegacy(filepath.Join(srv.cfg.DataDir, "abc12"), "old.txt", "text/plain", "root-bytes", now.Add(time.Hour))
+	writeLegacy(filepath.Join(srv.cfg.DataDir, "t", "s", "old99"), "gone.txt", "text/plain", "expired", now.Add(-time.Minute))
+
+	res, err := http.Get(ts.URL + "/t/s/f/mlosz/bone.apk")
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("legacy tenant link failed: %v %v", err, res.StatusCode)
+	}
+	b, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if string(b) != "apk-bytes" {
+		t.Fatalf("unexpected body %q", string(b))
+	}
+
+	res2, err := http.Get(ts.URL + "/f/abc12/old.txt")
+	if err != nil || res2.StatusCode != http.StatusOK {
+		t.Fatalf("legacy root link failed: %v %v", err, res2.StatusCode)
+	}
+	b2, _ := io.ReadAll(res2.Body)
+	_ = res2.Body.Close()
+	if string(b2) != "root-bytes" {
+		t.Fatalf("unexpected root body %q", string(b2))
+	}
+
+	res3, _ := http.Get(ts.URL + "/t/s/f/old99/gone.txt")
+	_ = res3.Body.Close()
+	if res3.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for expired legacy link, got %d", res3.StatusCode)
+	}
+}

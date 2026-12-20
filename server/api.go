@@ -114,9 +114,12 @@ func (s *Server) Handler() http.Handler {
 	publicFiles := http.NewServeMux()
 	publicFiles.HandleFunc("GET /f/{id}", s.servePublicFile)
 	publicFiles.HandleFunc("GET /f/{id}/{filename...}", s.servePublicFile)
+	publicFiles.HandleFunc("GET /t/{tenant}/f/{id}", s.serveLegacyTenantFile)
+	publicFiles.HandleFunc("GET /t/{tenant}/f/{id}/{filename...}", s.serveLegacyTenantFile)
 
 	controlWithFiles := http.NewServeMux()
 	controlWithFiles.Handle("/f/", publicFiles)
+	controlWithFiles.Handle("/t/", publicFiles)
 	controlWithFiles.Handle("/", s.securityHeaders(controlMux))
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
