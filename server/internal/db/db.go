@@ -1,7 +1,5 @@
-// Package db opens hoard's SQLite-family database and applies the embedded
-// migrations. All SQL in hoard stays portable SQLite so the driver is a
-// one-line choice here: modernc.org/sqlite (default, pure Go) or tursogo
-// (DB_DRIVER=turso, the Turso engine). Same file format.
+// Package db opens hoard's SQLite database (pure-Go modernc.org/sqlite) and
+// applies the embedded migrations.
 package db
 
 import (
@@ -17,47 +15,21 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite"
-	_ "turso.tech/database/tursogo"
 )
 
 //go:embed migrations/*.sql
 var migrations embed.FS
 
-// Driver names accepted by DB_DRIVER.
-const (
-	DriverTurso  = "turso"
-	DriverSQLite = "sqlite"
-)
-
-// Open opens the database at a file: URL and runs pending migrations.
-// dataDir receives the tursogo native-library cache when TURSO_GO_CACHE_DIR
-// is unset (turso only), so read-only root filesystems keep working.
-func Open(ctx context.Context, driver, url, dataDir string) (*sql.DB, error) {
+// Open opens the SQLite database at a file: URL and runs pending migrations.
+func Open(ctx context.Context, url string) (*sql.DB, error) {
 	path, ok := strings.CutPrefix(url, "file:")
 	if !ok {
-		return nil, fmt.Errorf("DATABASE_URL must be a file: URL (remote Turso is not supported yet), got %q", url)
+		return nil, fmt.Errorf("DATABASE_URL must be a file: URL, got %q", url)
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return nil, fmt.Errorf("create database dir: %w", err)
 	}
-
-	var db *sql.DB
-	var err error
-	switch driver {
-	case DriverTurso:
-		if os.Getenv("TURSO_GO_CACHE_DIR") == "" {
-			cache := filepath.Join(dataDir, ".cache", "turso")
-			if err := os.MkdirAll(cache, 0o750); err != nil {
-				return nil, fmt.Errorf("create turso cache dir: %w", err)
-			}
-			_ = os.Setenv("TURSO_GO_CACHE_DIR", cache)
-		}
-		db, err = sql.Open("turso", path)
-	case DriverSQLite:
-		db, err = sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate")
-	default:
-		return nil, fmt.Errorf("DB_DRIVER must be %s or %s, got %q", DriverTurso, DriverSQLite, driver)
-	}
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)&_txlock=immediate")
 	if err != nil {
 		return nil, err
 	}
@@ -72,8 +44,7 @@ func Open(ctx context.Context, driver, url, dataDir string) (*sql.DB, error) {
 	return db, nil
 }
 
-// Migrate applies every embedded migration not yet recorded, in name order,
-// each inside its own transaction.
+// Migrate applies every embedded migration not yet recorded, in name order.
 func Migrate(ctx context.Context, db *sql.DB) error {
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version TEXT PRIMARY KEY, applied_at INTEGER NOT NULL)`); err != nil {

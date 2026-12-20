@@ -1,27 +1,24 @@
 import { ThemeProvider } from "@hoard/ui/components/theme-provider";
 import { Button } from "@hoard/ui/components/ui/button";
 import { Toaster } from "@hoard/ui/components/ui/sonner";
-import { TooltipProvider } from "@hoard/ui/components/ui/tooltip";
 import type { QueryClient } from "@tanstack/react-query";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Outlet, createRootRouteWithContext } from "@tanstack/react-router";
 import { ShieldAlert } from "lucide-react";
-import { useEffect } from "react";
 
 import { AdminHeader } from "@/components/admin-header";
-import { followPrincipal, meQuery, signInHref } from "@/lib/hoard";
+import { meQuery, signInHref } from "@/lib/hoard";
 
 export interface RouterContext {
   queryClient: QueryClient;
 }
 
 export const Route = createRootRouteWithContext<RouterContext>()({
-  // UX guard only: every admin API call is checked server-side.
   beforeLoad: async ({ context }) => {
     const me = await context.queryClient.ensureQueryData(meQuery);
     if (!me.user) {
       window.location.assign(signInHref());
-      await new Promise(() => {}); // hold rendering while the browser leaves
+      await new Promise(() => {});
     }
   },
   component: Root,
@@ -30,17 +27,14 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 function Root() {
   return (
     <ThemeProvider>
-      <TooltipProvider>
-        <Gate />
-        <Toaster />
-      </TooltipProvider>
+      <Gate />
+      <Toaster />
     </ThemeProvider>
   );
 }
 
 function Gate() {
   const { data: me } = useSuspenseQuery(meQuery);
-  useEffect(() => followPrincipal(me), [me]);
   if (!me.user?.platformAdmin) return <NotAuthorized />;
   return (
     <div className="flex min-h-svh flex-col">

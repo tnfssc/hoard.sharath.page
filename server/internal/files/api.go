@@ -42,14 +42,14 @@ func mapErr(err error) error {
 	return err
 }
 
-func writeUploadResponse(w http.ResponseWriter, r *http.Request, f *File, txid int64) {
+func writeUploadResponse(w http.ResponseWriter, r *http.Request, f *File) {
 	if r.URL.Query().Get("format") == "text" {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusCreated)
 		_, _ = io.WriteString(w, f.URL+"\n")
 		return
 	}
-	api.WriteJSON(w, http.StatusCreated, map[string]any{"file": f, "txid": txid})
+	api.WriteJSON(w, http.StatusCreated, map[string]any{"file": f})
 }
 
 func (h *API) list(w http.ResponseWriter, r *http.Request) error {
@@ -75,12 +75,12 @@ func (h *API) uploadRaw(w http.ResponseWriter, r *http.Request) error {
 	if r.ContentLength > maxSingle {
 		return mapErr(ErrTooLarge)
 	}
-	f, txid, err := h.svc.Upload(r.Context(), orgID, p.UserID, r.PathValue("filename"),
+	f, err := h.svc.Upload(r.Context(), orgID, p.UserID, r.PathValue("filename"),
 		r.Header.Get("Content-Type"), r.URL.Query().Get("ttl"), http.MaxBytesReader(w, r.Body, maxSingle), maxSingle)
 	if err != nil {
 		return mapErr(err)
 	}
-	writeUploadResponse(w, r, f, txid)
+	writeUploadResponse(w, r, f)
 	return nil
 }
 
@@ -147,11 +147,11 @@ func (h *API) chunkedComplete(w http.ResponseWriter, r *http.Request) error {
 	if err := api.Decode(r, &b); err != nil {
 		return err
 	}
-	f, txid, err := h.svc.CompleteChunked(r.Context(), orgID, r.PathValue("id"), b.Chunks)
+	f, err := h.svc.CompleteChunked(r.Context(), orgID, r.PathValue("id"), b.Chunks)
 	if err != nil {
 		return mapErr(err)
 	}
-	writeUploadResponse(w, r, f, txid)
+	writeUploadResponse(w, r, f)
 	return nil
 }
 
@@ -183,11 +183,11 @@ func (h *API) updateExpiry(w http.ResponseWriter, r *http.Request) error {
 	if b.TTL == "" {
 		return api.Error(http.StatusBadRequest, "invalid", "Send ttl to update expiry.")
 	}
-	f, txid, err := h.svc.UpdateExpiry(r.Context(), orgID, r.PathValue("id"), b.TTL)
+	f, err := h.svc.UpdateExpiry(r.Context(), orgID, r.PathValue("id"), b.TTL)
 	if err != nil {
 		return mapErr(err)
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"file": f, "txid": txid})
+	api.WriteJSON(w, http.StatusOK, map[string]any{"file": f})
 	return nil
 }
 
@@ -196,11 +196,10 @@ func (h *API) del(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	txid, err := h.svc.Delete(r.Context(), orgID, r.PathValue("id"))
-	if err != nil {
+	if err := h.svc.Delete(r.Context(), orgID, r.PathValue("id")); err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"txid": txid})
+	api.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
 	return nil
 }
 
@@ -217,10 +216,10 @@ func (h *API) setOrgDefaults(w http.ResponseWriter, r *http.Request) error {
 	if err := api.Decode(r, &b); err != nil {
 		return err
 	}
-	spec, txid, err := h.svc.SetOrgDefaultTTL(r.Context(), orgID, b.DefaultTTL)
+	spec, err := h.svc.SetOrgDefaultTTL(r.Context(), orgID, b.DefaultTTL)
 	if err != nil {
 		return mapErr(err)
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"defaultFileTtl": spec, "txid": txid})
+	api.WriteJSON(w, http.StatusOK, map[string]any{"defaultFileTtl": spec})
 	return nil
 }

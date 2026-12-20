@@ -11,24 +11,22 @@ import {
 import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
 import { relativeTime } from "@hoard/ui/lib/format";
-import { useLiveQuery } from "@tanstack/react-db";
-import { useQuery } from "@tanstack/react-query";
+import { humanError } from "@hoard/ui/lib/human-error";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { MoreHorizontal } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { ResetPasswordDialog } from "@/components/reset-password-dialog";
-import { meQuery } from "@/lib/hoard";
-import { toastOnFailure, useLive } from "@/lib/live";
+import { adminUsersQuery, hoard, meQuery } from "@/lib/hoard";
 
 export const Route = createFileRoute("/users")({
   component: Users,
 });
 
 function Users() {
-  const { users: collection } = useLive();
-  // Live: sign-ups, joins and other admins' bans show without a reload.
-  const users = useLiveQuery((q) => q.from({ u: collection }).orderBy(({ u }) => u.createdAt, "asc"));
+  const users = useQuery(adminUsersQuery);
   const me = useQuery(meQuery);
 
   return (
@@ -39,9 +37,9 @@ function Users() {
           Ban accounts or grant platform admin. Banning signs the user out everywhere.
         </p>
       </div>
-      {users.isLoadingError ? (
+      {users.isError ? (
         <p className="text-sm text-muted-foreground">Users could not be loaded. Refresh to retry.</p>
-      ) : !users.isReady ? (
+      ) : users.isPending ? (
         <Skeleton className="h-64 w-full" />
       ) : (
         <div className="rounded-lg border">
@@ -58,7 +56,7 @@ function Users() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {users.data.map((u) => (
+              {users.data.users.map((u) => (
                 <UserRow key={u.id} user={u} isSelf={u.id === me.data?.user?.id} />
               ))}
             </TableBody>
@@ -70,9 +68,12 @@ function Users() {
 }
 
 function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
-  const { users } = useLive();
-  // Optimistic: the badge flips now, rolls back if the server refuses.
-  const update = (fn: (draft: AdminUser) => void) => toastOnFailure(users.update(user.id, fn));
+  const queryClient = useQueryClient();
+  const update = useMutation({
+    mutationFn: (body: { banned?: boolean; platformAdmin?: boolean }) => hoard.admin.updateUser(user.id, body),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["admin", "users"] }),
+    onError: (err) => toast.error(humanError(err)),
+  });
   const banned = user.bannedAt !== null;
   const [resetOpen, setResetOpen] = useState(false);
 
@@ -93,42 +94,41 @@ function UserRow({ user, isSelf }: { user: AdminUser; isSelf: boolean }) {
       <TableCell className="text-muted-foreground">{relativeTime(user.createdAt)}</TableCell>
       <TableCell>
         {isSelf ? null : (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="icon-sm" aria-label={`Actions for ${user.name}`}>
-                <MoreHorizontal />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                disabled={user.adminViaEnv}
-                onSelect={() =>
-                  update((d) => {
-                    d.platformAdmin = !user.platformAdmin;
-                  })
-                }
-              >
-                {user.platformAdmin ? "Remove platform admin" : "Make platform admin"}
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled={banned} onSelect={() => setResetOpen(true)}>
-                Reset password…
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem
-                variant={banned ? "default" : "destructive"}
-                onSelect={() =>
-                  update((d) => {
-                    d.bannedAt = banned ? null : Date.now();
-                  })
-                }
-              >
-                {banned ? "Unban" : "Ban"}
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={update.isPending}
+                  aria-label={`Actions for ${user.name}`}
+                >
+                  <MoreHorizontal />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  disabled={user.adminViaEnv}
+                  onSelect={() => update.mutate({ platformAdmin: !user.platformAdmin })}
+                >
+                  {user.platformAdmin ? "Remove platform admin" : "Make platform admin"}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled={banned} onSelect={() => setResetOpen(true)}>
+                  Reset password…
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant={banned ? "default" : "destructive"}
+                  onSelect={() => update.mutate({ banned: !banned })}
+                >
+                  {banned ? "Unban" : "Ban"}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <ResetPasswordDialog user={user} open={resetOpen} onOpenChange={setResetOpen} />
+          </>
         )}
-        {isSelf ? null : <ResetPasswordDialog user={user} open={resetOpen} onOpenChange={setResetOpen} />}
       </TableCell>
     </TableRow>
   );

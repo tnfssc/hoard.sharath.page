@@ -36,7 +36,6 @@ type Config struct {
 	SessionTTL    time.Duration
 	QuotaDefaults quota.Limits
 	Files         Files
-	Mail          Mail
 }
 
 // Secure reports whether cookies must carry the Secure attribute.
@@ -113,8 +112,5 @@ func Load(getenv func(string) string) (Config, error) {
 	filesCfg, filesErrs := loadFiles(get)
 	cfg.Files = filesCfg
 	errs = append(errs, filesErrs...)
-	mailCfg, mailErrs := loadMail(get)
-	cfg.Mail = mailCfg
-	errs = append(errs, mailErrs...)
 	return cfg, errors.Join(errs...)
 }

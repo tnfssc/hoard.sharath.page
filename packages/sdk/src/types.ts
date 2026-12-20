@@ -1,7 +1,4 @@
-// Wire types of the hoard core API (/_hoard/api/v1). They mirror the Go JSON
-// in server/internal/{api,store,quota}; docs/core-api.md is the reference.
-// Times are unix milliseconds. Row shapes match the `changes` log rows so a
-// future sync collection can reuse them.
+// Wire types of the hoard core API (/_hoard/api/v1). Times are unix ms.
 
 export type Role = "admin" | "member";
 
@@ -36,7 +33,6 @@ export interface PublicConfig {
   signupMode: "open" | "invite";
   needsBootstrap: boolean;
   baseUrl: string;
-  mailEnabled: boolean;
   filesBaseUrl: string;
   defaultFileTtl: string;
   maxFileTtl: string;
@@ -92,7 +88,6 @@ export interface QuotaLimits {
   storageBytes: number;
 }
 
-/** Per-field admin override; null = platform default. */
 export type QuotaOverrides = { [K in keyof QuotaLimits]: number | null };
 
 export interface Usage {
@@ -151,35 +146,4 @@ export interface AdminOrg extends Org {
   overrides: QuotaOverrides;
   usage: Usage;
   limits: QuotaLimits;
-}
-
-// Live sync shapes (GET /sync/{shape}). Rows of members, invitations,
-// api_keys, my_orgs (Membership) and admin_users (AdminUser) are the REST
-// types above; these are the shapes without a REST twin.
-
-/** `usage` shape: one row per org, keyed by orgId. */
-export interface UsageRow extends Usage {
-  orgId: string;
-  updatedAt: number;
-}
-
-/** `org_quotas` / `admin_org_quotas` shapes: keyed by orgId. */
-export interface OrgQuotaRow {
-  orgId: string;
-  overrides: QuotaOverrides;
-  limits: QuotaLimits;
-  /** Platform defaults; only on `admin_org_quotas`. */
-  defaults?: QuotaLimits;
-  updatedAt: number;
-}
-
-/** `admin_orgs` shape: join `admin_org_quotas` on orgId for limits. */
-export interface AdminOrgRow extends Org {
-  members: number;
-  usage: Usage;
-}
-
-/** Change-log position a mutation produced; the sync feed confirms it. */
-export interface TxResult {
-  txid: number;
 }

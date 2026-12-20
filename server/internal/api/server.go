@@ -1,6 +1,4 @@
-// Package api is hoard's core HTTP API, served under /_hoard/api/v1. The
-// admin and console panels are ordinary clients of it: session cookie plus
-// the CSRF header, no private shortcuts. See docs/core-api.md.
+// Package api is hoard's core HTTP API, served under /_hoard/api/v1.
 package api
 
 import (
@@ -12,63 +10,36 @@ import (
 
 	"hoard.sharath.page/server/internal/auth"
 	"hoard.sharath.page/server/internal/config"
-	"hoard.sharath.page/server/internal/livesync"
-	"hoard.sharath.page/server/internal/mail"
 	"hoard.sharath.page/server/internal/store"
 )
 
-// Prefix is where the core API lives on the control-plane host.
 const Prefix = "/_hoard/api/v1"
-
-// CSRFHeader must accompany every unsafe request not authenticated by an
-// API key. Browsers cannot attach custom headers cross-origin without a
-// CORS preflight, which hoard never grants.
 const CSRFHeader = "X-Hoard-CSRF"
 
 type Server struct {
 	cfg     config.Config
 	st      *store.Store
 	limiter *limiter
-	// resetLimiter caps reset requests per email address (per IP it uses limiter).
-	resetLimiter *limiter
-	mailer       *mail.Sender
-	now          func() time.Time
-	extra        []Route
-	feed         *livesync.Feed
+	now     func() time.Time
+	extra   []Route
 }
 
 func New(cfg config.Config, st *store.Store) *Server {
-	s := &Server{
-		cfg: cfg, st: st, now: time.Now,
-		limiter:      newLimiter(10, time.Minute),
-		resetLimiter: newLimiter(5, time.Hour),
-		mailer:       mail.New(cfg.Mail),
+	return &Server{
+		cfg:     cfg,
+		st:      st,
+		now:     time.Now,
+		limiter: newLimiter(10, time.Minute),
 	}
-	env := livesync.Env{
-		BaseURL:       cfg.BaseURL.String(),
-		IsAdminEmail:  cfg.IsAdminEmail,
-		QuotaDefaults: cfg.QuotaDefaults,
-		Now:           func() time.Time { return s.now() },
-		FileURL:       cfg.FileURL,
-	}
-	s.feed = livesync.New(st, append(livesync.CoreShapes(env), livesync.FileShapes(env)...)...)
-	return s
 }
 
-// Sync is the live sync feed: register data-plane shapes on it, and run its
-// log compaction with Sync().Run(ctx).
-func (s *Server) Sync() *livesync.Feed { return s.feed }
-
 func (s *Server) cookieName() string {
-	// __Host- pins the cookie to this exact host, path / and HTTPS, so tenant
-	// subdomains can neither read nor overwrite it.
 	if s.cfg.Secure() {
 		return "__Host-hoard_session"
 	}
 	return "hoard_session"
 }
 
-// Handler returns the API mux, wrapped with CSRF and principal resolution.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	route := func(pattern string, h func(http.ResponseWriter, *http.Request) error) {
@@ -84,7 +55,6 @@ func (s *Server) Handler() http.Handler {
 	route("POST /auth/sign-up", s.signUp)
 	route("POST /auth/sign-in", s.signIn)
 	route("POST /auth/sign-out", s.signOut)
-	route("POST /auth/password/forgot", s.forgotPassword)
 	route("POST /auth/password/reset", s.resetPassword)
 	route("GET /me", s.getMe)
 	route("PUT /me/active-org", s.setActiveOrg)
@@ -114,9 +84,6 @@ func (s *Server) Handler() http.Handler {
 	route("PUT /admin/orgs/{id}/quota", s.adminSetQuota)
 	route("POST /admin/users/{id}/password-reset", s.adminIssuePasswordReset)
 
-	route("GET /sync", s.syncMux)
-	route("GET /sync/{shape}", s.sync)
-
 	for _, rt := range s.extra {
 		route(rt.Pattern, rt.Handler)
 	}
@@ -128,7 +95,6 @@ func (s *Server) Handler() http.Handler {
 	return cop.Handler(s.withCSRF(s.withPrincipal(mux)))
 }
 
-// Healthz reports whether the database answers.
 func (s *Server) Healthz(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 	defer cancel()
@@ -161,14 +127,12 @@ func principal(r *http.Request) *auth.Principal {
 	return p
 }
 
-// withPrincipal resolves the caller from an API key or the session cookie.
-// A bad bearer token is an error; a bad cookie just means signed out.
 func (s *Server) withPrincipal(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var p *auth.Principal
 		var err error
 		if h := r.Header.Get("Authorization"); h != "" {
-			p, err = s.principalFromKey(r.Context(), h, true)
+			p, err = s.principalFromKey(r.Context(), h)
 			if err != nil {
 				writeErr(w, r, &apiError{http.StatusUnauthorized, "unauthenticated", "Invalid API key."})
 				return
@@ -184,22 +148,7 @@ func (s *Server) withPrincipal(next http.Handler) http.Handler {
 	})
 }
 
-// resolve re-reads the caller from r's credentials without side effects (no
-// cookie renewal, no key touch). Long-lived sync streams use it to notice a
-// sign-out, ban, role change or org switch.
-func (s *Server) resolve(ctx context.Context, r *http.Request) (*auth.Principal, error) {
-	if h := r.Header.Get("Authorization"); h != "" {
-		return s.principalFromKey(ctx, h, false)
-	}
-	c, err := r.Cookie(s.cookieName())
-	if err != nil || c.Value == "" {
-		return nil, nil
-	}
-	return s.principalFromSession(ctx, nil, c.Value)
-}
-
-// principalFromKey resolves a bearer API key; touch records its use.
-func (s *Server) principalFromKey(ctx context.Context, header string, touch bool) (*auth.Principal, error) {
+func (s *Server) principalFromKey(ctx context.Context, header string) (*auth.Principal, error) {
 	key, err := auth.ParseBearer(header)
 	if err != nil {
 		return nil, err
@@ -215,32 +164,26 @@ func (s *Server) principalFromKey(ctx context.Context, header string, touch bool
 	}
 	p := s.userPrincipal(u, auth.ViaAPIKey)
 	p.APIKeyID = k.ID
-	// A key acts with its creator's current role; a creator who left the org
-	// leaves the key without a tenant.
 	if role, err := store.MemberRole(ctx, db, k.OrgID, u.ID); err == nil {
 		p.OrgID, p.Role = k.OrgID, role
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
 	now := s.now().UnixMilli()
-	if touch && (k.LastUsedAt == nil || now-*k.LastUsedAt > time.Minute.Milliseconds()) {
-		if _, err := s.st.Write(ctx, func(tx store.Tx) error { return store.TouchAPIKey(ctx, tx, k.ID, now) }); err != nil {
+	if k.LastUsedAt == nil || now-*k.LastUsedAt > time.Minute.Milliseconds() {
+		if err := s.st.Write(ctx, func(tx store.Tx) error { return store.TouchAPIKey(ctx, tx, k.ID, now) }); err != nil {
 			return nil, err
 		}
 	}
 	return p, nil
 }
 
-// principalFromSession resolves a session cookie. With w == nil it only
-// reads: no cookie clearing, no sliding renewal.
 func (s *Server) principalFromSession(ctx context.Context, w http.ResponseWriter, token string) (*auth.Principal, error) {
 	db := s.st.DB()
 	now := s.now()
 	sess, err := store.SessionByID(ctx, db, auth.HashToken(token), now.UnixMilli())
 	if errors.Is(err, store.ErrNotFound) {
-		if w != nil {
-			s.clearCookie(w)
-		}
+		s.clearCookie(w)
 		return nil, nil
 	}
 	if err != nil {
@@ -264,11 +207,10 @@ func (s *Server) principalFromSession(ctx context.Context, w http.ResponseWriter
 			return nil, err
 		}
 	}
-	// Sliding expiry: renew once less than half the lifetime remains.
 	ttl := s.cfg.SessionTTL.Milliseconds()
-	if w != nil && sess.ExpiresAt-now.UnixMilli() < ttl/2 {
+	if sess.ExpiresAt-now.UnixMilli() < ttl/2 {
 		exp := now.UnixMilli() + ttl
-		if _, err := s.st.Write(ctx, func(tx store.Tx) error {
+		if err := s.st.Write(ctx, func(tx store.Tx) error {
 			return store.ExtendSession(ctx, tx, sess.ID, exp, now.UnixMilli())
 		}); err != nil {
 			return nil, err
@@ -289,8 +231,6 @@ func (s *Server) userPrincipal(u *store.User, via auth.Via) *auth.Principal {
 	}
 }
 
-// isPlatformAdmin: stored flag, or listed in ADMIN_EMAILS (env always wins so
-// an operator can't be locked out by a demotion in the UI).
 func (s *Server) isPlatformAdmin(u *store.User) bool {
 	return u.PlatformAdmin || s.cfg.IsAdminEmail(u.Email)
 }

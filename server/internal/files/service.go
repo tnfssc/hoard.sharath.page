@@ -215,19 +215,19 @@ func (s *Service) GetPublic(ctx context.Context, id string) (*File, string, erro
 	return s.decorate(f), s.blobPath(f.ID), nil
 }
 
-func (s *Service) Upload(ctx context.Context, orgID, userID, filename, declaredCT, ttlSpec string, body io.Reader, maxBytes int64) (*File, int64, error) {
+func (s *Service) Upload(ctx context.Context, orgID, userID, filename, declaredCT, ttlSpec string, body io.Reader, maxBytes int64) (*File, error) {
 	cleanName := CleanFilename(filename)
 	now := s.now()
 	exp, err := s.resolveExpiry(ctx, s.st.DB(), orgID, ttlSpec, now)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	if maxBytes <= 0 || maxBytes > s.cfg.MaxUploadBytes {
 		maxBytes = s.cfg.MaxUploadBytes
 	}
 	tmpPath, size, sum, head, err := s.spoolReader(body, maxBytes)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	return s.commitStaged(ctx, orgID, userID, cleanName, DetectContentType(cleanName, declaredCT, head), size, sum, exp, tmpPath, now)
 }
@@ -277,12 +277,12 @@ func (s *Service) spoolReader(r io.Reader, maxBytes int64) (tmpPath string, size
 	return tmpPath, n, hex.EncodeToString(hasher.Sum(nil)), hc.buf.Bytes(), nil
 }
 
-func (s *Service) commitStaged(ctx context.Context, orgID, userID, filename, contentType string, size int64, sum string, expiresAt *int64, stagedPath string, now time.Time) (*File, int64, error) {
+func (s *Service) commitStaged(ctx context.Context, orgID, userID, filename, contentType string, size int64, sum string, expiresAt *int64, stagedPath string, now time.Time) (*File, error) {
 	id := RandomID()
 	dst := s.blobPath(id)
 	if err := os.Rename(stagedPath, dst); err != nil {
 		_ = os.Remove(stagedPath)
-		return nil, 0, err
+		return nil, err
 	}
 	nowMs := now.UnixMilli()
 	rec := &File{
@@ -290,7 +290,7 @@ func (s *Service) commitStaged(ctx context.Context, orgID, userID, filename, con
 		Size: size, SHA256: sum, ExpiresAt: expiresAt, CreatedAt: nowMs, UpdatedAt: nowMs,
 	}
 	var loaded *File
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	err := s.st.Write(ctx, func(tx store.Tx) error {
 		if err := s.checkQuota(ctx, tx, orgID, size); err != nil {
 			return err
 		}
@@ -306,16 +306,16 @@ func (s *Service) commitStaged(ctx context.Context, orgID, userID, filename, con
 	})
 	if err != nil {
 		_ = os.Remove(dst)
-		return nil, 0, err
+		return nil, err
 	}
-	return s.decorate(loaded), txid, nil
+	return s.decorate(loaded), nil
 }
 
-func (s *Service) UpdateExpiry(ctx context.Context, orgID, id, ttl string) (*File, int64, error) {
+func (s *Service) UpdateExpiry(ctx context.Context, orgID, id, ttl string) (*File, error) {
 	now := s.now()
 	nowMs := now.UnixMilli()
 	var updated *File
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	err := s.st.Write(ctx, func(tx store.Tx) error {
 		cur, err := fileInOrg(ctx, tx, orgID, id)
 		if err != nil {
 			return err
@@ -334,39 +334,38 @@ func (s *Service) UpdateExpiry(ctx context.Context, orgID, id, ttl string) (*Fil
 		return err
 	})
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
-	return s.decorate(updated), txid, nil
+	return s.decorate(updated), nil
 }
 
-func (s *Service) Delete(ctx context.Context, orgID, id string) (int64, error) {
+func (s *Service) Delete(ctx context.Context, orgID, id string) error {
 	nowMs := s.now().UnixMilli()
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		if err := deleteFileRow(ctx, tx, orgID, id); err != nil {
 			return err
 		}
 		return store.RecomputeOrgUsage(ctx, tx, orgID, nowMs)
-	})
-	if err != nil {
-		return 0, err
+	}); err != nil {
+		return err
 	}
 	_ = os.Remove(s.blobPath(id))
-	return txid, nil
+	return nil
 }
 
-func (s *Service) SetOrgDefaultTTL(ctx context.Context, orgID, rawTTL string) (string, int64, error) {
+func (s *Service) SetOrgDefaultTTL(ctx context.Context, orgID, rawTTL string) (string, error) {
 	spec := strings.TrimSpace(rawTTL)
 	if spec != "" {
 		_, normalized, err := s.ValidateTTL(spec)
 		if err != nil {
-			return "", 0, err
+			return "", err
 		}
 		spec = normalized
 	}
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	err := s.st.Write(ctx, func(tx store.Tx) error {
 		return store.SetOrgDefaultFileTTL(ctx, tx, orgID, spec, s.now().UnixMilli())
 	})
-	return spec, txid, err
+	return spec, err
 }
 
 func (s *Service) Sweep(ctx context.Context) int {
@@ -382,7 +381,7 @@ func (s *Service) Sweep(ctx context.Context) int {
 			break
 		}
 		orgs := map[string]bool{}
-		_, err = s.st.Write(ctx, func(tx store.Tx) error {
+		err = s.st.Write(ctx, func(tx store.Tx) error {
 			for _, row := range expired {
 				if err := deleteFileRow(ctx, tx, row.OrgID, row.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 					return err

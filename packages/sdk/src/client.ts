@@ -13,7 +13,6 @@ import type {
   QuotaLimits,
   QuotaOverrides,
   Role,
-  TxResult,
   UploadProgress,
   Usage,
 } from "./types";
@@ -168,35 +167,30 @@ export function createHoardClient(options: ClientOptions = {}) {
         request<Me>("POST", "/auth/sign-up", body),
       signIn: (body: { email: string; password: string }) => request<Me>("POST", "/auth/sign-in", body),
       signOut: () => request<{ ok: true }>("POST", "/auth/sign-out"),
-      /** Always `{ok: true}` for a valid address; needs mail on the server (404 `mail_disabled` otherwise). */
-      forgotPassword: (email: string) => request<{ ok: true }>("POST", "/auth/password/forgot", { email }),
-      /** Sets the new password and signs the user out everywhere. Does not sign in. */
       resetPassword: (body: { token: string; password: string }) =>
         request<{ ok: true }>("POST", "/auth/password/reset", body),
     },
     setActiveOrg: (orgId: string) => request<Me>("PUT", "/me/active-org", { orgId }),
     orgs: {
       list: () => request<{ orgs: Membership[] }>("GET", "/orgs"),
-      create: (body: { name: string; slug?: string }) => request<{ org: Membership } & TxResult>("POST", "/orgs", body),
+      create: (body: { name: string; slug?: string }) => request<{ org: Membership }>("POST", "/orgs", body),
     },
     org: {
       get: () => request<{ org: Membership }>("GET", "/org"),
-      rename: (name: string) => request<TxResult>("PATCH", "/org", { name }),
+      rename: (name: string) => request<{ ok: true }>("PATCH", "/org", { name }),
       setDefaultFileTtl: (defaultFileTtl: string) =>
-        request<{ defaultFileTtl: string } & TxResult>("PATCH", "/org/file-settings", { defaultFileTtl }),
+        request<{ defaultFileTtl: string }>("PATCH", "/org/file-settings", { defaultFileTtl }),
       usage: () => request<{ limits: QuotaLimits; usage: Usage }>("GET", "/org/usage"),
       members: () => request<{ members: Member[] }>("GET", "/org/members"),
-      setRole: (userId: string, role: Role) => request<TxResult>("PATCH", `/org/members/${enc(userId)}`, { role }),
-      removeMember: (userId: string) => request<TxResult>("DELETE", `/org/members/${enc(userId)}`),
+      setRole: (userId: string, role: Role) => request<{ ok: true }>("PATCH", `/org/members/${enc(userId)}`, { role }),
+      removeMember: (userId: string) => request<{ ok: true }>("DELETE", `/org/members/${enc(userId)}`),
       invitations: () => request<{ invitations: Invitation[] }>("GET", "/org/invitations"),
-      /** `emailed` is true when SMTP sent the link; the link is returned either way. */
       invite: (body: { email: string; role: Role }) =>
-        request<{ invitation: Invitation; emailed: boolean } & TxResult>("POST", "/org/invitations", body),
-      revokeInvitation: (id: string) => request<TxResult>("DELETE", `/org/invitations/${enc(id)}`),
+        request<{ invitation: Invitation }>("POST", "/org/invitations", body),
+      revokeInvitation: (id: string) => request<{ ok: true }>("DELETE", `/org/invitations/${enc(id)}`),
       apiKeys: () => request<{ apiKeys: ApiKey[] }>("GET", "/org/api-keys"),
-      createApiKey: (name: string) =>
-        request<{ apiKey: ApiKey; key: string } & TxResult>("POST", "/org/api-keys", { name }),
-      revokeApiKey: (id: string) => request<TxResult>("DELETE", `/org/api-keys/${enc(id)}`),
+      createApiKey: (name: string) => request<{ apiKey: ApiKey; key: string }>("POST", "/org/api-keys", { name }),
+      revokeApiKey: (id: string) => request<{ ok: true }>("DELETE", `/org/api-keys/${enc(id)}`),
     },
     files: {
       list: () => request<{ files: FileItem[] }>("GET", "/files"),
@@ -214,7 +208,7 @@ export function createHoardClient(options: ClientOptions = {}) {
           signal?: AbortSignal;
           onProgress?: (p: UploadProgress) => void;
         } = {},
-      ): Promise<{ file: FileItem } & TxResult> => {
+      ): Promise<{ file: FileItem }> => {
         const filename = opts.filename || file.name || "file";
         const chunkSize = opts.chunkSizeBytes ?? 50 * 1024 * 1024;
         const total = file.size;
@@ -223,7 +217,7 @@ export function createHoardClient(options: ClientOptions = {}) {
           const q = new URLSearchParams();
           if (opts.ttl) q.set("ttl", opts.ttl);
           const qs = q.toString() ? `?${q.toString()}` : "";
-          const res = await sendBlobWithProgress<{ file: FileItem } & TxResult>(
+          const res = await sendBlobWithProgress<{ file: FileItem }>(
             "PUT",
             `/files/upload/${enc(filename)}${qs}`,
             file,
@@ -289,7 +283,7 @@ export function createHoardClient(options: ClientOptions = {}) {
             opts.onProgress?.({ loaded: uploadedBase, total, chunkIndex: i + 1, totalChunks });
           }
 
-          return await request<{ file: FileItem } & TxResult>("POST", `/files/uploads/${enc(init.uploadId)}/complete`, {
+          return await request<{ file: FileItem }>("POST", `/files/uploads/${enc(init.uploadId)}/complete`, {
             chunks: totalChunks,
           });
         } catch (err) {
@@ -297,32 +291,23 @@ export function createHoardClient(options: ClientOptions = {}) {
           throw err;
         }
       },
-      updateExpiry: (id: string, ttl: string) =>
-        request<{ file: FileItem } & TxResult>("PATCH", `/files/${enc(id)}`, { ttl }),
-      delete: (id: string) => request<TxResult>("DELETE", `/files/${enc(id)}`),
+      updateExpiry: (id: string, ttl: string) => request<{ file: FileItem }>("PATCH", `/files/${enc(id)}`, { ttl }),
+      delete: (id: string) => request<{ ok: true }>("DELETE", `/files/${enc(id)}`),
     },
     invitations: {
       get: (id: string) => request<PublicInvitation>("GET", `/invitations/${enc(id)}`),
-      accept: (id: string) => request<{ orgId: string } & TxResult>("POST", `/invitations/${enc(id)}/accept`),
+      accept: (id: string) => request<{ orgId: string }>("POST", `/invitations/${enc(id)}/accept`),
     },
     admin: {
       stats: () => request<{ stats: AdminStats }>("GET", "/admin/stats"),
       users: () => request<{ users: AdminUser[] }>("GET", "/admin/users"),
       updateUser: (id: string, body: { banned?: boolean; banReason?: string; platformAdmin?: boolean }) =>
-        request<{ ok: true } & TxResult>("PATCH", `/admin/users/${enc(id)}`, body),
-      /**
-       * A reset link for a user. deliver "email" mails it (no url back);
-       * "link" returns `url` for the admin to hand over. Default: email when mail is on.
-       */
-      issuePasswordReset: (id: string, deliver?: "email" | "link") =>
-        request<{ emailed: boolean; expiresAt: number; url?: string }>(
-          "POST",
-          `/admin/users/${enc(id)}/password-reset`,
-          deliver ? { deliver } : undefined,
-        ),
+        request<{ ok: true }>("PATCH", `/admin/users/${enc(id)}`, body),
+      issuePasswordReset: (id: string) =>
+        request<{ url: string; expiresAt: number }>("POST", `/admin/users/${enc(id)}/password-reset`),
       orgs: () => request<{ orgs: AdminOrg[]; defaults: QuotaLimits }>("GET", "/admin/orgs"),
       setQuota: (orgId: string, overrides: QuotaOverrides) =>
-        request<{ limits: QuotaLimits; overrides: QuotaOverrides } & TxResult>(
+        request<{ limits: QuotaLimits; overrides: QuotaOverrides }>(
           "PUT",
           `/admin/orgs/${enc(orgId)}/quota`,
           overrides,

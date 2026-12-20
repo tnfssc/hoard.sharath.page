@@ -17,10 +17,10 @@ import (
 	"hoard.sharath.page/server/internal/store"
 )
 
-func newTestServer(t *testing.T, driver string, env map[string]string) *httptest.Server {
+func newTestServer(t *testing.T, env map[string]string) *httptest.Server {
 	t.Helper()
 	dir := t.TempDir()
-	conn, err := db.Open(context.Background(), driver, "file:"+filepath.Join(dir, "t.db"), dir)
+	conn, err := db.Open(context.Background(), "file:"+filepath.Join(dir, "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,15 +104,8 @@ func str(m map[string]any, path ...string) string {
 	return s
 }
 
-// Both drivers run the full flow: SQL must stay portable.
 func TestPlatformFlow(t *testing.T) {
-	for _, d := range []string{db.DriverTurso, db.DriverSQLite} {
-		t.Run(d, func(t *testing.T) { platformFlow(t, d) })
-	}
-}
-
-func platformFlow(t *testing.T, driver string) {
-	srv := newTestServer(t, driver, map[string]string{"BASE_URL": "http://hoard.test"})
+	srv := newTestServer(t, map[string]string{"BASE_URL": "http://hoard.test"})
 	alice := newClient(t, srv)
 	bob := newClient(t, srv)
 	anon := newClient(t, srv)
@@ -161,7 +154,7 @@ func platformFlow(t *testing.T, driver string) {
 	}
 	out = alice.must(201, "POST", "/orgs", map[string]string{"name": "Acme Labs"})
 	orgID := str(out, "org", "id")
-	if str(out, "org", "slug") != "acme-labs" || out["txid"].(float64) <= 0 {
+	if str(out, "org", "slug") != "acme-labs" {
 		t.Fatalf("create org: %v", out)
 	}
 	if out := bob.must(409, "POST", "/orgs", map[string]string{"name": "Acme Labs"}); errCode(out) != "slug_taken" {
@@ -300,7 +293,7 @@ func platformFlow(t *testing.T, driver string) {
 }
 
 func TestInviteOnlySignup(t *testing.T) {
-	srv := newTestServer(t, db.DriverSQLite, map[string]string{"SIGNUP_MODE": "invite", "ADMIN_EMAILS": "ops@x.io"})
+	srv := newTestServer(t, map[string]string{"SIGNUP_MODE": "invite", "ADMIN_EMAILS": "ops@x.io"})
 	first := newClient(t, srv)
 	first.must(201, "POST", "/auth/sign-up", map[string]string{"name": "First", "email": "first@x.io", "password": "password1"})
 	first.must(201, "POST", "/orgs", map[string]string{"name": "Team"})

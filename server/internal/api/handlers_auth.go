@@ -44,7 +44,6 @@ func (s *Server) getConfig(w http.ResponseWriter, r *http.Request) error {
 	return okNil(w, map[string]any{
 		"signupMode":         s.cfg.SignupMode,
 		"needsBootstrap":     n == 0,
-		"mailEnabled":        s.mailer.Enabled(),
 		"baseUrl":            s.cfg.BaseURL.String(),
 		"filesBaseUrl":       s.cfg.FilesBaseURL(),
 		"defaultFileTtl":     s.cfg.Files.DefaultTTLSpec,
@@ -144,7 +143,7 @@ func (s *Server) signUp(w http.ResponseWriter, r *http.Request) error {
 		ExpiresAt: now.Add(s.cfg.SessionTTL).UnixMilli(),
 	}
 	u := &store.User{ID: auth.NewID("usr"), Email: b.Email, Name: b.Name, PasswordHash: hash}
-	_, err = s.st.Write(ctx, func(tx store.Tx) error {
+	err = s.st.Write(ctx, func(tx store.Tx) error {
 		n, err := store.CountUsers(ctx, tx)
 		if err != nil {
 			return err
@@ -233,7 +232,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
 	if len(orgs) > 0 {
 		sess.ActiveOrgID = orgs[0].ID
 	}
-	if _, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		return store.CreateSession(ctx, tx, sess, clientIP(r), r.UserAgent())
 	}); err != nil {
 		return err
@@ -252,7 +251,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) signOut(w http.ResponseWriter, r *http.Request) error {
 	if p := principal(r); p != nil && p.SessionID != "" {
-		if _, err := s.st.Write(r.Context(), func(tx store.Tx) error {
+		if err := s.st.Write(r.Context(), func(tx store.Tx) error {
 			return store.DeleteSession(r.Context(), tx, p.SessionID)
 		}); err != nil {
 			return err
@@ -283,7 +282,7 @@ func (s *Server) setActiveOrg(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err // not a member → not_found, never reveal the org exists
 	}
-	if _, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		return store.SetActiveOrg(ctx, tx, p.SessionID, b.OrgID)
 	}); err != nil {
 		return err

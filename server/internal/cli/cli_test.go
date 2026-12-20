@@ -69,7 +69,7 @@ func TestCLILoginUploadListDelete(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	conn, err := db.Open(ctx, db.DriverSQLite, "file:"+filepath.Join(dir, "t.db"), dir)
+	conn, err := db.Open(ctx, "file:"+filepath.Join(dir, "t.db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -29,46 +29,44 @@ import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
 import { relativeTime } from "@hoard/ui/lib/format";
 import { humanError } from "@hoard/ui/lib/human-error";
-import { useLiveQuery } from "@tanstack/react-db";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { KeyRound, Plus } from "lucide-react";
 import { useState } from "react";
+import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
-import { hoard, meQuery } from "@/lib/hoard";
-import { toastOnFailure, useActiveMembership, useLive } from "@/lib/live";
+import { apiKeysQuery, hoard, meQuery } from "@/lib/hoard";
 
 export const Route = createFileRoute("/app/api-keys")({
   component: ApiKeys,
 });
 
 function ApiKeys() {
-  const { apiKeys } = useLive();
-  const keys = useLiveQuery((q) => q.from({ k: apiKeys }).orderBy(({ k }) => k.createdAt, "desc"));
-  const me = useQuery(meQuery);
-  const isAdmin = useActiveMembership()?.role === "admin";
-  const canRevoke = (k: ApiKey) => isAdmin || k.userId === me.data?.user?.id;
+  const keys = useQuery(apiKeysQuery);
+  const me = useQuery(meQuery).data;
+  const isAdmin = me?.activeOrg?.role === "admin";
+  const canRevoke = (k: ApiKey) => isAdmin || k.userId === me?.user?.id;
 
   return (
     <>
       <PageHeader
         title="API keys"
-        description="Keys let CLIs and coding agents act in this organization with your role."
+        description="Keys let CLIs and coding agents upload and manage files in this organization."
         actions={<CreateKeyDialog />}
       />
-      {keys.isLoadingError ? (
+      {keys.isError ? (
         <p className="text-sm text-muted-foreground">API keys could not be loaded. Refresh to retry.</p>
-      ) : !keys.isReady ? (
+      ) : keys.isPending ? (
         <Skeleton className="h-40 w-full" />
-      ) : keys.data.length === 0 ? (
+      ) : keys.data.apiKeys.length === 0 ? (
         <Empty className="min-h-64 border border-dashed">
           <EmptyHeader>
             <EmptyMedia variant="icon">
               <KeyRound />
             </EmptyMedia>
             <EmptyTitle>No API keys</EmptyTitle>
-            <EmptyDescription>Create a key to deploy from a terminal or give an agent access.</EmptyDescription>
+            <EmptyDescription>Create a key to upload from the CLI or give an agent access.</EmptyDescription>
           </EmptyHeader>
         </Empty>
       ) : (
@@ -86,7 +84,7 @@ function ApiKeys() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {keys.data.map((k) => (
+              {keys.data.apiKeys.map((k) => (
                 <TableRow key={k.id}>
                   <TableCell className="font-medium">{k.name}</TableCell>
                   <TableCell className="font-mono text-xs text-muted-foreground">{k.prefix}…</TableCell>
@@ -106,14 +104,16 @@ function ApiKeys() {
 }
 
 function CreateKeyDialog() {
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [secret, setSecret] = useState<string | null>(null);
-  // Not optimistic: the secret exists only in this response. The list picks
-  // the key up from the live feed.
   const create = useMutation({
     mutationFn: () => hoard.org.createApiKey(name),
-    onSuccess: (res) => setSecret(res.key),
+    onSuccess: (res) => {
+      setSecret(res.key);
+      void queryClient.invalidateQueries({ queryKey: ["org", "api-keys"] });
+    },
   });
 
   function reset(next: boolean) {
@@ -197,11 +197,17 @@ function CreateKeyDialog() {
 }
 
 function RevokeKey({ apiKey }: { apiKey: ApiKey }) {
-  const { apiKeys } = useLive();
+  const queryClient = useQueryClient();
+  const revoke = useMutation({
+    mutationFn: () => hoard.org.revokeApiKey(apiKey.id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org", "api-keys"] }),
+    onError: (err) => toast.error(humanError(err)),
+  });
+
   return (
     <AlertDialog>
       <AlertDialogTrigger asChild>
-        <Button variant="ghost" size="sm">
+        <Button variant="ghost" size="sm" disabled={revoke.isPending}>
           Revoke
         </Button>
       </AlertDialogTrigger>
@@ -214,7 +220,7 @@ function RevokeKey({ apiKey }: { apiKey: ApiKey }) {
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={() => toastOnFailure(apiKeys.delete(apiKey.id))}>Revoke key</AlertDialogAction>
+          <AlertDialogAction onClick={() => revoke.mutate()}>Revoke key</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

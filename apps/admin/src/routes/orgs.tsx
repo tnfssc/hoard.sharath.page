@@ -1,4 +1,4 @@
-import type { AdminOrgRow, OrgQuotaRow, QuotaOverrides } from "@hoard/sdk";
+import type { AdminOrg, QuotaLimits } from "@hoard/sdk";
 import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
 import { Button } from "@hoard/ui/components/ui/button";
 import {
@@ -16,40 +16,33 @@ import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
 import { formatBytes } from "@hoard/ui/lib/format";
 import { humanError } from "@hoard/ui/lib/human-error";
-import { eq, useLiveQuery } from "@tanstack/react-db";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { useLive } from "@/lib/live";
-import { effectiveLimits, fromForm, toForm, type QuotaForm } from "@/lib/quota-form";
+import { adminOrgsQuery, hoard } from "@/lib/hoard";
+import { fromForm, toForm, type QuotaForm } from "@/lib/quota-form";
 
 export const Route = createFileRoute("/orgs")({
   component: Orgs,
 });
 
 function Orgs() {
-  const live = useLive();
-  // Live join: orgs (members, usage) with their quota rows.
-  const orgs = useLiveQuery((q) =>
-    q
-      .from({ o: live.orgs })
-      .leftJoin({ q: live.quotas }, ({ o, q }) => eq(o.id, q.orgId))
-      .orderBy(({ o }) => o.createdAt, "asc"),
-  );
+  const orgs = useQuery(adminOrgsQuery);
 
   return (
     <>
       <div className="space-y-1">
         <h1 className="text-2xl font-semibold tracking-tight">Organizations</h1>
         <p className="text-sm text-muted-foreground">
-          Usage and quotas per organization. Empty quota fields follow the platform defaults.
+          Storage usage and quotas per organization. Leave empty to follow the platform default.
         </p>
       </div>
-      {orgs.isLoadingError ? (
+      {orgs.isError ? (
         <p className="text-sm text-muted-foreground">Organizations could not be loaded. Refresh to retry.</p>
-      ) : !orgs.isReady ? (
+      ) : orgs.isPending ? (
         <Skeleton className="h-64 w-full" />
-      ) : orgs.data.length === 0 ? (
+      ) : orgs.data.orgs.length === 0 ? (
         <p className="text-sm text-muted-foreground">No organizations yet.</p>
       ) : (
         <div className="rounded-lg border">
@@ -65,18 +58,19 @@ function Orgs() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {orgs.data.map(({ o, q }) => (
-                // Target of the apps page's org links (#<orgId>).
-                <TableRow key={o.id} id={o.id} className="scroll-mt-20 target:bg-muted">
+              {orgs.data.orgs.map((o) => (
+                <TableRow key={o.id}>
                   <TableCell>
                     <div className="font-medium">{o.name}</div>
                     <div className="font-mono text-xs text-muted-foreground">{o.slug}</div>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{o.members}</TableCell>
                   <TableCell className="tabular-nums">
-                    {formatBytes(o.usage.storageBytes)} / {q ? formatBytes(q.limits.storageBytes) : "…"}
+                    {formatBytes(o.usage.storageBytes)} / {formatBytes(o.limits.storageBytes)}
                   </TableCell>
-                  <TableCell className="text-right">{q ? <QuotaDialog org={o} quota={q} /> : null}</TableCell>
+                  <TableCell className="text-right">
+                    <QuotaDialog org={o} defaults={orgs.data.defaults} />
+                  </TableCell>
                 </TableRow>
               ))}
             </TableBody>
@@ -87,29 +81,19 @@ function Orgs() {
   );
 }
 
-function QuotaDialog({ org, quota }: { org: AdminOrgRow; quota: OrgQuotaRow }) {
-  const { quotas } = useLive();
-  const defaults = quota.defaults ?? quota.limits;
+function QuotaDialog({ org, defaults }: { org: AdminOrg; defaults: QuotaLimits }) {
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
-  const [form, setForm] = useState<QuotaForm>(() => toForm(quota.overrides));
+  const [form, setForm] = useState<QuotaForm>(() => toForm(org.overrides));
   const [errors, setErrors] = useState<Partial<QuotaForm>>({});
-  const [saveError, setSaveError] = useState<unknown>(null);
-  const [saving, setSaving] = useState(false);
 
-  // Optimistic: the table shows the new limits at once; the dialog stays
-  // open until the server confirms, so a refusal shows here and rolls back.
-  function save(overrides: QuotaOverrides) {
-    setSaving(true);
-    setSaveError(null);
-    const tx = quotas.update(org.id, (d) => {
-      d.overrides = overrides;
-      d.limits = effectiveLimits(overrides, defaults);
-    });
-    tx.when("settled")
-      .then(() => setOpen(false))
-      .catch((err: unknown) => setSaveError(err ?? new Error("Not saved")))
-      .finally(() => setSaving(false));
-  }
+  const save = useMutation({
+    mutationFn: (overrides: AdminOrg["overrides"]) => hoard.admin.setQuota(org.id, overrides),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["admin", "orgs"] });
+      setOpen(false);
+    },
+  });
 
   return (
     <Dialog
@@ -117,9 +101,9 @@ function QuotaDialog({ org, quota }: { org: AdminOrgRow; quota: OrgQuotaRow }) {
       onOpenChange={(next) => {
         setOpen(next);
         if (next) {
-          setForm(toForm(quota.overrides));
+          setForm(toForm(org.overrides));
           setErrors({});
-          setSaveError(null);
+          save.reset();
         }
       }}
     >
@@ -131,7 +115,7 @@ function QuotaDialog({ org, quota }: { org: AdminOrgRow; quota: OrgQuotaRow }) {
       <DialogContent>
         <DialogHeader>
           <DialogTitle>Quota for {org.name}</DialogTitle>
-          <DialogDescription>Leave a field empty to use the platform default.</DialogDescription>
+          <DialogDescription>Leave empty to use the platform default.</DialogDescription>
         </DialogHeader>
         <form
           id={`quota-${org.id}`}
@@ -143,13 +127,13 @@ function QuotaDialog({ org, quota }: { org: AdminOrgRow; quota: OrgQuotaRow }) {
               return;
             }
             setErrors({});
-            save(parsed.overrides);
+            save.mutate(parsed.overrides);
           }}
         >
           <FieldGroup className="gap-5">
-            {saveError ? (
+            {save.isError ? (
               <Alert variant="destructive">
-                <AlertDescription>{humanError(saveError)}</AlertDescription>
+                <AlertDescription>{humanError(save.error)}</AlertDescription>
               </Alert>
             ) : null}
             <Field data-invalid={errors.storageBytes ? true : undefined}>
@@ -173,8 +157,8 @@ function QuotaDialog({ org, quota }: { org: AdminOrgRow; quota: OrgQuotaRow }) {
           </FieldGroup>
         </form>
         <DialogFooter>
-          <Button type="submit" form={`quota-${org.id}`} disabled={saving}>
-            {saving ? "Saving…" : "Save quota"}
+          <Button type="submit" form={`quota-${org.id}`} disabled={save.isPending}>
+            {save.isPending ? "Saving…" : "Save quota"}
           </Button>
         </DialogFooter>
       </DialogContent>

@@ -11,8 +11,7 @@ import { formatBytes, percentUsed, relativeTime } from "@hoard/ui/lib/format";
 import { humanError } from "@hoard/ui/lib/human-error";
 import { cn } from "@hoard/ui/lib/utils";
 import { runViewTransition } from "@hoard/ui/lib/view-transition";
-import { useLiveQuery } from "@tanstack/react-db";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,
   ChevronLeft,
@@ -46,8 +45,7 @@ import {
   type MediaFilter,
   type TtlOption,
 } from "@/lib/files";
-import { configQuery, hoard } from "@/lib/hoard";
-import { toastOnFailure, useActiveMembership, useLive } from "@/lib/live";
+import { configQuery, filesQuery, hoard, meQuery, usageQuery } from "@/lib/hoard";
 
 interface ActiveUpload {
   id: string;
@@ -65,13 +63,11 @@ interface ActiveUpload {
 const DEFAULT_TTL = "__default__";
 
 export function FilesWorkspace() {
-  const { files: filesCol, usage: usageCol, quotas: quotasCol } = useLive();
-  const org = useActiveMembership();
+  const queryClient = useQueryClient();
+  const org = useQuery(meQuery).data?.activeOrg ?? null;
   const config = useQuery(configQuery).data;
-
-  const filesQ = useLiveQuery((q) => q.from({ f: filesCol }).orderBy(({ f }) => f.createdAt, "desc"));
-  const usageQ = useLiveQuery((q) => q.from({ u: usageCol }).findOne());
-  const quotaQ = useLiveQuery((q) => q.from({ q: quotasCol }).findOne());
+  const filesQ = useQuery(filesQuery);
+  const usageQ = useQuery(usageQuery);
 
   const [ttlChoice, setTtlChoice] = useState(DEFAULT_TTL);
   const [dragging, setDragging] = useState(false);
@@ -152,11 +148,14 @@ export function FilesWorkspace() {
                   ),
                 ),
             });
-            await filesCol.utils.awaitTxId(res.txid);
             runViewTransition(() => {
               removeUpload(entry.id);
+              queryClient.setQueryData<{ files: FileItem[] }>(["files"], (old) => ({
+                files: [res.file, ...(old?.files ?? []).filter((f) => f.id !== res.file.id)],
+              }));
               setJustUploadedId(res.file.id);
             });
+            void queryClient.invalidateQueries({ queryKey: ["org", "usage"] });
             clearTimeout(freshTimer.current);
             freshTimer.current = setTimeout(() => setJustUploadedId(null), 2200);
             toast.success(`Uploaded ${res.file.filename}`, {
@@ -177,7 +176,7 @@ export function FilesWorkspace() {
         })();
       }
     },
-    [ttlChoice, config?.chunkSizeBytes, config?.maxFileUploadBytes, filesCol, removeUpload],
+    [ttlChoice, config?.chunkSizeBytes, config?.maxFileUploadBytes, queryClient, removeUpload],
   );
 
   useEffect(() => {
@@ -217,8 +216,8 @@ export function FilesWorkspace() {
   };
 
   const allFiles = useMemo(
-    () => (filesQ.data ?? []).filter((f) => f.expiresAt === null || f.expiresAt > now),
-    [filesQ.data, now],
+    () => (filesQ.data?.files ?? []).filter((f) => f.expiresAt === null || f.expiresAt > now),
+    [filesQ.data?.files, now],
   );
   const counts = useMemo(() => {
     let video = 0;
@@ -265,19 +264,33 @@ export function FilesWorkspace() {
     [previewIndex, visibleFiles],
   );
 
-  const handleDelete = useCallback(
-    (id: string) => {
+  const deleteFile = useMutation({
+    mutationFn: (id: string) => hoard.files.delete(id),
+    onMutate: (id) => {
+      const prev = queryClient.getQueryData<{ files: FileItem[] }>(["files"]);
       if (previewId === id) {
         setPreviewId(null);
         setMorphId(null);
       }
-      runViewTransition(() => toastOnFailure(filesCol.delete(id), "Could not delete file."));
+      runViewTransition(() =>
+        queryClient.setQueryData<{ files: FileItem[] }>(["files"], (old) => ({
+          files: (old?.files ?? []).filter((f) => f.id !== id),
+        })),
+      );
+      return { prev };
     },
-    [filesCol, previewId],
-  );
+    onError: (err, _id, ctx) => {
+      if (ctx?.prev) queryClient.setQueryData(["files"], ctx.prev);
+      toast.error(humanError(err, "Could not delete file."));
+    },
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["files"] });
+      void queryClient.invalidateQueries({ queryKey: ["org", "usage"] });
+    },
+  });
 
-  const usedBytes = usageQ.data?.storageBytes ?? 0;
-  const limitBytes = quotaQ.data?.limits.storageBytes ?? 0;
+  const usedBytes = usageQ.data?.usage.storageBytes ?? 0;
+  const limitBytes = usageQ.data?.limits.storageBytes ?? 0;
   const pct = limitBytes > 0 ? percentUsed(usedBytes, limitBytes) : 0;
   const hasItems = allFiles.length > 0 || uploads.length > 0;
   const compact = hasItems && !dragging;
@@ -304,7 +317,6 @@ export function FilesWorkspace() {
             </div>
             <p className="text-sm text-muted-foreground">Drop, pick, or paste media for instant shareable links.</p>
           </div>
-
           {limitBytes > 0 ? (
             <div className="flex items-center gap-3 rounded-full border bg-card/80 px-3.5 py-1.5 text-xs text-muted-foreground">
               <span className="tabular-nums">
@@ -495,13 +507,13 @@ export function FilesWorkspace() {
           </div>
         ) : null}
 
-        {/* Unified Live Grid */}
-        {filesQ.isLoadingError ? (
+        {/* Media Grid */}
+        {filesQ.isError ? (
           <Alert variant="destructive">
             <CircleAlert />
             <AlertDescription>Files could not be loaded. Refresh to retry.</AlertDescription>
           </Alert>
-        ) : !filesQ.isReady ? (
+        ) : filesQ.isPending ? (
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true" aria-label="Loading files">
             {[0, 1, 2].map((i) => (
               <Skeleton key={i} className="h-64 rounded-2xl" />
@@ -544,7 +556,7 @@ export function FilesWorkspace() {
                 isHiddenBehindStage={previewId === file.id}
                 ttlOptions={ttlOptions}
                 onPreview={() => openPreview(file.id)}
-                onDelete={() => handleDelete(file.id)}
+                onDelete={() => deleteFile.mutate(file.id)}
               />
             ))}
           </div>
@@ -561,7 +573,7 @@ export function FilesWorkspace() {
               onClose={closePreview}
               onPrev={() => stepPreview(-1)}
               onNext={() => stepPreview(1)}
-              onDelete={() => handleDelete(activePreview.id)}
+              onDelete={() => deleteFile.mutate(activePreview.id)}
             />,
             document.body,
           )
@@ -614,13 +626,15 @@ function FileExpiryMenu({
   options: TtlOption[];
   variant: "inline" | "pill";
 }) {
-  const { files: filesCol } = useLive();
+  const queryClient = useQueryClient();
   const update = useMutation({
-    mutationFn: async (ttl: string) => {
-      const res = await hoard.files.updateExpiry(file.id, ttl);
-      await filesCol.utils.awaitTxId(res.txid);
+    mutationFn: (ttl: string) => hoard.files.updateExpiry(file.id, ttl),
+    onSuccess: (res) => {
+      queryClient.setQueryData<{ files: FileItem[] }>(["files"], (old) => ({
+        files: (old?.files ?? []).map((f) => (f.id === res.file.id ? res.file : f)),
+      }));
+      toast.success("Expiry updated.");
     },
-    onSuccess: () => toast.success("Expiry updated."),
     onError: (err) => toast.error(humanError(err, "Could not update expiry.")),
   });
 
@@ -788,7 +802,6 @@ function FileCard({
             </Badge>
           </div>
         )}
-
         <div className="pointer-events-none absolute top-2.5 left-2.5 flex items-center gap-1.5">
           {kind === "video" || kind === "image" ? (
             <span className="rounded-full bg-background/80 px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-foreground backdrop-blur-xs">
@@ -825,7 +838,6 @@ function FileCard({
             <FileExpiryMenu file={file} options={ttlOptions} variant="inline" />
           </div>
         </div>
-
         <div className="mt-auto flex items-center gap-1.5">
           <CopyButton text={file.url} label="Copy link" className="flex-1 rounded-full" />
           <Button asChild variant="outline" size="icon-sm" className="rounded-full" title="Open in new tab">

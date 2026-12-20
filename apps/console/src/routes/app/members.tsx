@@ -26,26 +26,23 @@ import { Skeleton } from "@hoard/ui/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
 import { relativeTime } from "@hoard/ui/lib/format";
 import { humanError } from "@hoard/ui/lib/human-error";
-import { useLiveQuery } from "@tanstack/react-db";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { MoreHorizontal, UserPlus } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
-import { configQuery, hoard, meQuery } from "@/lib/hoard";
-import { toastOnFailure, useActiveMembership, useLive } from "@/lib/live";
+import { hoard, invitationsQuery, meQuery, membersQuery } from "@/lib/hoard";
 
 export const Route = createFileRoute("/app/members")({
   component: Members,
 });
 
 function Members() {
-  const me = useQuery(meQuery);
-  const isAdmin = useActiveMembership()?.role === "admin";
-  const { members: collection } = useLive();
-  const members = useLiveQuery((q) => q.from({ m: collection }).orderBy(({ m }) => m.createdAt, "asc"));
+  const me = useQuery(meQuery).data;
+  const isAdmin = me?.activeOrg?.role === "admin";
+  const members = useQuery(membersQuery);
 
   return (
     <>
@@ -54,9 +51,9 @@ function Members() {
         description="People in this organization. Admins manage members, invitations and settings."
         actions={isAdmin ? <InviteDialog /> : null}
       />
-      {members.isLoadingError ? (
+      {members.isError ? (
         <p className="text-sm text-muted-foreground">Members could not be loaded. Refresh to retry.</p>
-      ) : !members.isReady ? (
+      ) : members.isPending ? (
         <Skeleton className="h-48 w-full" />
       ) : (
         <div className="rounded-lg border">
@@ -72,8 +69,8 @@ function Members() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {members.data.map((m) => (
-                <MemberRow key={m.id} member={m} isAdmin={isAdmin} isSelf={m.userId === me.data?.user?.id} />
+              {members.data.members.map((m) => (
+                <MemberRow key={m.id} member={m} isAdmin={isAdmin} isSelf={m.userId === me?.user?.id} />
               ))}
             </TableBody>
           </Table>
@@ -85,24 +82,21 @@ function Members() {
 }
 
 function MemberRow({ member, isAdmin, isSelf }: { member: Member; isAdmin: boolean; isSelf: boolean }) {
-  const { members } = useLive();
-  // Role changes and removing others are optimistic: the row changes now and
-  // rolls back if the server refuses (e.g. demoting the last admin).
-  const setRole = (role: Role) =>
-    toastOnFailure(
-      members.update(member.id, (d) => {
-        d.role = role;
-      }),
-    );
-  const remove = () => toastOnFailure(members.delete(member.id));
-  // Leaving ends this principal's access to the org, so there is no row to
-  // confirm on the feed: leave, then reload into whatever org remains.
-  const leave = useMutation({
-    mutationFn: () => hoard.org.removeMember(member.userId),
-    onSuccess: () => window.location.assign("/app"),
+  const queryClient = useQueryClient();
+  const setRole = useMutation({
+    mutationFn: (role: Role) => hoard.org.setRole(member.userId, role),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org", "members"] }),
     onError: (err) => toast.error(humanError(err)),
   });
-  const busy = leave.isPending;
+  const remove = useMutation({
+    mutationFn: () => hoard.org.removeMember(member.userId),
+    onSuccess: () => {
+      if (isSelf) window.location.assign("/app");
+      else void queryClient.invalidateQueries({ queryKey: ["org", "members"] });
+    },
+    onError: (err) => toast.error(humanError(err)),
+  });
+  const busy = setRole.isPending || remove.isPending;
 
   return (
     <TableRow>
@@ -126,12 +120,14 @@ function MemberRow({ member, isAdmin, isSelf }: { member: Member; isAdmin: boole
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
               {isAdmin ? (
-                <DropdownMenuItem onSelect={() => setRole(member.role === "admin" ? "member" : "admin")}>
-                  {member.role === "admin" ? "Make member" : "Make admin"}
-                </DropdownMenuItem>
+                <>
+                  <DropdownMenuItem onSelect={() => setRole.mutate(member.role === "admin" ? "member" : "admin")}>
+                    {member.role === "admin" ? "Make member" : "Make admin"}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                </>
               ) : null}
-              {isAdmin ? <DropdownMenuSeparator /> : null}
-              <DropdownMenuItem variant="destructive" onSelect={() => (isSelf ? leave.mutate() : remove())}>
+              <DropdownMenuItem variant="destructive" onSelect={() => remove.mutate()}>
                 {isSelf ? "Leave organization" : "Remove from organization"}
               </DropdownMenuItem>
             </DropdownMenuContent>
@@ -143,21 +139,17 @@ function MemberRow({ member, isAdmin, isSelf }: { member: Member; isAdmin: boole
 }
 
 function InviteDialog() {
+  const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<Role>("member");
   const [created, setCreated] = useState<Invitation | null>(null);
 
-  const config = useQuery(configQuery);
-  const [emailed, setEmailed] = useState(false);
-
   const invite = useMutation({
-    // Not optimistic: the link and its id come from the server. The pending
-    // list picks the row up from the live feed.
     mutationFn: () => hoard.org.invite({ email, role }),
     onSuccess: (res) => {
       setCreated(res.invitation);
-      setEmailed(res.emailed);
+      void queryClient.invalidateQueries({ queryKey: ["org", "invitations"] });
     },
   });
 
@@ -167,7 +159,6 @@ function InviteDialog() {
       setEmail("");
       setRole("member");
       setCreated(null);
-      setEmailed(false);
       invite.reset();
     }
   }
@@ -185,12 +176,8 @@ function InviteDialog() {
           <DialogTitle>{created ? "Share this invite link" : "Invite a member"}</DialogTitle>
           <DialogDescription>
             {created
-              ? emailed
-                ? `We emailed this link to ${created.email}. You can also share it directly. It works once and expires in 7 days.`
-                : `Send this link to ${created.email}. It works once and expires in 7 days.`
-              : config.data?.mailEnabled
-                ? "We'll email the invite and give you a link to share too."
-                : "Hoard doesn't send email. You'll get a link to share."}
+              ? `Send this link to ${created.email}. It works once and expires in 7 days.`
+              : "Create an invite link to share directly."}
           </DialogDescription>
         </DialogHeader>
         {created ? (
@@ -251,18 +238,17 @@ function InviteDialog() {
   );
 }
 
-/**
- * Live: an invitation leaves this list the moment the invitee accepts it in
- * their own browser, or another admin revokes it.
- */
 function PendingInvitations() {
-  const { invitations } = useLive();
-  const pending = useLiveQuery((q) => q.from({ i: invitations }).orderBy(({ i }) => i.createdAt, "desc"));
-  // Expiry involves no write, so the feed can't announce it; hide what had
-  // expired when the page opened (invitations last 7 days).
-  const [openedAt] = useState(() => Date.now());
-  const list = (pending.data ?? []).filter((i) => i.expiresAt > openedAt);
-  if (!pending.isReady || list.length === 0) return null;
+  const queryClient = useQueryClient();
+  const pending = useQuery(invitationsQuery);
+  const revoke = useMutation({
+    mutationFn: (id: string) => hoard.org.revokeInvitation(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org", "invitations"] }),
+    onError: (err) => toast.error(humanError(err)),
+  });
+
+  const list = pending.data?.invitations ?? [];
+  if (list.length === 0) return null;
 
   return (
     <section className="space-y-3" aria-labelledby="pending-invites">
@@ -291,7 +277,7 @@ function PendingInvitations() {
                 <TableCell className="text-muted-foreground">{relativeTime(inv.expiresAt)}</TableCell>
                 <TableCell className="space-x-2 text-right">
                   <CopyButton text={inv.url} label="Copy link" />
-                  <Button variant="ghost" size="sm" onClick={() => toastOnFailure(invitations.delete(inv.id))}>
+                  <Button variant="ghost" size="sm" disabled={revoke.isPending} onClick={() => revoke.mutate(inv.id)}>
                     Revoke
                   </Button>
                 </TableCell>

@@ -47,7 +47,6 @@ The CLI reads `~/.config/hoard/config.json` (`HOARD_CONFIG` moves it), or `HOARD
 | `BASE_URL`                    | `http://localhost:$PORT`  | Public URL: links, cookie security (`https` → `Secure` + `__Host-`) |
 | `DATA_DIR`                    | `./data` (`/data` Docker) | Database and uploaded blobs                                         |
 | `DATABASE_URL`                | `file:$DATA_DIR/hoard.db` | Local SQLite database file                                          |
-| `DB_DRIVER`                   | `sqlite`                  | `sqlite` (pure-Go modernc) or `turso` (tursogo); same file format   |
 | `FILES_DEFAULT_TTL`           | `3d`                      | Default file lifetime (`24h`, `3d`, `7d`, `30d`, `never`)           |
 | `FILES_MAX_TTL`               | —                         | Optional cap on file lifetime                                       |
 | `FILES_ALLOW_NEVER_EXPIRE`    | `true`                    | Allow uploads with no expiry                                        |
@@ -57,7 +56,6 @@ The CLI reads `~/.config/hoard/config.json` (`HOARD_CONFIG` moves it), or `HOARD
 | `ADMIN_EMAILS`                | —                         | Comma-separated emails that are always platform admins              |
 | `SIGNUP_MODE`                 | `open`                    | `open` or `invite` (first account is always allowed)                |
 | `TRUSTED_PROXIES`             | —                         | IPs/CIDRs whose `X-Forwarded-Proto` / client IP are trusted         |
-| `SMTP_URL` / `MAIL_FROM`      | —                         | Optional SMTP for password resets and invites                       |
 | `SESSION_TTL`                 | `720h`                    | Sliding browser session lifetime (minimum `1h`)                     |
 
 ## Develop
@@ -65,7 +63,7 @@ The CLI reads `~/.config/hoard/config.json` (`HOARD_CONFIG` moves it), or `HOARD
 ```sh
 mise install && pnpm install
 pnpm dev       # http://localhost:3000 — Go server proxying both Vite dev servers (HMR)
-pnpm run ci    # format:check, typecheck, lint, test (Go sqlite+turso + Vitest), build
+pnpm run ci    # format:check, typecheck, lint, test (Go + Vitest), build
 ```
 
 Layout and conventions: [AGENTS.md](AGENTS.md). Core API: [docs/core-api.md](docs/core-api.md).

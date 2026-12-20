@@ -142,13 +142,13 @@ func (s *Service) PutChunk(ctx context.Context, orgID, uploadID string, index in
 	return n, nil
 }
 
-func (s *Service) CompleteChunked(ctx context.Context, orgID, uploadID string, chunks int) (*File, int64, error) {
+func (s *Service) CompleteChunked(ctx context.Context, orgID, uploadID string, chunks int) (*File, error) {
 	if chunks <= 0 || chunks > maxChunkCount {
-		return nil, 0, userErr("invalid", "Chunk count must be between 1 and %d.", maxChunkCount)
+		return nil, userErr("invalid", "Chunk count must be between 1 and %d.", maxChunkCount)
 	}
 	sess, dir, err := s.loadSession(orgID, uploadID)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 
 	readers := make([]io.Reader, 0, chunks)
@@ -162,9 +162,9 @@ func (s *Service) CompleteChunked(ctx context.Context, orgID, uploadID string, c
 		f, err := os.Open(chunkPath(dir, i))
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
-				return nil, 0, userErr("missing_chunk", "Missing chunk %d of %d.", i, chunks)
+				return nil, userErr("missing_chunk", "Missing chunk %d of %d.", i, chunks)
 			}
-			return nil, 0, err
+			return nil, err
 		}
 		opened = append(opened, f)
 		readers = append(readers, f)
@@ -172,21 +172,21 @@ func (s *Service) CompleteChunked(ctx context.Context, orgID, uploadID string, c
 
 	tmpPath, total, sum, head, err := s.spoolReader(io.MultiReader(readers...), s.cfg.MaxUploadBytes)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	now := s.now()
 	exp, err := s.resolveExpiry(ctx, s.st.DB(), orgID, sess.TTLSpec, now)
 	if err != nil {
 		_ = os.Remove(tmpPath)
-		return nil, 0, err
+		return nil, err
 	}
-	file, txid, err := s.commitStaged(ctx, orgID, sess.UserID, sess.Filename,
+	file, err := s.commitStaged(ctx, orgID, sess.UserID, sess.Filename,
 		DetectContentType(sess.Filename, sess.ContentType, head), total, sum, exp, tmpPath, now)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	_ = os.RemoveAll(dir)
-	return file, txid, nil
+	return file, nil
 }
 
 func (s *Service) AbortChunked(ctx context.Context, orgID, uploadID string) error {

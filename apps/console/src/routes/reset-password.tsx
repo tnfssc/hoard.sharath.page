@@ -39,11 +39,11 @@ function ResetPassword() {
     return (
       <AuthShell title="Reset link incomplete">
         <p className="text-sm text-muted-foreground">
-          Open the full link from your email. If it still doesn't work, ask for a new one.
+          Open the full reset link from your admin. If it expired, ask them to issue a new one.
         </p>
         <p className="mt-4 text-sm">
-          <Link to="/forgot-password" className="font-medium text-foreground underline-offset-4 hover:underline">
-            Request a new reset link
+          <Link to="/sign-in" className="font-medium text-foreground underline-offset-4 hover:underline">
+            Back to sign in
           </Link>
         </p>
       </AuthShell>

@@ -12,36 +12,33 @@ touching, before building anything.** Start with `platform/files-host.md`.
 
 ## Status
 
-Files host (2026-12-20, user decision): standalone per-org file/media hosting (`server/internal/files`,
-`livesync` `files` shape, direct + chunked >50 MiB uploads, configurable TTL + optional never-expire,
-safe `/f/{id}/{filename}` serving with Range seeking and same-origin XSS sandboxing or `FILES_DOMAIN`,
-`hoard upload` / `hoard files` CLI, obsidian-black console gallery with View Transitions).
+Files host (2026-12-20, user decision): standalone per-org file/media hosting (`server/internal/files`, direct +
+chunked >50 MiB uploads, configurable TTL + optional never-expire, safe `/f/{id}/{filename}` serving with Range
+seeking and same-origin XSS sandboxing or `FILES_DOMAIN`, `hoard upload` / `hoard files` CLI, obsidian-black
+console gallery with native View Transitions).
 
 Archived platform prototype (apps, V8 edge functions, Access gateway, connectors, function logs, relay, ACME)
-lives untouched on branch `sharath/platform` if ever resumed; this branch keeps only the core + files host.
+lives untouched on branch `sharath/platform` if ever resumed; this branch keeps only the lean core + files host.
 
 When a note and the code disagree, the code wins — fix the note in the same change.
 
 ## Stack
 
-- **Core:** Go 1.27, stdlib-first (`net/http` mux, `CrossOriginProtection`), one `CGO_ENABLED=0` binary.
-  DB via `database/sql`: `modernc.org/sqlite` (default, `DB_DRIVER=sqlite`) or `tursogo` (`DB_DRIVER=turso`),
-  same SQL, same file. Hand-written queries, embedded migrations, trigger-fed `changes` log. argon2id
+- **Core:** Go 1.27, stdlib-first (`net/http` mux, `CrossOriginProtection`), one `CGO_ENABLED=0` static binary.
+  SQLite via `modernc.org/sqlite` (pure Go), hand-written queries, embedded migrations, argon2id
   (`golang.org/x/crypto`).
-- **Panels:** React 19 SPAs, Vite, TanStack Router (file routes), TanStack DB live collections for lists
-  (`@hoard/sync`) + TanStack Query for the rest, shadcn/ui stock new-york/neutral, Tailwind v4, native View
-  Transitions. Built, then embedded via `go:embed`.
+- **Panels:** React 19 SPAs, Vite, TanStack Router (file routes), TanStack Query, shadcn/ui stock new-york/neutral,
+  Tailwind v4, native View Transitions. Built, then embedded via `go:embed`.
 - **Workspace:** pnpm + Turborepo, Node 24, TypeScript strict, oxlint, prettier, vitest. Tools pinned in
   `mise.toml`.
 
 ```
-server/            Go module: cmd/hoard, internal/{api,auth,cli,config,db,files,livesync,mail,quota,slug,store,sysapps}
-apps/console/      System app at "/": landing, auth, invites, files gallery & org console
-apps/admin/        System app at "/admin": platform admin
-packages/sdk/      @hoard/sdk: core API client + wire types (+ slug rules shared with Go)
-packages/sync/     @hoard/sync: TanStack DB collections over the live sync feed
-packages/ui/       @hoard/ui: shadcn components, theme, styles, view-transition helper
-docs/core-api.md   Core API reference
+server/              Go module: cmd/hoard, internal/{api,auth,cli,config,db,files,quota,slug,store,sysapps}
+apps/console/        System app at "/": landing, auth, invites, files gallery & org console
+apps/admin/          System app at "/admin": platform admin
+packages/sdk/        @hoard/sdk: core API client + wire types (+ slug rules shared with Go)
+packages/ui/         @hoard/ui: shadcn components, theme, styles, view-transition helper
+docs/core-api.md     Core API reference
 skills/hoard-upload/ Agent skill for uploading via API key / CLI
 ```
 
@@ -49,21 +46,18 @@ skills/hoard-upload/ Agent skill for uploading via API key / CLI
 
 ### Product rules
 
-- One binary is the product. Docker only wraps it. Nothing may require a sidecar service to run.
+- One binary is the product. Docker only wraps it (`distroless/static`). Nothing may require a sidecar service.
 - Tenant comes from the session's active org (or the API key's org), never from a URL or body.
-- Panels are system apps: they talk to the core API over HTTP with no private endpoints and no shared Go/TS
-  code paths.
-- Self-host first: no required email provider, no required external services. Show links instead of mailing.
+- Panels are system apps: they talk to the core API over HTTP with no private endpoints.
+- Self-host first: no email provider, no external services. Show invite/reset links directly.
 
 ### Code rules
 
 - Go: stdlib first; a new dependency needs a reason in the commit. Small files per concern. `gofmt`.
-- SQL stays portable SQLite (both drivers run every test). All writes go through `store.Write` (single writer,
-  returns `txid`). Synced tables have triggers listing columns explicitly; never log secrets.
+- All writes go through `store.Write` (single serialized writer).
 - Validate at the boundary (`decode` rejects unknown fields). Errors to users are `apiError` codes with
   human messages; everything else maps to `internal` and is logged, never shown.
-- TypeScript strict; no `any` without a comment. Server data access lives in `src/lib/hoard.ts`: lists are
-  live collections (`live`, one set per principal), everything else query options.
+- TypeScript strict; no `any` without a comment. Server data access lives in `src/lib/hoard.ts`.
 - Prefer deleting dead code over commenting it out. No backwards-compat shims unless asked.
 
 ### UI rules
@@ -87,7 +81,7 @@ pnpm format
 ```
 
 - Open http://localhost:3000. The first account becomes platform admin.
-- Go only: `cd server && go test ./...`. Driver matrix runs in `internal/db` and `internal/api` tests.
+- Go only: `cd server && go test ./...`.
 - Scratch files go in `.tmp/` (gitignored).
 - E2E: run the binary from an empty dir and drive it with `agent-browser` (see `platform/verification.md`).
 

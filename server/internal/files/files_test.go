@@ -30,7 +30,7 @@ type testEnv struct {
 	orgID  string
 }
 
-func newTestEnv(t *testing.T, driver string, extraEnv map[string]string) *testEnv {
+func newTestEnv(t *testing.T, extraEnv map[string]string) *testEnv {
 	t.Helper()
 	dir := t.TempDir()
 	m := map[string]string{
@@ -44,7 +44,7 @@ func newTestEnv(t *testing.T, driver string, extraEnv map[string]string) *testEn
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn, err := db.Open(context.Background(), driver, cfg.DatabaseURL, cfg.DataDir)
+	conn, err := db.Open(context.Background(), cfg.DatabaseURL)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,129 +128,124 @@ func (te *testEnv) do(method, path string, body io.Reader, contentType string) *
 }
 
 func TestUploadServeTTLAndQuota(t *testing.T) {
-	for _, driver := range []string{db.DriverSQLite, db.DriverTurso} {
-		t.Run(driver, func(t *testing.T) {
-			te := newTestEnv(t, driver, map[string]string{
-				"DEFAULT_QUOTA_STORAGE_BYTES": "1000",
-				"FILES_DEFAULT_TTL":           "3d",
-			})
+	te := newTestEnv(t, map[string]string{
+		"DEFAULT_QUOTA_STORAGE_BYTES": "1000",
+		"FILES_DEFAULT_TTL":           "3d",
+	})
 
-			// 1. Direct upload with default TTL (3d).
-			videoBytes := bytes.Repeat([]byte("V"), 400)
-			w := te.do("PUT", api.Prefix+"/files/upload/clip.mp4", bytes.NewReader(videoBytes), "video/mp4")
-			if w.Code != http.StatusCreated {
-				t.Fatalf("direct upload: %d %s", w.Code, w.Body.String())
-			}
-			var up struct {
-				File File  `json:"file"`
-				TxID int64 `json:"txid"`
-			}
-			if err := json.Unmarshal(w.Body.Bytes(), &up); err != nil {
-				t.Fatal(err)
-			}
-			if up.File.Filename != "clip.mp4" || up.File.ContentType != "video/mp4" || up.File.Size != 400 || up.TxID == 0 {
-				t.Fatalf("unexpected uploaded file: %+v", up)
-			}
-			if up.File.ExpiresAt == nil {
-				t.Fatal("expected default 3d expiry")
-			}
+	// 1. Direct upload with default TTL (3d).
+	videoBytes := bytes.Repeat([]byte("V"), 400)
+	w := te.do("PUT", api.Prefix+"/files/upload/clip.mp4", bytes.NewReader(videoBytes), "video/mp4")
+	if w.Code != http.StatusCreated {
+		t.Fatalf("direct upload: %d %s", w.Code, w.Body.String())
+	}
+	var up struct {
+		File File `json:"file"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &up); err != nil {
+		t.Fatal(err)
+	}
+	if up.File.Filename != "clip.mp4" || up.File.ContentType != "video/mp4" || up.File.Size != 400 {
+		t.Fatalf("unexpected uploaded file: %+v", up)
+	}
+	if up.File.ExpiresAt == nil {
+		t.Fatal("expected default 3d expiry")
+	}
 
-			// Verify storage quota updated.
-			u, err := store.GetUsage(context.Background(), te.st.DB(), te.orgID)
-			if err != nil || u.StorageBytes != 400 {
-				t.Fatalf("usage = %+v err=%v, want 400", u, err)
-			}
+	// Verify storage quota updated.
+	u, err := store.GetUsage(context.Background(), te.st.DB(), te.orgID)
+	if err != nil || u.StorageBytes != 400 {
+		t.Fatalf("usage = %+v err=%v, want 400", u, err)
+	}
 
-			// 2. Public Range request on video (seeking!).
-			rreq := httptest.NewRequest("GET", "/f/"+up.File.ID+"/clip.mp4", nil)
-			rreq.Header.Set("Range", "bytes=10-19")
-			rw := httptest.NewRecorder()
-			te.mux.ServeHTTP(rw, rreq)
-			if rw.Code != http.StatusPartialContent || rw.Body.Len() != 10 {
-				t.Fatalf("range serve: %d len=%d", rw.Code, rw.Body.Len())
-			}
-			if !strings.Contains(rw.Header().Get("Content-Disposition"), "inline") {
-				t.Fatalf("expected inline disposition for video, got %q", rw.Header().Get("Content-Disposition"))
-			}
-			if rw.Header().Get("Cross-Origin-Resource-Policy") != "cross-origin" {
-				t.Fatalf("expected cross-origin CORP, got %q", rw.Header().Get("Cross-Origin-Resource-Policy"))
-			}
+	// 2. Public Range request on video (seeking!).
+	rreq := httptest.NewRequest("GET", "/f/"+up.File.ID+"/clip.mp4", nil)
+	rreq.Header.Set("Range", "bytes=10-19")
+	rw := httptest.NewRecorder()
+	te.mux.ServeHTTP(rw, rreq)
+	if rw.Code != http.StatusPartialContent || rw.Body.Len() != 10 {
+		t.Fatalf("range serve: %d len=%d", rw.Code, rw.Body.Len())
+	}
+	if !strings.Contains(rw.Header().Get("Content-Disposition"), "inline") {
+		t.Fatalf("expected inline disposition for video, got %q", rw.Header().Get("Content-Disposition"))
+	}
+	if rw.Header().Get("Cross-Origin-Resource-Policy") != "cross-origin" {
+		t.Fatalf("expected cross-origin CORP, got %q", rw.Header().Get("Cross-Origin-Resource-Policy"))
+	}
 
-			// 3. Same-origin HTML upload MUST be sandboxed against XSS.
-			htmlRes := te.do("PUT", api.Prefix+"/files/upload/report.html?ttl=never", strings.NewReader("<h1>hi</h1><script>alert(1)</script>"), "text/html")
-			if htmlRes.Code != http.StatusCreated {
-				t.Fatalf("html upload: %d %s", htmlRes.Code, htmlRes.Body.String())
-			}
-			var htmlUp struct {
-				File File `json:"file"`
-			}
-			_ = json.Unmarshal(htmlRes.Body.Bytes(), &htmlUp)
-			if htmlUp.File.ExpiresAt != nil {
-				t.Fatalf("expected never expire (nil), got %v", *htmlUp.File.ExpiresAt)
-			}
-			hw := httptest.NewRecorder()
-			te.mux.ServeHTTP(hw, httptest.NewRequest("GET", "/f/"+htmlUp.File.ID+"/report.html", nil))
-			if hw.Code != http.StatusOK {
-				t.Fatalf("html serve: %d", hw.Code)
-			}
-			if hw.Header().Get("Content-Security-Policy") != "sandbox" {
-				t.Fatalf("HTML on control origin must have CSP sandbox, got %q", hw.Header().Get("Content-Security-Policy"))
-			}
+	// 3. Same-origin HTML upload MUST be sandboxed against XSS.
+	htmlRes := te.do("PUT", api.Prefix+"/files/upload/report.html?ttl=never", strings.NewReader("<h1>hi</h1><script>alert(1)</script>"), "text/html")
+	if htmlRes.Code != http.StatusCreated {
+		t.Fatalf("html upload: %d %s", htmlRes.Code, htmlRes.Body.String())
+	}
+	var htmlUp struct {
+		File File `json:"file"`
+	}
+	_ = json.Unmarshal(htmlRes.Body.Bytes(), &htmlUp)
+	if htmlUp.File.ExpiresAt != nil {
+		t.Fatalf("expected never expire (nil), got %v", *htmlUp.File.ExpiresAt)
+	}
+	hw := httptest.NewRecorder()
+	te.mux.ServeHTTP(hw, httptest.NewRequest("GET", "/f/"+htmlUp.File.ID+"/report.html", nil))
+	if hw.Code != http.StatusOK {
+		t.Fatalf("html serve: %d", hw.Code)
+	}
+	if hw.Header().Get("Content-Security-Policy") != "sandbox" {
+		t.Fatalf("HTML on control origin must have CSP sandbox, got %q", hw.Header().Get("Content-Security-Policy"))
+	}
 
-			// 4. Quota enforcement (400 + 37 = 437 used; adding 700 > 1000 must fail with 403 quota_exceeded).
-			over := te.do("PUT", api.Prefix+"/files/upload/big.bin", bytes.NewReader(make([]byte, 700)), "application/octet-stream")
-			if over.Code != http.StatusForbidden {
-				t.Fatalf("over quota = %d %s, want 403", over.Code, over.Body.String())
-			}
+	// 4. Quota enforcement (400 + 37 = 437 used; adding 700 > 1000 must fail with 403 quota_exceeded).
+	over := te.do("PUT", api.Prefix+"/files/upload/big.bin", bytes.NewReader(make([]byte, 700)), "application/octet-stream")
+	if over.Code != http.StatusForbidden {
+		t.Fatalf("over quota = %d %s, want 403", over.Code, over.Body.String())
+	}
 
-			// 5. Org default TTL override to "never", then upload without ttl param.
-			orgSet := te.do("PATCH", api.Prefix+"/org/file-settings", strings.NewReader(`{"defaultFileTtl":"never"}`), "application/json")
-			if orgSet.Code != http.StatusOK {
-				t.Fatalf("set org ttl: %d %s", orgSet.Code, orgSet.Body.String())
-			}
-			raw2 := te.do("PUT", api.Prefix+"/files/upload/pic.png", bytes.NewReader([]byte("PNGDATA")), "image/png")
-			if raw2.Code != http.StatusCreated {
-				t.Fatalf("raw2: %d %s", raw2.Code, raw2.Body.String())
-			}
-			var up2 struct {
-				File File `json:"file"`
-			}
-			_ = json.Unmarshal(raw2.Body.Bytes(), &up2)
-			if up2.File.ExpiresAt != nil {
-				t.Fatalf("expected org default never, got %v", *up2.File.ExpiresAt)
-			}
+	// 5. Org default TTL override to "never", then upload without ttl param.
+	orgSet := te.do("PATCH", api.Prefix+"/org/file-settings", strings.NewReader(`{"defaultFileTtl":"never"}`), "application/json")
+	if orgSet.Code != http.StatusOK {
+		t.Fatalf("set org ttl: %d %s", orgSet.Code, orgSet.Body.String())
+	}
+	raw2 := te.do("PUT", api.Prefix+"/files/upload/pic.png", bytes.NewReader([]byte("PNGDATA")), "image/png")
+	if raw2.Code != http.StatusCreated {
+		t.Fatalf("raw2: %d %s", raw2.Code, raw2.Body.String())
+	}
+	var up2 struct {
+		File File `json:"file"`
+	}
+	_ = json.Unmarshal(raw2.Body.Bytes(), &up2)
+	if up2.File.ExpiresAt != nil {
+		t.Fatalf("expected org default never, got %v", *up2.File.ExpiresAt)
+	}
 
-			// 6. Expiry sweep removes clip.mp4 after 4 days and frees its 400 bytes, keeping never-expire files.
-			te.now = te.now.Add(4 * 24 * time.Hour)
-			swept := te.svc.Sweep(context.Background())
-			if swept != 1 {
-				t.Fatalf("swept = %d, want 1", swept)
-			}
-			gone := httptest.NewRecorder()
-			te.mux.ServeHTTP(gone, httptest.NewRequest("GET", "/f/"+up.File.ID+"/clip.mp4", nil))
-			if gone.Code != http.StatusNotFound {
-				t.Fatalf("expired file returned %d, want 404", gone.Code)
-			}
-			u, _ = store.GetUsage(context.Background(), te.st.DB(), te.orgID)
-			if u.StorageBytes != htmlUp.File.Size+up2.File.Size {
-				t.Fatalf("usage after sweep = %d, want %d", u.StorageBytes, htmlUp.File.Size+up2.File.Size)
-			}
+	// 6. Expiry sweep removes clip.mp4 after 4 days and frees its 400 bytes, keeping never-expire files.
+	te.now = te.now.Add(4 * 24 * time.Hour)
+	swept := te.svc.Sweep(context.Background())
+	if swept != 1 {
+		t.Fatalf("swept = %d, want 1", swept)
+	}
+	gone := httptest.NewRecorder()
+	te.mux.ServeHTTP(gone, httptest.NewRequest("GET", "/f/"+up.File.ID+"/clip.mp4", nil))
+	if gone.Code != http.StatusNotFound {
+		t.Fatalf("expired file returned %d, want 404", gone.Code)
+	}
+	u, _ = store.GetUsage(context.Background(), te.st.DB(), te.orgID)
+	if u.StorageBytes != htmlUp.File.Size+up2.File.Size {
+		t.Fatalf("usage after sweep = %d, want %d", u.StorageBytes, htmlUp.File.Size+up2.File.Size)
+	}
 
-			// 7. Delete file releases remaining quota.
-			del := te.do("DELETE", api.Prefix+"/files/"+htmlUp.File.ID, nil, "")
-			if del.Code != http.StatusOK {
-				t.Fatalf("delete: %d %s", del.Code, del.Body.String())
-			}
-			u, _ = store.GetUsage(context.Background(), te.st.DB(), te.orgID)
-			if u.StorageBytes != up2.File.Size {
-				t.Fatalf("usage after delete = %d, want %d", u.StorageBytes, up2.File.Size)
-			}
-		})
+	// 7. Delete file releases remaining quota.
+	del := te.do("DELETE", api.Prefix+"/files/"+htmlUp.File.ID, nil, "")
+	if del.Code != http.StatusOK {
+		t.Fatalf("delete: %d %s", del.Code, del.Body.String())
+	}
+	u, _ = store.GetUsage(context.Background(), te.st.DB(), te.orgID)
+	if u.StorageBytes != up2.File.Size {
+		t.Fatalf("usage after delete = %d, want %d", u.StorageBytes, up2.File.Size)
 	}
 }
 
 func TestChunkedUploadAndDedicatedDomain(t *testing.T) {
-	te := newTestEnv(t, db.DriverSQLite, map[string]string{
+	te := newTestEnv(t, map[string]string{
 		"BASE_URL":     "https://hoard.example.com",
 		"FILES_DOMAIN": "f.example.com",
 	})
@@ -313,23 +308,23 @@ func TestChunkedUploadAndDedicatedDomain(t *testing.T) {
 	}
 }
 
-func TestFilesSyncSnapshot(t *testing.T) {
-	te := newTestEnv(t, db.DriverSQLite, nil)
+func TestFilesList(t *testing.T) {
+	te := newTestEnv(t, nil)
 	up := te.do("PUT", api.Prefix+"/files/upload/photo.jpg?ttl=never", strings.NewReader("JPG"), "image/jpeg")
 	if up.Code != http.StatusCreated {
 		t.Fatalf("upload: %d %s", up.Code, up.Body.String())
 	}
-	snap := te.do("GET", api.Prefix+"/sync/files", nil, "")
-	if snap.Code != http.StatusOK {
-		t.Fatalf("sync snapshot: %d %s", snap.Code, snap.Body.String())
+	list := te.do("GET", api.Prefix+"/files", nil, "")
+	if list.Code != http.StatusOK {
+		t.Fatalf("files list: %d %s", list.Code, list.Body.String())
 	}
 	var res struct {
-		Rows []File `json:"rows"`
+		Files []File `json:"files"`
 	}
-	if err := json.Unmarshal(snap.Body.Bytes(), &res); err != nil {
+	if err := json.Unmarshal(list.Body.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Rows) != 1 || res.Rows[0].Filename != "photo.jpg" || res.Rows[0].UploaderEmail != "alice@example.com" {
-		t.Fatalf("unexpected sync rows: %+v", res.Rows)
+	if len(res.Files) != 1 || res.Files[0].Filename != "photo.jpg" || res.Files[0].UploaderEmail != "alice@example.com" {
+		t.Fatalf("unexpected files: %+v", res.Files)
 	}
 }

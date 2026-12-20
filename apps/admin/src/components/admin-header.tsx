@@ -1,18 +1,8 @@
 import { BrandMark } from "@hoard/ui/components/brand-mark";
 import { ThemeToggle } from "@hoard/ui/components/theme-toggle";
 import { Button } from "@hoard/ui/components/ui/button";
-import {
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  SheetTrigger,
-} from "@hoard/ui/components/ui/sheet";
 import { cn } from "@hoard/ui/lib/utils";
 import { Link, useRouterState } from "@tanstack/react-router";
-import { Menu } from "lucide-react";
-import { useState } from "react";
 
 const NAV = [
   { to: "/", label: "Overview" },
@@ -20,23 +10,19 @@ const NAV = [
   { to: "/orgs", label: "Organizations" },
 ] as const;
 
-const navLinkClass =
-  "rounded-md px-2.5 py-1 text-sm font-medium text-muted-foreground transition-[color,background-color] duration-[var(--dur-instant)] ease-[var(--ease)] hover:text-foreground";
-
 export function AdminHeader() {
   const pathname = useRouterState({ select: (s) => s.location.pathname });
-  const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
+    <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
       <Link
         to="/"
-        className="flex items-center gap-2 rounded-md text-sm font-semibold tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        className="flex shrink-0 items-center gap-2 rounded-md text-sm font-semibold tracking-tight outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       >
         <BrandMark className="size-5" />
-        Hoard Admin
+        <span className="hidden sm:inline">Hoard Admin</span>
       </Link>
-      <nav className="ml-4 hidden items-center gap-1 sm:flex" aria-label="Admin">
+      <nav className="flex items-center gap-1 overflow-x-auto" aria-label="Admin">
         {NAV.map((item) => {
           const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
           return (
@@ -44,8 +30,11 @@ export function AdminHeader() {
               key={item.to}
               to={item.to}
               activeOptions={{ exact: item.to === "/" }}
-              className={cn(navLinkClass, "relative py-1.5 data-[status=active]:text-foreground")}
-              activeProps={{ "data-status": "active", "aria-current": "page" }}
+              className={cn(
+                "relative rounded-md px-2.5 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground",
+                active && "text-foreground",
+              )}
+              activeProps={{ "aria-current": "page" }}
             >
               {item.label}
               {active ? (
@@ -59,50 +48,11 @@ export function AdminHeader() {
           );
         })}
       </nav>
-      <div className="ml-auto flex items-center gap-1">
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         <ThemeToggle className="size-8" />
-        {/* The console is a separate system app: plain link, full page load. */}
         <Button asChild variant="ghost" size="sm">
-          <a href="/app">Back to console</a>
+          <a href="/app">Console</a>
         </Button>
-        <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
-          <SheetTrigger asChild>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              className="sm:hidden"
-              aria-label="Open admin navigation"
-            >
-              <Menu aria-hidden="true" />
-            </Button>
-          </SheetTrigger>
-          <SheetContent side="right" className="w-72">
-            <SheetHeader>
-              <SheetTitle>Admin navigation</SheetTitle>
-              <SheetDescription>Users, organizations and quotas.</SheetDescription>
-            </SheetHeader>
-            <nav className="flex flex-col gap-1 px-3" aria-label="Admin">
-              {NAV.map((item) => {
-                const active = item.to === "/" ? pathname === "/" : pathname.startsWith(item.to);
-                return (
-                  <Link
-                    key={item.to}
-                    to={item.to}
-                    aria-current={active ? "page" : undefined}
-                    className={cn(
-                      "rounded-md px-3 py-2 text-sm font-medium outline-none hover:bg-muted focus-visible:ring-[3px] focus-visible:ring-ring/50",
-                      active ? "bg-muted text-foreground" : "text-muted-foreground",
-                    )}
-                    onClick={() => setMobileOpen(false)}
-                  >
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </nav>
-          </SheetContent>
-        </Sheet>
       </div>
     </header>
   );

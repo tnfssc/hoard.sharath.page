@@ -1,10 +1,5 @@
 // Command hoard is a self-hosted file and media host in one binary:
-// core API, auth, orgs, quotas, embedded console/admin panels, and CLI.
-//
-//	hoard              serve (default)
-//	hoard healthcheck  exit 0 if the local server answers /healthz (for Docker)
-//	hoard version
-//	hoard login|upload|files|...  client commands (hoard help; internal/cli)
+// core API, auth, orgs, storage quotas, embedded console/admin panels, and CLI.
 package main
 
 import (
@@ -30,7 +25,6 @@ import (
 	"hoard.sharath.page/server/internal/sysapps"
 )
 
-// version is set with -ldflags "-X main.version=...".
 var version = "dev"
 
 func main() {
@@ -67,8 +61,7 @@ func healthcheck() error {
 	if strings.HasPrefix(addr, ":") {
 		addr = "127.0.0.1" + addr
 	}
-	c := http.Client{Timeout: 3 * time.Second}
-	res, err := c.Get("http://" + addr + "/healthz")
+	res, err := (&http.Client{Timeout: 3 * time.Second}).Get("http://" + addr + "/healthz")
 	if err != nil {
 		return err
 	}
@@ -93,11 +86,7 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 	bg, cancelBg := context.WithCancel(ctx)
 	defer cancelBg()
 
-	driver := getenv("DB_DRIVER")
-	if driver == "" {
-		driver = db.DriverSQLite
-	}
-	conn, err := db.Open(bg, driver, cfg.DatabaseURL, cfg.DataDir)
+	conn, err := db.Open(bg, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
@@ -136,7 +125,6 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 	controlMux.Handle("/admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
 	controlMux.Handle("/", console)
 
-	// Public /f/... file serving sets its own anti-XSS & CORP headers.
 	publicFiles := filesSvc.PublicHandler(cfg.Files.Domain)
 	controlWithFiles := http.NewServeMux()
 	controlWithFiles.Handle("/f/", publicFiles)
@@ -173,7 +161,6 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
-	srv.RegisterOnShutdown(core.Sync().Close)
 
 	var loops sync.WaitGroup
 	defer func() {
@@ -182,12 +169,11 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 	}()
 	loops.Go(func() { janitor(bg, st) })
 	loops.Go(func() { filesSvc.Run(bg) })
-	loops.Go(func() { core.Sync().Run(bg) })
 
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
 	slog.Info("hoard listening", "addr", ln.Addr().String(), "base_url", cfg.BaseURL.String(),
-		"db", driver, "files_default_ttl", cfg.Files.DefaultTTLSpec, "version", version)
+		"files_default_ttl", cfg.Files.DefaultTTLSpec, "version", version)
 	if ready != nil {
 		ready(ln.Addr().String())
 	}
@@ -234,7 +220,7 @@ func janitor(ctx context.Context, st *store.Store) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		if _, err := st.Write(ctx, func(tx store.Tx) error {
+		if err := st.Write(ctx, func(tx store.Tx) error {
 			if err := store.DeleteExpiredSessions(ctx, tx, st.Now()); err != nil {
 				return err
 			}

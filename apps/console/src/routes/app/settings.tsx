@@ -13,15 +13,14 @@ import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
 import { allowedTtlOptions, formatTtlLabel } from "@/lib/files";
-import { configQuery, hoard } from "@/lib/hoard";
-import { useActiveMembership, useLive } from "@/lib/live";
+import { configQuery, hoard, meQuery } from "@/lib/hoard";
 
 export const Route = createFileRoute("/app/settings")({
   component: Settings,
 });
 
 function Settings() {
-  const org = useActiveMembership();
+  const org = useQuery(meQuery).data?.activeOrg ?? null;
   const isAdmin = org?.role === "admin";
   return (
     <>
@@ -55,23 +54,17 @@ function DefaultFileExpiry({ stored, canEdit }: { stored: string; canEdit: boole
   const options = allowedTtlOptions(config);
   const serverDefault = config?.defaultFileTtl || "3d";
   const [value, setValue] = useState(stored || INHERIT_SENTINEL);
-  const { myOrgs } = useLive();
   const queryClient = useQueryClient();
 
   const save = useMutation({
-    mutationFn: async () => {
-      const next = value === INHERIT_SENTINEL ? "" : value;
-      const res = await hoard.org.setDefaultFileTtl(next);
-      await myOrgs.utils.awaitTxId(res.txid);
-    },
+    mutationFn: () => hoard.org.setDefaultFileTtl(value === INHERIT_SENTINEL ? "" : value),
     onSuccess: () => {
       toast.success("Default file expiry saved.");
       void queryClient.invalidateQueries({ queryKey: ["me"] });
     },
   });
 
-  const currentStored = stored || INHERIT_SENTINEL;
-  const dirty = value !== currentStored;
+  const dirty = value !== (stored || INHERIT_SENTINEL);
 
   return (
     <Card>
@@ -124,13 +117,9 @@ function DefaultFileExpiry({ stored, canEdit }: { stored: string; canEdit: boole
 
 function OrgName({ name: stored, slug, canEdit }: { name: string; slug: string; canEdit: boolean }) {
   const [name, setName] = useState(stored);
-  const { myOrgs } = useLive();
   const queryClient = useQueryClient();
   const rename = useMutation({
-    mutationFn: async () => {
-      const res = await hoard.org.rename(name.trim());
-      await myOrgs.utils.awaitTxId(res.txid);
-    },
+    mutationFn: () => hoard.org.rename(name.trim()),
     onSuccess: () => {
       toast.success("Organization renamed.");
       void queryClient.invalidateQueries({ queryKey: ["me"] });

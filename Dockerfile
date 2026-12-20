@@ -27,7 +27,7 @@ RUN GOOS=linux GOARCH=$TARGETARCH CGO_ENABLED=0 go build -trimpath \
        -ldflags="-s -w -X main.version=${HOARD_VERSION}" -o /out/hoard ./cmd/hoard \
     && install -d -o 65532 -g 65532 /out/data
 
-FROM gcr.io/distroless/cc-debian13:nonroot
+FROM gcr.io/distroless/static-debian13:nonroot
 COPY --from=server /out/hoard /hoard
 COPY --from=server --chown=65532:65532 /out/data /data
 USER nonroot

@@ -64,7 +64,7 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	now := s.now().UnixMilli()
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		u, err := store.UserByID(ctx, tx, id)
 		if err != nil {
 			return err
@@ -87,11 +87,10 @@ func (s *Server) adminUpdateUser(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	return okNil(w, map[string]any{"ok": true, "txid": txid})
+	return okNil(w, map[string]any{"ok": true})
 }
 
 func (s *Server) adminOrgs(w http.ResponseWriter, r *http.Request) error {
@@ -127,14 +126,13 @@ func (s *Server) adminSetQuota(w http.ResponseWriter, r *http.Request) error {
 	}
 	id := r.PathValue("id")
 	ctx := r.Context()
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		if _, err := store.OrgByID(ctx, tx, id); err != nil {
 			return err
 		}
 		return store.SetOverrides(ctx, tx, id, o, p.UserID, s.now().UnixMilli())
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	return okNil(w, map[string]any{"limits": quota.Effective(o, s.cfg.QuotaDefaults), "overrides": o, "txid": txid})
+	return okNil(w, map[string]any{"limits": quota.Effective(o, s.cfg.QuotaDefaults), "overrides": o})
 }

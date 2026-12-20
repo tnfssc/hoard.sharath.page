@@ -1,15 +1,12 @@
 package api
 
 import (
-	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"hoard.sharath.page/server/internal/auth"
-	"hoard.sharath.page/server/internal/mail"
 	"hoard.sharath.page/server/internal/quota"
 	"hoard.sharath.page/server/internal/slug"
 	"hoard.sharath.page/server/internal/store"
@@ -60,7 +57,7 @@ func (s *Server) createOrg(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	now := s.now().UnixMilli()
 	org := &store.Org{ID: auth.NewID("org"), Slug: b.Slug, Name: b.Name}
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		if err := store.CreateOrg(ctx, tx, org, p.UserID, auth.NewID("mem"), now); err != nil {
 			if errors.Is(err, store.ErrConflict) {
 				return &apiError{http.StatusConflict, "slug_taken", "That slug is taken. Pick another."}
@@ -68,11 +65,10 @@ func (s *Server) createOrg(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		return store.SetActiveOrg(ctx, tx, p.SessionID, org.ID)
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{"org": store.Membership{Org: *org, Role: auth.RoleAdmin}, "txid": txid})
+	writeJSON(w, http.StatusCreated, map[string]any{"org": store.Membership{Org: *org, Role: auth.RoleAdmin}})
 	return nil
 }
 
@@ -107,13 +103,12 @@ func (s *Server) renameOrg(w http.ResponseWriter, r *http.Request) error {
 		return errInvalid("Enter an organization name (up to 100 characters).")
 	}
 	ctx := r.Context()
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		return store.RenameOrg(ctx, tx, orgID, b.Name, s.now().UnixMilli())
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	return okNil(w, map[string]any{"txid": txid})
+	return okNil(w, map[string]any{"ok": true})
 }
 
 func (s *Server) listMembers(w http.ResponseWriter, r *http.Request) error {
@@ -149,7 +144,7 @@ func (s *Server) setMemberRole(w http.ResponseWriter, r *http.Request) error {
 	}
 	userID := r.PathValue("userId")
 	ctx := r.Context()
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		current, err := store.MemberRole(ctx, tx, orgID, userID)
 		if err != nil {
 			return err
@@ -162,11 +157,10 @@ func (s *Server) setMemberRole(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		return store.SetMemberRole(ctx, tx, orgID, userID, role)
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	return okNil(w, map[string]any{"txid": txid})
+	return okNil(w, map[string]any{"ok": true})
 }
 
 // removeMember: admins remove anyone; members may remove themselves (leave).
@@ -181,7 +175,7 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) error {
 		return auth.ErrOrgAdmin
 	}
 	ctx := r.Context()
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		role, err := store.MemberRole(ctx, tx, orgID, userID)
 		if err != nil {
 			return err
@@ -194,11 +188,10 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		return store.RemoveMember(ctx, tx, orgID, userID)
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	return okNil(w, map[string]any{"txid": txid})
+	return okNil(w, map[string]any{"ok": true})
 }
 
 // Invitations ---------------------------------------------------------------
@@ -262,39 +255,18 @@ func (s *Server) createInvitation(w http.ResponseWriter, r *http.Request) error 
 		ID: auth.NewID("inv"), OrgID: orgID, Email: b.Email, Role: role, InviterID: p.UserID,
 		CreatedAt: now.UnixMilli(), ExpiresAt: now.Add(invitationTTL).UnixMilli(),
 	}
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		if u, err := store.UserByEmail(ctx, tx, b.Email); err == nil {
 			if _, err := store.MemberRole(ctx, tx, orgID, u.ID); err == nil {
 				return errConflict("That person is already a member.")
 			}
 		}
 		return store.CreateInvitation(ctx, tx, inv)
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	// The link is always returned: it is what the admin shares if mail is off or fails.
-	emailed := s.mailer.Enabled() && s.mailInvite(ctx, inv)
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"invitation": invitationView{*inv, s.inviteURL(inv.ID)}, "txid": txid, "emailed": emailed,
-	})
+	writeJSON(w, http.StatusCreated, map[string]any{"invitation": invitationView{*inv, s.inviteURL(inv.ID)}})
 	return nil
-}
-
-// mailInvite emails the invite link synchronously so the admin sees whether
-// it went out. Failures are logged without the link.
-func (s *Server) mailInvite(ctx context.Context, inv *store.Invitation) bool {
-	ctx = context.WithoutCancel(ctx)
-	org, err := store.OrgByID(ctx, s.st.DB(), inv.OrgID)
-	if err != nil {
-		slog.ErrorContext(ctx, "invite email: org lookup failed", "invitation", inv.ID, "err", err)
-		return false
-	}
-	if err := s.mailer.Send(ctx, mail.InviteMessage(inv.Email, s.inviteURL(inv.ID), org.Name, inv.Role)); err != nil {
-		slog.ErrorContext(ctx, "invite email failed", "invitation", inv.ID, "err", err)
-		return false
-	}
-	return true
 }
 
 func (s *Server) revokeInvitation(w http.ResponseWriter, r *http.Request) error {
@@ -303,13 +275,12 @@ func (s *Server) revokeInvitation(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	ctx := r.Context()
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		return store.RevokeInvitation(ctx, tx, orgID, r.PathValue("id"))
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	return okNil(w, map[string]any{"txid": txid})
+	return okNil(w, map[string]any{"ok": true})
 }
 
 // getInvitation is public: the 128-bit id in the link is the credential.
@@ -370,7 +341,7 @@ func (s *Server) acceptInvitation(w http.ResponseWriter, r *http.Request) error 
 	ctx := r.Context()
 	now := s.now()
 	var orgID string
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		inv, err := usableInvitation(r, tx, r.PathValue("id"), p.Email, now)
 		if err != nil {
 			return err
@@ -380,11 +351,10 @@ func (s *Server) acceptInvitation(w http.ResponseWriter, r *http.Request) error 
 			return err
 		}
 		return store.SetActiveOrg(ctx, tx, p.SessionID, inv.OrgID)
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	return okNil(w, map[string]any{"orgId": orgID, "txid": txid})
+	return okNil(w, map[string]any{"orgId": orgID})
 }
 
 // API keys ------------------------------------------------------------------
@@ -425,12 +395,11 @@ func (s *Server) createAPIKey(w http.ResponseWriter, r *http.Request) error {
 	key, display := auth.NewAPIKey()
 	k := &store.APIKey{ID: auth.NewID("key"), OrgID: orgID, UserID: p.UserID, Name: b.Name, Prefix: display, CreatedAt: s.now().UnixMilli()}
 	ctx := r.Context()
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error { return store.CreateAPIKey(ctx, tx, k, auth.HashToken(key)) })
-	if err != nil {
+	if err := s.st.Write(ctx, func(tx store.Tx) error { return store.CreateAPIKey(ctx, tx, k, auth.HashToken(key)) }); err != nil {
 		return err
 	}
 	// The only time the full key is ever returned.
-	writeJSON(w, http.StatusCreated, map[string]any{"apiKey": k, "key": key, "txid": txid})
+	writeJSON(w, http.StatusCreated, map[string]any{"apiKey": k, "key": key})
 	return nil
 }
 
@@ -443,7 +412,7 @@ func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request) error {
 	}
 	id := r.PathValue("id")
 	ctx := r.Context()
-	txid, err := s.st.Write(ctx, func(tx store.Tx) error {
+	if err := s.st.Write(ctx, func(tx store.Tx) error {
 		if p.Role != auth.RoleAdmin {
 			keys, err := store.ListAPIKeys(ctx, tx, orgID)
 			if err != nil {
@@ -458,11 +427,10 @@ func (s *Server) revokeAPIKey(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		return store.RevokeAPIKey(ctx, tx, orgID, id, s.now().UnixMilli())
-	})
-	if err != nil {
+	}); err != nil {
 		return err
 	}
-	return okNil(w, map[string]any{"txid": txid})
+	return okNil(w, map[string]any{"ok": true})
 }
 
 // Usage ---------------------------------------------------------------------

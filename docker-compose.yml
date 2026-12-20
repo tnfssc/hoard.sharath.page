@@ -21,7 +21,6 @@ services:
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
       ADMIN_EMAILS: ${ADMIN_EMAILS:-}
       SIGNUP_MODE: ${SIGNUP_MODE:-open}
-      DB_DRIVER: ${DB_DRIVER:-}
     volumes:
       - data:/data
 
