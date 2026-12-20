@@ -1,6 +1,6 @@
-import type { AdminOrg, QuotaLimits } from "@hoard/sdk";
-import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
-import { Button } from "@hoard/ui/components/ui/button";
+import type { AdminOrg, QuotaLimits } from "@/lib/sdk";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -9,13 +9,13 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@hoard/ui/components/ui/dialog";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
-import { Input } from "@hoard/ui/components/ui/input";
-import { Skeleton } from "@hoard/ui/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
-import { formatBytes } from "@hoard/ui/lib/format";
-import { humanError } from "@hoard/ui/lib/human-error";
+} from "@/components/ui/dialog";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatBytes } from "@/lib/format";
+import { humanError } from "@/lib/human-error";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
@@ -23,7 +23,7 @@ import { useState } from "react";
 import { adminOrgsQuery, hoard } from "@/lib/hoard";
 import { fromForm, toForm, type QuotaForm } from "@/lib/quota-form";
 
-export const Route = createFileRoute("/orgs")({
+export const Route = createFileRoute("/admin/orgs")({
   component: Orgs,
 });
 

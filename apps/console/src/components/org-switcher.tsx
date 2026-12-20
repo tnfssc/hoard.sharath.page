@@ -1,5 +1,5 @@
-import type { Me } from "@hoard/sdk";
-import { Button } from "@hoard/ui/components/ui/button";
+import type { Me } from "@/lib/sdk";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -7,8 +7,8 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@hoard/ui/components/ui/dropdown-menu";
-import { humanError } from "@hoard/ui/lib/human-error";
+} from "@/components/ui/dropdown-menu";
+import { humanError } from "@/lib/human-error";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Check, ChevronsUpDown, Plus } from "lucide-react";

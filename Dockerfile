@@ -12,7 +12,7 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm fetch --frozen-lockfile
 COPY . .
 RUN pnpm install --offline --frozen-lockfile \
-    && pnpm --filter @hoard/console --filter @hoard/admin build \
+    && pnpm --filter @hoard/console build \
     && node scripts/embed-panels.mjs
 
 FROM --platform=$BUILDPLATFORM golang:1.27.3-trixie AS server

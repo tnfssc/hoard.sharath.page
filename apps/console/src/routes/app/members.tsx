@@ -1,8 +1,8 @@
-import type { Invitation, Member, Role } from "@hoard/sdk";
-import { CopyButton } from "@hoard/ui/components/copy-button";
-import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
-import { Badge } from "@hoard/ui/components/ui/badge";
-import { Button } from "@hoard/ui/components/ui/button";
+import type { Invitation, Member, Role } from "@/lib/sdk";
+import { CopyButton } from "@/components/copy-button";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -11,21 +11,21 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@hoard/ui/components/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@hoard/ui/components/ui/dropdown-menu";
-import { Field, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
-import { Input } from "@hoard/ui/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@hoard/ui/components/ui/select";
-import { Skeleton } from "@hoard/ui/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
-import { relativeTime } from "@hoard/ui/lib/format";
-import { humanError } from "@hoard/ui/lib/human-error";
+} from "@/components/ui/dropdown-menu";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { relativeTime } from "@/lib/format";
+import { humanError } from "@/lib/human-error";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { MoreHorizontal, UserPlus } from "lucide-react";

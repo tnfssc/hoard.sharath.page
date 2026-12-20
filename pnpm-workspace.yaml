@@ -1,7 +1,5 @@
 packages:
-  - apps/*
-  - packages/*
-  - server
+  - apps/console
 
 registry: https://registry.npmjs.org/
 verifyStoreIntegrity: true

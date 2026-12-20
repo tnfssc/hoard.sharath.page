@@ -1,7 +1,7 @@
-import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
-import { Button } from "@hoard/ui/components/ui/button";
-import { Skeleton } from "@hoard/ui/components/ui/skeleton";
-import { humanError } from "@hoard/ui/lib/human-error";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { humanError } from "@/lib/human-error";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 

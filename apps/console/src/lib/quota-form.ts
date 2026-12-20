@@ -1,4 +1,4 @@
-import type { QuotaLimits, QuotaOverrides } from "@hoard/sdk";
+import type { QuotaLimits, QuotaOverrides } from "@/lib/sdk";
 
 /** Overrides over defaults, like the server's quota.Effective: the optimistic limits. */
 export function effectiveLimits(o: QuotaOverrides, d: QuotaLimits): QuotaLimits {

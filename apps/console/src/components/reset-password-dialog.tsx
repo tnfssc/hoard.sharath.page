@@ -1,7 +1,7 @@
-import type { AdminUser } from "@hoard/sdk";
-import { CopyButton } from "@hoard/ui/components/copy-button";
-import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
-import { Button } from "@hoard/ui/components/ui/button";
+import type { AdminUser } from "@/lib/sdk";
+import { CopyButton } from "@/components/copy-button";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -9,9 +9,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@hoard/ui/components/ui/dialog";
-import { Input } from "@hoard/ui/components/ui/input";
-import { humanError } from "@hoard/ui/lib/human-error";
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { humanError } from "@/lib/human-error";
 import { useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 

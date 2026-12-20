@@ -17,7 +17,7 @@ VERSION="${HOARD_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || 
 
 if [ -z "${SKIP_PANELS:-}" ]; then
   echo "--- panels"
-  pnpm --filter @hoard/console --filter @hoard/admin build
+  pnpm --filter @hoard/console build
 fi
 node scripts/embed-panels.mjs
 

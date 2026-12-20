@@ -1,17 +1,17 @@
-import type { AdminUser } from "@hoard/sdk";
-import { Badge } from "@hoard/ui/components/ui/badge";
-import { Button } from "@hoard/ui/components/ui/button";
+import type { AdminUser } from "@/lib/sdk";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@hoard/ui/components/ui/dropdown-menu";
-import { Skeleton } from "@hoard/ui/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
-import { relativeTime } from "@hoard/ui/lib/format";
-import { humanError } from "@hoard/ui/lib/human-error";
+} from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { relativeTime } from "@/lib/format";
+import { humanError } from "@/lib/human-error";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { MoreHorizontal } from "lucide-react";
@@ -21,7 +21,7 @@ import { toast } from "sonner";
 import { ResetPasswordDialog } from "@/components/reset-password-dialog";
 import { adminUsersQuery, hoard, meQuery } from "@/lib/hoard";
 
-export const Route = createFileRoute("/users")({
+export const Route = createFileRoute("/admin/users")({
   component: Users,
 });
 

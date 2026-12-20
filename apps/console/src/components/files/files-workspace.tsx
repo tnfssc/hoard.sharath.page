@@ -1,16 +1,16 @@
-import type { FileItem, UploadProgress } from "@hoard/sdk";
-import { CopyButton } from "@hoard/ui/components/copy-button";
-import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
-import { Badge } from "@hoard/ui/components/ui/badge";
-import { Button } from "@hoard/ui/components/ui/button";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@hoard/ui/components/ui/empty";
-import { Input } from "@hoard/ui/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@hoard/ui/components/ui/select";
-import { Skeleton } from "@hoard/ui/components/ui/skeleton";
-import { formatBytes, percentUsed, relativeTime } from "@hoard/ui/lib/format";
-import { humanError } from "@hoard/ui/lib/human-error";
-import { cn } from "@hoard/ui/lib/utils";
-import { runViewTransition } from "@hoard/ui/lib/view-transition";
+import type { FileItem, UploadProgress } from "@/lib/sdk";
+import { CopyButton } from "@/components/copy-button";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatBytes, percentUsed, relativeTime } from "@/lib/format";
+import { humanError } from "@/lib/human-error";
+import { cn } from "@/lib/utils";
+import { runViewTransition } from "@/lib/view-transition";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   Check,

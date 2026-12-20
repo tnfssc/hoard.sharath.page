@@ -1,8 +1,8 @@
-import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
-import { Button } from "@hoard/ui/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
-import { Input } from "@hoard/ui/components/ui/input";
-import { humanError } from "@hoard/ui/lib/human-error";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { humanError } from "@/lib/human-error";
 import { useMutation } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";

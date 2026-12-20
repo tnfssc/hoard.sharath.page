@@ -7,13 +7,13 @@
     "node": ">=24"
   },
   "scripts": {
-    "dev": "concurrently --kill-others-on-fail --names console,admin,server --prefix-colors blue,magenta,green \"pnpm --filter @hoard/console dev\" \"pnpm --filter @hoard/admin dev\" \"pnpm --filter @hoard/server dev\"",
-    "build": "turbo run build",
+    "dev": "concurrently --kill-others-on-fail --names console,server --prefix-colors blue,green \"pnpm --filter @hoard/console dev\" \"cd server && HOARD_DEV_CONSOLE_URL=http://localhost:5173 DATA_DIR=../.data go run ./cmd/hoard\"",
+    "build": "pnpm --filter @hoard/console build && node scripts/embed-panels.mjs && (cd server && CGO_ENABLED=0 go build -trimpath -ldflags \"-s -w -X main.version=${HOARD_VERSION:-dev}\" -o ../dist/hoard ./cmd/hoard)",
     "build:binary": "scripts/build-binary.sh",
-    "typecheck": "turbo run typecheck",
-    "lint": "oxlint --config .oxlintrc.json --deny-warnings --report-unused-disable-directives . && pnpm --filter @hoard/server lint",
-    "test": "turbo run test",
-    "format": "prettier --write . && pnpm --filter @hoard/server format",
+    "typecheck": "pnpm --filter @hoard/console typecheck && (cd server && go vet ./...)",
+    "lint": "oxlint --config .oxlintrc.json --deny-warnings --report-unused-disable-directives . && (cd server && test -z \"$($(go env GOROOT)/bin/gofmt -l .)\" || ($(go env GOROOT)/bin/gofmt -l . && echo \"gofmt: run pnpm format\" && exit 1))",
+    "test": "pnpm --filter @hoard/console test && (cd server && go test ./...)",
+    "format": "prettier --write . && (cd server && go fmt ./...)",
     "format:check": "prettier --check .",
     "ci": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build"
   },
@@ -21,7 +21,6 @@
     "concurrently": "^10.0.7",
     "oxlint": "^1.96.0",
     "prettier": "^3.10.1",
-    "turbo": "^2.11.13",
     "typescript": "^5.9.3"
   }
 }

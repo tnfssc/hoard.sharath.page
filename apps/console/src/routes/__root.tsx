@@ -1,7 +1,7 @@
-import { ThemeProvider } from "@hoard/ui/components/theme-provider";
-import { Button } from "@hoard/ui/components/ui/button";
-import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@hoard/ui/components/ui/empty";
-import { Toaster } from "@hoard/ui/components/ui/sonner";
+import { ThemeProvider } from "@/components/theme-provider";
+import { Button } from "@/components/ui/button";
+import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
+import { Toaster } from "@/components/ui/sonner";
 import type { QueryClient } from "@tanstack/react-query";
 import { Link, Outlet, createRootRouteWithContext } from "@tanstack/react-router";
 

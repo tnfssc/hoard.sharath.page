@@ -1,10 +1,10 @@
-import { slugFromName, slugProblem } from "@hoard/sdk";
-import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
-import { Button } from "@hoard/ui/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@hoard/ui/components/ui/card";
-import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
-import { Input } from "@hoard/ui/components/ui/input";
-import { humanError } from "@hoard/ui/lib/human-error";
+import { slugFromName, slugProblem } from "@/lib/sdk";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { humanError } from "@/lib/human-error";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";

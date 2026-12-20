@@ -1,15 +1,15 @@
-import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
-import { Button } from "@hoard/ui/components/ui/button";
-import { Field, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
-import { Input } from "@hoard/ui/components/ui/input";
-import { humanError } from "@hoard/ui/lib/human-error";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { humanError } from "@/lib/human-error";
+import { safeReturnPath } from "@/lib/return-path";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { AuthShell } from "@/components/auth-shell";
 import { hoard, principalChanged } from "@/lib/hoard";
-import { postAuthTarget } from "@/lib/navigation";
 
 export const Route = createFileRoute("/sign-in")({
   validateSearch: (search: Record<string, unknown>): { redirect?: string; reset?: boolean } => {
@@ -32,9 +32,7 @@ function SignIn() {
     mutationFn: () => hoard.auth.signIn({ email, password }),
     onSuccess: async () => {
       await principalChanged(queryClient);
-      const target = postAuthTarget(redirect);
-      if (target.external) window.location.assign(target.href);
-      else await navigate({ href: target.href });
+      await navigate({ href: safeReturnPath(redirect, "/app") });
     },
   });
 

@@ -1,6 +1,6 @@
 import "./styles.css";
 
-import { RouteError } from "@hoard/ui/components/route-error";
+import { RouteError } from "@/components/route-error";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { RouterProvider, createRouter } from "@tanstack/react-router";
 import { StrictMode } from "react";

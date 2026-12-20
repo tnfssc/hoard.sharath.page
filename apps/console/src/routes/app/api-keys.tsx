@@ -1,18 +1,7 @@
-import type { ApiKey } from "@hoard/sdk";
-import { CopyButton } from "@hoard/ui/components/copy-button";
-import { Alert, AlertDescription, AlertTitle } from "@hoard/ui/components/ui/alert";
-import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@hoard/ui/components/ui/alert-dialog";
-import { Button } from "@hoard/ui/components/ui/button";
+import type { ApiKey } from "@/lib/sdk";
+import { CopyButton } from "@/components/copy-button";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -21,18 +10,18 @@ import {
   DialogHeader,
   DialogTitle,
   DialogTrigger,
-} from "@hoard/ui/components/ui/dialog";
-import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@hoard/ui/components/ui/empty";
-import { Field, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
-import { Input } from "@hoard/ui/components/ui/input";
-import { Skeleton } from "@hoard/ui/components/ui/skeleton";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@hoard/ui/components/ui/table";
-import { relativeTime } from "@hoard/ui/lib/format";
-import { humanError } from "@hoard/ui/lib/human-error";
+} from "@/components/ui/dialog";
+import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
+import { Field, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { relativeTime } from "@/lib/format";
+import { humanError } from "@/lib/human-error";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
-import { KeyRound, Plus } from "lucide-react";
-import { useState } from "react";
+import { Check, KeyRound, Plus, X } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { PageHeader } from "@/components/page-header";
@@ -78,7 +67,7 @@ function ApiKeys() {
                 <TableHead>Key</TableHead>
                 <TableHead>Created</TableHead>
                 <TableHead>Last used</TableHead>
-                <TableHead className="w-24">
+                <TableHead className="w-32">
                   <span className="sr-only">Actions</span>
                 </TableHead>
               </TableRow>
@@ -198,31 +187,49 @@ function CreateKeyDialog() {
 
 function RevokeKey({ apiKey }: { apiKey: ApiKey }) {
   const queryClient = useQueryClient();
+  const [armed, setArmed] = useState(false);
   const revoke = useMutation({
     mutationFn: () => hoard.org.revokeApiKey(apiKey.id),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["org", "api-keys"] }),
     onError: (err) => toast.error(humanError(err)),
   });
 
-  return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>
-        <Button variant="ghost" size="sm" disabled={revoke.isPending}>
+  useEffect(() => {
+    if (!armed) return;
+    const id = window.setTimeout(() => setArmed(false), 4000);
+    return () => window.clearTimeout(id);
+  }, [armed]);
+
+  if (armed) {
+    return (
+      <div className="inline-flex items-center gap-1 rounded-full border border-destructive/50 bg-destructive/15 p-0.5 pl-2.5">
+        <button
+          type="button"
+          disabled={revoke.isPending}
+          onClick={() => {
+            setArmed(false);
+            revoke.mutate();
+          }}
+          className="inline-flex items-center gap-1 text-xs font-medium text-destructive hover:underline"
+        >
+          <Check className="size-3" />
           Revoke
-        </Button>
-      </AlertDialogTrigger>
-      <AlertDialogContent>
-        <AlertDialogHeader>
-          <AlertDialogTitle>Revoke "{apiKey.name}"?</AlertDialogTitle>
-          <AlertDialogDescription>
-            Anything using this key stops working immediately. This can't be undone.
-          </AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
-          <AlertDialogAction onClick={() => revoke.mutate()}>Revoke key</AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+        </button>
+        <button
+          type="button"
+          onClick={() => setArmed(false)}
+          aria-label="Cancel revoke"
+          className="inline-flex size-6 items-center justify-center rounded-full text-muted-foreground hover:bg-muted hover:text-foreground"
+        >
+          <X className="size-3" />
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <Button variant="ghost" size="sm" disabled={revoke.isPending} onClick={() => setArmed(true)}>
+      Revoke
+    </Button>
   );
 }

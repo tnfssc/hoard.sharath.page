@@ -1,5 +1,5 @@
-import type { FileItem, PublicConfig } from "@hoard/sdk";
-import { relativeTime } from "@hoard/ui/lib/format";
+import type { FileItem, PublicConfig } from "@/lib/sdk";
+import { relativeTime } from "@/lib/format";
 
 export type MediaFilter = "all" | "video" | "image" | "other";
 

@@ -1,6 +1,6 @@
-import { BrandMark } from "@hoard/ui/components/brand-mark";
-import { ThemeToggle } from "@hoard/ui/components/theme-toggle";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@hoard/ui/components/ui/card";
+import { BrandMark } from "@/components/brand-mark";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 

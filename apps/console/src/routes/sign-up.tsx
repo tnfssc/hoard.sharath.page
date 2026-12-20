@@ -1,15 +1,15 @@
-import { Alert, AlertDescription } from "@hoard/ui/components/ui/alert";
-import { Button } from "@hoard/ui/components/ui/button";
-import { Field, FieldDescription, FieldGroup, FieldLabel } from "@hoard/ui/components/ui/field";
-import { Input } from "@hoard/ui/components/ui/input";
-import { humanError } from "@hoard/ui/lib/human-error";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Input } from "@/components/ui/input";
+import { humanError } from "@/lib/human-error";
+import { safeReturnPath } from "@/lib/return-path";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { AuthShell } from "@/components/auth-shell";
 import { configQuery, hoard, principalChanged } from "@/lib/hoard";
-import { postAuthTarget } from "@/lib/navigation";
 
 type Search = { redirect?: string; invitation?: string; email?: string };
 
@@ -38,10 +38,7 @@ function SignUp() {
     mutationFn: () => hoard.auth.signUp({ name, email, password, invitationId: search.invitation }),
     onSuccess: async (me) => {
       await principalChanged(queryClient);
-      // Joined an org through the invite: go straight in.
-      const target = postAuthTarget(search.invitation && me.activeOrg ? "/app" : search.redirect);
-      if (target.external) window.location.assign(target.href);
-      else await navigate({ href: target.href });
+      await navigate({ href: safeReturnPath(search.invitation && me.activeOrg ? "/app" : search.redirect, "/app") });
     },
   });
 

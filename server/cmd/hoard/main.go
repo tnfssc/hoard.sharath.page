@@ -104,16 +104,12 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 	}
 	core.Mount(files.NewAPI(filesSvc).Routes()...)
 
-	console, err := sysapps.Load("console", "", getenv("HOARD_DEV_CONSOLE_URL"))
+	console, err := sysapps.Load(getenv("HOARD_DEV_CONSOLE_URL"))
 	if err != nil {
 		return err
 	}
 	if cfg.Files.Domain != "" {
 		console.MediaOrigin = cfg.FilesBaseURL()
-	}
-	admin, err := sysapps.Load("admin", "/admin", getenv("HOARD_DEV_ADMIN_URL"))
-	if err != nil {
-		return err
 	}
 
 	controlMux := http.NewServeMux()
@@ -121,8 +117,6 @@ func run(ctx context.Context, getenv func(string) string, ready func(addr string
 	controlMux.HandleFunc("GET /healthz", core.Healthz)
 	controlMux.HandleFunc("GET /_hoard/healthz", core.Healthz)
 	controlMux.Handle("/_hoard/", http.NotFoundHandler())
-	controlMux.Handle("/admin/", admin)
-	controlMux.Handle("/admin", http.RedirectHandler("/admin/", http.StatusMovedPermanently))
 	controlMux.Handle("/", console)
 
 	publicFiles := filesSvc.PublicHandler(cfg.Files.Domain)

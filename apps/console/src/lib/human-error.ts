@@ -20,7 +20,7 @@ export interface ApiErrorLike {
   message: string;
 }
 
-/** Duck-typed so this package needs no dependency on @hoard/sdk. */
+/** Duck-typed so this package needs no dependency on @/lib/sdk. */
 export function isApiError(err: unknown): err is ApiErrorLike {
   return (
     err instanceof Error &&

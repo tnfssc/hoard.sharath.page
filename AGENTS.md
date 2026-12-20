@@ -2,10 +2,10 @@
 
 ## What Hoard is
 
-A self-hostable file and media host in **one binary**. Users belong to orgs. A client console at `/` lets org
-members upload, preview, share, and manage files/media, members, invitations, and API keys; a platform admin
-panel at `/admin` manages users, orgs, and per-org storage quotas. The same binary also runs the CLI
-(`hoard upload`, `hoard files`, `hoard login`).
+A self-hostable file and media host in **one binary**. Users belong to orgs. The web SPA at `/` lets org members
+upload, preview, share, and manage files/media, members, invitations, and API keys, and lets platform admins
+manage users, orgs, and per-org storage quotas under `/admin`. The same binary also runs the CLI (`hoard upload`,
+`hoard files`, `hoard login`).
 
 **Agent memory: [`.agents/notes/`](.agents/notes/README.md) — read its README, then the feature folder you are
 touching, before building anything.** Start with `platform/files-host.md`.
@@ -15,7 +15,7 @@ touching, before building anything.** Start with `platform/files-host.md`.
 Files host (2026-12-20, user decision): standalone per-org file/media hosting (`server/internal/files`, direct +
 chunked >50 MiB uploads, configurable TTL + optional never-expire, safe `/f/{id}/{filename}` serving with Range
 seeking and same-origin XSS sandboxing or `FILES_DOMAIN`, `hoard upload` / `hoard files` CLI, obsidian-black
-console gallery with native View Transitions).
+console gallery + `/admin` in one unified SPA with native View Transitions).
 
 Archived platform prototype (apps, V8 edge functions, Access gateway, connectors, function logs, relay, ACME)
 lives untouched on branch `sharath/platform` if ever resumed; this branch keeps only the lean core + files host.
@@ -24,20 +24,16 @@ When a note and the code disagree, the code wins — fix the note in the same ch
 
 ## Stack
 
-- **Core:** Go 1.27, stdlib-first (`net/http` mux, `CrossOriginProtection`), one `CGO_ENABLED=0` static binary.
-  SQLite via `modernc.org/sqlite` (pure Go), hand-written queries, embedded migrations, argon2id
-  (`golang.org/x/crypto`).
-- **Panels:** React 19 SPAs, Vite, TanStack Router (file routes), TanStack Query, shadcn/ui stock new-york/neutral,
-  Tailwind v4, native View Transitions. Built, then embedded via `go:embed`.
-- **Workspace:** pnpm + Turborepo, Node 24, TypeScript strict, oxlint, prettier, vitest. Tools pinned in
-  `mise.toml`.
+- **Server (`server/`):** Go 1.27, stdlib-first (`net/http` mux, `CrossOriginProtection`), one `CGO_ENABLED=0`
+  static binary (`~14 MB`). SQLite via `modernc.org/sqlite` (pure Go), hand-written queries, embedded migrations,
+  argon2id (`golang.org/x/crypto`).
+- **Web (`apps/console/`):** Single React 19 SPA (console + `/admin`), Vite, TanStack Router (file routes),
+  TanStack Query, stock shadcn/ui new-york/neutral, Tailwind v4, native View Transitions. Embedded via `go:embed`.
+- **Tooling:** pnpm, Node 24, TypeScript strict, oxlint, prettier, vitest. Tools pinned in `mise.toml`.
 
 ```
 server/              Go module: cmd/hoard, internal/{api,auth,cli,config,db,files,quota,slug,store,sysapps}
-apps/console/        System app at "/": landing, auth, invites, files gallery & org console
-apps/admin/          System app at "/admin": platform admin
-packages/sdk/        @hoard/sdk: core API client + wire types (+ slug rules shared with Go)
-packages/ui/         @hoard/ui: shadcn components, theme, styles, view-transition helper
+apps/console/        Single SPA ("/" console + "/admin" platform admin, SDK in src/lib/sdk, UI in src/components/ui)
 docs/core-api.md     Core API reference
 skills/hoard-upload/ Agent skill for uploading via API key / CLI
 ```
@@ -48,7 +44,7 @@ skills/hoard-upload/ Agent skill for uploading via API key / CLI
 
 - One binary is the product. Docker only wraps it (`distroless/static`). Nothing may require a sidecar service.
 - Tenant comes from the session's active org (or the API key's org), never from a URL or body.
-- Panels are system apps: they talk to the core API over HTTP with no private endpoints.
+- Web UI talks only to `/_hoard/api/v1` over HTTP with no private endpoints.
 - Self-host first: no email provider, no external services. Show invite/reset links directly.
 
 ### Code rules
@@ -62,9 +58,9 @@ skills/hoard-upload/ Agent skill for uploading via API key / CLI
 
 ### UI rules
 
-- Stock shadcn components, unmodified, in `packages/ui`. Semantic tokens only (`bg-primary`,
+- Stock shadcn components, unmodified, in `apps/console/src/components/ui`. Semantic tokens only (`bg-primary`,
   `text-muted-foreground`); raw Tailwind colors are a review reject.
-- Motion tokens live in `packages/ui/src/styles.css` (`--ease`, `--dur-*`); respect `prefers-reduced-motion`.
+- Motion tokens live in `apps/console/src/styles.css` (`--ease`, `--dur-*`); respect `prefers-reduced-motion`.
 - Loading = layout-stable skeletons; use `isPending`. Mutations: `.mutate()` in handlers.
 - No form library: controlled state + `humanError()`.
 - CSP is `script-src 'self'`: no inline scripts in `index.html`.
@@ -74,8 +70,8 @@ skills/hoard-upload/ Agent skill for uploading via API key / CLI
 ```bash
 mise install          # go, node, pnpm
 pnpm install
-pnpm dev              # Go on :3000 proxying both Vite dev servers (HMR); data in ./.data
-pnpm build            # panels → embedded → dist/hoard
+pnpm dev              # Go on :3000 proxying Vite HMR; data in ./.data
+pnpm build            # console SPA → embedded → dist/hoard
 pnpm run ci           # format:check, typecheck, lint, test, build
 pnpm format
 ```

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import cases from "../../../server/internal/slug/testdata/cases.json";
+import cases from "../../../../../server/internal/slug/testdata/cases.json";
 import { labelProblem, slugFromName, slugProblem } from "./slug";
 
 describe("slug (shared cases with Go)", () => {

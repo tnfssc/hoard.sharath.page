@@ -1,7 +1,7 @@
-import type { Me } from "@hoard/sdk";
-import { BrandMark } from "@hoard/ui/components/brand-mark";
-import { ThemeToggle } from "@hoard/ui/components/theme-toggle";
-import { Button } from "@hoard/ui/components/ui/button";
+import type { Me } from "@/lib/sdk";
+import { BrandMark } from "@/components/brand-mark";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -9,8 +9,8 @@ import {
   DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuTrigger,
-} from "@hoard/ui/components/ui/dropdown-menu";
-import { cn } from "@hoard/ui/lib/utils";
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { ChevronsUpDown, FolderUp, KeyRound, LogOut, Settings, Shield, Users } from "lucide-react";
@@ -83,10 +83,10 @@ export function AppHeader({ me }: { me: Me }) {
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {user?.platformAdmin ? (
           <Button asChild variant="ghost" size="sm" className="hidden sm:inline-flex">
-            <a href="/admin/">
+            <Link to="/admin">
               <Shield className="size-3.5" />
               Admin
-            </a>
+            </Link>
           </Button>
         ) : null}
         <ThemeToggle className="size-8" />
@@ -109,10 +109,10 @@ export function AppHeader({ me }: { me: Me }) {
               <DropdownMenuSeparator />
               {user.platformAdmin ? (
                 <DropdownMenuItem asChild className="sm:hidden">
-                  <a href="/admin/">
+                  <Link to="/admin">
                     <Shield />
                     Admin panel
-                  </a>
+                  </Link>
                 </DropdownMenuItem>
               ) : null}
               <DropdownMenuItem disabled={signOut.isPending} onSelect={() => signOut.mutate()}>

@@ -1,13 +1,13 @@
-import { Card, CardDescription, CardHeader, CardTitle } from "@hoard/ui/components/ui/card";
-import { Skeleton } from "@hoard/ui/components/ui/skeleton";
-import { formatBytes, formatNumber } from "@hoard/ui/lib/format";
-import { humanError } from "@hoard/ui/lib/human-error";
+import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { formatBytes, formatNumber } from "@/lib/format";
+import { humanError } from "@/lib/human-error";
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 
 import { statsQuery } from "@/lib/hoard";
 
-export const Route = createFileRoute("/")({
+export const Route = createFileRoute("/admin/")({
   component: Overview,
 });
 

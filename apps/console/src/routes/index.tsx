@@ -1,6 +1,6 @@
-import { BrandMark } from "@hoard/ui/components/brand-mark";
-import { ThemeToggle } from "@hoard/ui/components/theme-toggle";
-import { Button } from "@hoard/ui/components/ui/button";
+import { BrandMark } from "@/components/brand-mark";
+import { ThemeToggle } from "@/components/theme-toggle";
+import { Button } from "@/components/ui/button";
 import { useQuery } from "@tanstack/react-query";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { Clock, Film, KeyRound, Upload } from "lucide-react";
