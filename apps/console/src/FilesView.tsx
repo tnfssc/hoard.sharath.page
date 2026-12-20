@@ -17,7 +17,7 @@ import { toast } from "sonner";
 
 import { api, humanError, type FileItem, type ServerConfig, type UploadProgress, type User } from "./api";
 import { CinemaPreviewStage, FileExpirySelect, FileFallbackGlyph } from "./PreviewStage";
-import { BTN_GHOST, BTN_OUTLINE, BTN_PRIMARY, CopyButton, INPUT_CLASS, InlineConfirm } from "./ui";
+import { BTN_ICON_GHOST, BTN_ICON_OUTLINE, BTN_PRIMARY, CopyButton, INPUT_CLASS, InlineConfirm } from "./ui";
 import {
   allowedTtlOptions,
   cn,
@@ -677,7 +677,7 @@ function UploadingCard({ upload: u, onCancel }: { upload: ActiveUpload; onCancel
         </div>
         <button
           type="button"
-          className={cn(BTN_GHOST, "size-8 p-0")}
+          className={BTN_ICON_GHOST}
           aria-label={u.error ? `Dismiss ${u.filename}` : `Cancel ${u.filename}`}
           onClick={onCancel}
         >
@@ -792,7 +792,7 @@ function FileCard({
             rel="noreferrer"
             title="Open in new tab"
             aria-label={`Open ${file.filename} in new tab`}
-            className={cn(BTN_OUTLINE, "size-8 p-0")}
+            className={BTN_ICON_OUTLINE}
           >
             <ExternalLink className="size-3.5" />
           </a>
@@ -807,7 +807,7 @@ function FileCard({
                 aria-label={`Delete ${file.filename}`}
                 title="Delete file"
                 onClick={arm}
-                className={cn(BTN_GHOST, "size-8 p-0 hover:bg-destructive/15 hover:text-destructive")}
+                className={cn(BTN_ICON_GHOST, "hover:bg-destructive/15 hover:text-destructive")}
               >
                 <Trash2 className="size-3.5" />
               </button>

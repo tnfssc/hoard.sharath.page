@@ -13,7 +13,7 @@ import {
 import { useEffect } from "react";
 
 import type { FileItem } from "./api";
-import { BTN_GHOST, BTN_OUTLINE, CopyButton, InlineConfirm } from "./ui";
+import { BTN_ICON_GHOST, BTN_ICON_OUTLINE, BTN_OUTLINE, CopyButton, InlineConfirm } from "./ui";
 import { cn, expiryLabel, formatBytes, mediaKind, type TtlOption } from "./util";
 
 export function FileExpirySelect({
@@ -133,7 +133,7 @@ export function CinemaPreviewStage({
             {total > 1 ? ` · ${index + 1} / ${total}` : ""}
           </p>
         </div>
-        <button type="button" aria-label="Close" className={cn(BTN_OUTLINE, "size-8 p-0 bg-card/90")} onClick={onClose}>
+        <button type="button" aria-label="Close" className={cn(BTN_ICON_OUTLINE, "bg-card/90")} onClick={onClose}>
           <X className="size-4" />
         </button>
       </div>
@@ -144,7 +144,7 @@ export function CinemaPreviewStage({
             type="button"
             aria-label="Previous file"
             onClick={onPrev}
-            className={cn(BTN_OUTLINE, "hidden size-9 shrink-0 p-0 sm:inline-flex")}
+            className={cn(BTN_ICON_OUTLINE, "hidden size-9 sm:inline-flex")}
           >
             <ChevronLeft className="size-5" />
           </button>
@@ -180,7 +180,7 @@ export function CinemaPreviewStage({
             type="button"
             aria-label="Next file"
             onClick={onNext}
-            className={cn(BTN_OUTLINE, "hidden size-9 shrink-0 p-0 sm:inline-flex")}
+            className={cn(BTN_ICON_OUTLINE, "hidden size-9 sm:inline-flex")}
           >
             <ChevronRight className="size-5" />
           </button>
@@ -212,7 +212,7 @@ export function CinemaPreviewStage({
                 aria-label={`Delete ${file.filename}`}
                 title="Delete file"
                 onClick={arm}
-                className={cn(BTN_GHOST, "size-8 p-0 hover:bg-destructive/15 hover:text-destructive")}
+                className={cn(BTN_ICON_GHOST, "hover:bg-destructive/15 hover:text-destructive")}
               >
                 <Trash2 className="size-3.5" />
               </button>

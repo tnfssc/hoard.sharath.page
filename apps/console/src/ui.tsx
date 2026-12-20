@@ -1,20 +1,24 @@
 import { Check, Copy, Moon, Sun } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { toast } from "sonner";
+import { Toaster, toast } from "sonner";
 
 import { cn, withViewTransition } from "./util";
 
-export const BTN_PRIMARY =
-  "inline-flex items-center justify-center gap-1.5 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-xs hover:bg-primary/90 disabled:pointer-events-none disabled:opacity-50 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+const BTN_BASE =
+  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full disabled:pointer-events-none disabled:opacity-50 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
 
-export const BTN_OUTLINE =
-  "inline-flex items-center justify-center gap-1.5 rounded-full border border-border bg-card/85 px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent hover:text-accent-foreground disabled:pointer-events-none disabled:opacity-50 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+export const BTN_PRIMARY = `${BTN_BASE} bg-primary px-4 py-2 text-sm font-semibold text-primary-foreground shadow-xs hover:bg-primary/90`;
 
-export const BTN_GHOST =
-  "inline-flex items-center justify-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground disabled:pointer-events-none disabled:opacity-50 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50";
+export const BTN_OUTLINE = `${BTN_BASE} border border-border bg-card/85 px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent hover:text-accent-foreground`;
+
+export const BTN_GHOST = `${BTN_BASE} px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:bg-accent hover:text-foreground`;
 
 export const BTN_DANGER =
-  "inline-flex items-center justify-center gap-1.5 rounded-full bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground hover:bg-destructive/90 disabled:pointer-events-none disabled:opacity-50 outline-none focus-visible:ring-[3px] focus-visible:ring-destructive/40";
+  "inline-flex shrink-0 items-center justify-center gap-1.5 rounded-full bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground hover:bg-destructive/90 disabled:pointer-events-none disabled:opacity-50 outline-none focus-visible:ring-[3px] focus-visible:ring-destructive/40";
+
+export const BTN_ICON_OUTLINE = `${BTN_BASE} size-8 border border-border bg-card/85 text-foreground hover:bg-accent hover:text-accent-foreground`;
+
+export const BTN_ICON_GHOST = `${BTN_BASE} size-8 text-muted-foreground hover:bg-accent hover:text-foreground`;
 
 export const INPUT_CLASS =
   "h-9 w-full rounded-xl border border-input bg-card/80 px-3 text-sm text-foreground placeholder:text-muted-foreground outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/40 disabled:opacity-50";
@@ -95,7 +99,7 @@ export function InlineConfirm({
   if (!armed) return <>{children(() => withViewTransition(() => setArmed(true)))}</>;
 
   return (
-    <span className="inline-flex items-center gap-1">
+    <span className="inline-flex shrink-0 items-center gap-1">
       <button
         type="button"
         disabled={disabled}
@@ -141,9 +145,35 @@ export function ThemeToggle() {
       onClick={toggle}
       aria-label={dark ? "Switch to light mode" : "Switch to dark mode"}
       title={dark ? "Light mode" : "Dark mode"}
-      className={cn(BTN_GHOST, "size-8 p-0")}
+      className={BTN_ICON_GHOST}
     >
       {dark ? <Sun className="size-4" /> : <Moon className="size-4" />}
     </button>
+  );
+}
+
+/** Keeps Sonner toasts styled with our obsidian-black dark / warm light semantic tokens. */
+export function ThemedToaster() {
+  const [dark, setDark] = useState(() => document.documentElement.classList.contains("dark"));
+
+  useEffect(() => {
+    const obs = new MutationObserver(() => setDark(document.documentElement.classList.contains("dark")));
+    obs.observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+    return () => obs.disconnect();
+  }, []);
+
+  return (
+    <Toaster
+      position="bottom-right"
+      theme={dark ? "dark" : "light"}
+      closeButton
+      toastOptions={{
+        style: {
+          background: "var(--popover)",
+          color: "var(--popover-foreground)",
+          borderColor: "var(--border)",
+        },
+      }}
+    />
   );
 }

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 
 import { api, humanError, type ApiKey, type ServerConfig, type User } from "./api";
-import { BTN_GHOST, BTN_OUTLINE, BTN_PRIMARY, BrandMark, CopyButton, INPUT_CLASS, InlineConfirm } from "./ui";
+import { BTN_ICON_GHOST, BTN_OUTLINE, BTN_PRIMARY, BrandMark, CopyButton, INPUT_CLASS, InlineConfirm } from "./ui";
 import { allowedTtlOptions, cn, formatTtlLabel, relativeTime, withViewTransition } from "./util";
 
 export function AuthView({ config, onSignedIn }: { config: ServerConfig; onSignedIn: () => Promise<void> }) {
@@ -239,7 +239,7 @@ export function KeysView() {
               type="button"
               aria-label="Dismiss key"
               onClick={() => withViewTransition(() => setRevealed(null))}
-              className={cn(BTN_GHOST, "size-7 p-0")}
+              className={BTN_ICON_GHOST}
             >
               <X className="size-3.5" />
             </button>

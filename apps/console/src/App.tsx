@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { api, humanError, type Me, type ServerConfig } from "./api";
 import { FilesView } from "./FilesView";
 import { AuthView, KeysView, SettingsView } from "./Panels";
-import { BTN_GHOST, BrandMark, ThemeToggle } from "./ui";
+import { BTN_GHOST, BTN_ICON_GHOST, BrandMark, ThemeToggle } from "./ui";
 import { cn, withViewTransition } from "./util";
 
 type Tab = "files" | "keys" | "settings";
@@ -176,7 +176,7 @@ export function App() {
             onClick={() => void onSignOut()}
             aria-label="Sign out"
             title="Sign out"
-            className={cn(BTN_GHOST, "size-8 p-0")}
+            className={BTN_ICON_GHOST}
           >
             <LogOut className="size-4" />
           </button>
