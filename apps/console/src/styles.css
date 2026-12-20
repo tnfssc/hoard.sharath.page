@@ -1,5 +1,4 @@
 @import "tailwindcss";
-@import "tw-animate-css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -32,8 +31,6 @@ body {
   --destructive-foreground: oklch(0.985 0 0);
   --success: oklch(0.62 0.16 149);
   --success-foreground: oklch(0.38 0.1 149);
-  --warning: oklch(0.74 0.16 65);
-  --warning-foreground: oklch(0.43 0.11 60);
   --border: oklch(0.9 0.006 95);
   --input: oklch(0.9 0.006 95);
   --ring: oklch(0.78 0.16 95);
@@ -68,8 +65,6 @@ body {
   --destructive-foreground: oklch(0.985 0 0);
   --success: oklch(0.76 0.17 152);
   --success-foreground: oklch(0.86 0.14 152);
-  --warning: oklch(0.82 0.16 72);
-  --warning-foreground: oklch(0.88 0.13 72);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 13%);
   --ring: oklch(0.88 0.175 95 / 65%);
@@ -91,8 +86,6 @@ body {
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
   --color-success-foreground: var(--success-foreground);
-  --color-warning: var(--warning);
-  --color-warning-foreground: var(--warning-foreground);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
@@ -118,7 +111,7 @@ body {
 
   html,
   body,
-  #app {
+  #root {
     min-height: 100%;
   }
 
@@ -129,27 +122,7 @@ body {
   }
 }
 
-/* Hard-load content enter (.agents/notes/design/design-system.md) */
-.content-enter {
-  animation: content-enter var(--dur-page) var(--ease) both;
-}
-
-/* Hard-load entrances must not replay inside or after a route snapshot. */
-html[data-navigation="client"] .content-enter,
-html[data-view-transition="active"] .content-enter {
-  animation: none;
-}
-
-@keyframes content-enter {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-/* Shared groups travel together smoothly; their content cross-fades cleanly. */
+/* Native View Transitions: shared chrome stays steady; pills and media glide smoothly. */
 ::view-transition {
   pointer-events: none;
 }
@@ -160,15 +133,14 @@ html[data-view-transition="active"] .content-enter {
 }
 
 ::view-transition-old(*) {
-  animation: content-exit var(--dur-fast) var(--ease) both;
+  animation: fade-out var(--dur-fast) var(--ease) both;
 }
 
 ::view-transition-new(*) {
-  animation: content-enter var(--dur-fast) var(--ease) both;
+  animation: fade-in var(--dur-fast) var(--ease) both;
   mix-blend-mode: normal;
 }
 
-/* Elements present in only one snapshot get a clean entrance or exit. */
 ::view-transition-old(*):only-child {
   animation: card-exit var(--dur-fast) var(--ease) both;
 }
@@ -177,7 +149,6 @@ html[data-view-transition="active"] .content-enter {
   animation: card-enter var(--dur-base) var(--ease) both;
 }
 
-/* Shared chrome stays rock-steady while content and shared elements glide. */
 ::view-transition-group(root) {
   animation: none;
 }
@@ -208,16 +179,32 @@ html[data-view-transition="active"] .content-enter {
   animation: page-enter var(--dur-page) var(--ease) both;
 }
 
-/* Shared sliding indicators (sidebar active nav pill, filter bar pill) */
-::view-transition-group(sidebar-pill),
+html[data-vt-dir="forward"]::view-transition-old(main-content) {
+  animation: slide-out-left var(--dur-fast) var(--ease) both;
+}
+
+html[data-vt-dir="forward"]::view-transition-new(main-content) {
+  animation: slide-in-right var(--dur-page) var(--ease) both;
+}
+
+html[data-vt-dir="back"]::view-transition-old(main-content) {
+  animation: slide-out-right var(--dur-fast) var(--ease) both;
+}
+
+html[data-vt-dir="back"]::view-transition-new(main-content) {
+  animation: slide-in-left var(--dur-page) var(--ease) both;
+}
+
+/* Shared sliding indicators (header active nav pill, filter bar pill) */
+::view-transition-group(nav-pill),
 ::view-transition-group(filter-pill) {
   animation-duration: var(--dur-fast);
   animation-timing-function: var(--ease);
   z-index: 2;
 }
 
-::view-transition-old(sidebar-pill),
-::view-transition-new(sidebar-pill),
+::view-transition-old(nav-pill),
+::view-transition-new(nav-pill),
 ::view-transition-old(filter-pill),
 ::view-transition-new(filter-pill) {
   animation: none;
@@ -245,6 +232,21 @@ html[data-view-transition="active"] .content-enter {
   z-index: 50;
 }
 
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
 @keyframes page-enter {
   from {
     opacity: 0;
@@ -263,9 +265,39 @@ html[data-view-transition="active"] .content-enter {
   }
 }
 
-@keyframes content-exit {
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slide-out-left {
   to {
     opacity: 0;
+    transform: translateX(-12px);
+  }
+}
+
+@keyframes slide-in-left {
+  from {
+    opacity: 0;
+    transform: translateX(-16px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes slide-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(12px);
   }
 }
 
@@ -339,7 +371,7 @@ html[data-view-transition="active"] .content-enter {
 
 /* Tactile press feedback for interactive controls */
 button:not(:disabled),
-a[data-slot="button"] {
+a[data-btn="true"] {
   transition-property: color, background-color, border-color, box-shadow, transform, opacity;
   transition-duration: var(--dur-instant);
   transition-timing-function: var(--ease);
@@ -347,20 +379,6 @@ a[data-slot="button"] {
 
 button:not(:disabled):active {
   transform: scale(0.97);
-}
-
-/* Retiming lives here so stock shadcn/Radix markup stays intact. */
-[data-slot="dialog-overlay"],
-[data-slot="dropdown-menu-content"],
-[data-slot="dropdown-menu-sub-content"],
-[data-slot="select-content"] {
-  animation-duration: var(--dur-fast);
-  animation-timing-function: var(--ease);
-}
-
-[data-slot="dialog-content"] {
-  animation-duration: var(--dur-base);
-  animation-timing-function: var(--ease);
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"] {
@@ -380,13 +398,6 @@ button:not(:disabled):active {
     transition-duration: 0s !important;
   }
 
-  /* Keep opacity usable; kill transforms on interactive chrome */
-  .group-hover\:-translate-y-0\.5:hover,
-  .group-active\:scale-\[0\.98\]:active,
-  .active\:scale-\[0\.97\]:active {
-    transform: none !important;
-  }
-
   .animate-pulse {
     animation: none !important;
   }
@@ -394,7 +405,7 @@ button:not(:disabled):active {
 
 /* Coarse pointers get touch-sized controls. */
 @media (pointer: coarse) {
-  :where(button, input:not([type="hidden"]), select, [role="button"], [role="menuitem"], [role="option"]) {
+  :where(button, input:not([type="hidden"]), select, [role="button"]) {
     min-block-size: 2.75rem;
   }
 

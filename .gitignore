@@ -12,9 +12,8 @@ coverage/
 apps/*/src/routeTree.gen.ts.bak
 
 # Panel builds embedded into the Go binary (written by scripts/embed-panels.mjs).
-server/internal/sysapps/dist/*/*
-!server/internal/sysapps/dist/*/.gitkeep
-!server/internal/sysapps/dist/
+server/internal/hoard/dist/*
+!server/internal/hoard/dist/.gitkeep
 
 # Legacy Go binary
 legacy/go/host

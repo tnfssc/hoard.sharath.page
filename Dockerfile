@@ -22,7 +22,7 @@ WORKDIR /src/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download
 COPY server/ ./
-COPY --from=panels /src/server/internal/sysapps/dist internal/sysapps/dist/
+COPY --from=panels /src/server/internal/hoard/dist internal/hoard/dist/
 RUN GOOS=linux GOARCH=$TARGETARCH CGO_ENABLED=0 go build -trimpath \
        -ldflags="-s -w -X main.version=${HOARD_VERSION}" -o /out/hoard ./cmd/hoard \
     && install -d -o 65532 -g 65532 /out/data

@@ -1,7 +1,7 @@
-# Hoard: one container, one volume. See docs/deploy.md.
+# Hoard: one container, one volume.
 #
 #   docker compose up -d                     # local trial: http://localhost:3000
-#   docker compose --profile tunnel up -d    # + Cloudflare Tunnel (docs/cloudflare-tunnel.md)
+#   docker compose --profile tunnel up -d    # + Cloudflare Tunnel
 services:
   hoard:
     build: .
@@ -18,9 +18,9 @@ services:
       FILES_MAX_TTL: ${FILES_MAX_TTL:-}
       FILES_ALLOW_NEVER_EXPIRE: ${FILES_ALLOW_NEVER_EXPIRE:-true}
       FILES_DOMAIN: ${FILES_DOMAIN:-}
+      MAX_STORAGE_BYTES: ${MAX_STORAGE_BYTES:-0}
       TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
-      ADMIN_EMAILS: ${ADMIN_EMAILS:-}
-      SIGNUP_MODE: ${SIGNUP_MODE:-open}
+      SIGNUP_MODE: ${SIGNUP_MODE:-closed}
     volumes:
       - data:/data
 

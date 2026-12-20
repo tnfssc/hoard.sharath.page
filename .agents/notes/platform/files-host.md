@@ -1,41 +1,31 @@
 ---
 name: files-host
-description: Lean standalone per-org file/media hosting built on Hoard core (2026-12-20 user decision); parked platform features, livesync, SMTP and tursogo removed on this branch (archived on sharath/platform).
+description: Radical lean standalone file/media host (2026-12-20 user decision); collapsed into one Go package (server/internal/hoard) and a tiny zero-bloat React 19 SPA (apps/console). Full platform prototype remains archived on sharath/platform.
 ---
 
 # Files host (2026-12-20 user decision)
 
-User decided on 2026-12-20 to replace `hoard.sharath.page` with a focused, minimal file/media host built on the
-Hoard core (accounts, sessions, orgs, API keys, storage quotas, shadcn console/admin) and aggressively delete
-unnecessary subsystems on this branch (`sharath/platform` retains the full platform prototype if ever resumed).
+User decided on 2026-12-20 to replace `hoard.sharath.page` with a focused, minimal file/media host and aggressively
+delete all unnecessary code (`sharath/platform` retains the full platform prototype if ever resumed).
 
-## What is built
+## Architecture (Radical Lean Pass)
 
-- **Storage and schema (`server/internal/db/migrations/0001_init.sql`, `server/internal/files`):**
-  - Pure-Go `modernc.org/sqlite` (static `CGO_ENABLED=0` binary, `distroless/static` Docker image).
-  - `files` table (10-char base62 unguessable IDs, org-scoped, `expires_at` NULL for never-expire).
-  - `orgs.default_file_ttl` per-org default TTL override (`""` inherits `FILES_DEFAULT_TTL`).
-  - Blobs stored at `DATA_DIR/files/blobs/<id>`; in-progress chunks at `DATA_DIR/files/uploads/<upload_id>/`.
-  - Storage quota (`org_usage.storage_bytes`) is the sole quota; `store.RecomputeOrgUsage` sums unexpired
-    `files.size`, and expired files are swept by `files.Service.Run`.
-- **Uploads (`/_hoard/api/v1/files...`):**
-  - Direct upload: `PUT /files/upload/{filename}` (≤ `FILES_CHUNK_MAX_BYTES`, default 95 MiB).
-  - Chunked upload for large videos behind Cloudflare Tunnel (100 MB cap): `POST /files/uploads` →
-    `PUT /files/uploads/{id}/chunks/{index}` (idempotent) → `POST /files/uploads/{id}/complete` (and `DELETE` abort).
-  - `@hoard/sdk` (`hoard.files.upload`) and `hoard upload` CLI both auto-chunk files > 50 MiB with progress and retries.
-  - Expiry update (`PATCH /files/{id}` with `{"ttl": ...}`) and delete (`DELETE /files/{id}`).
-- **Public serving (`/f/{id}/{filename}`):**
-  - Full HTTP `Range` seeking via `http.ServeContent`, `Cross-Origin-Resource-Policy: cross-origin`, `?download=1`
-    for attachment download.
-  - Same-origin cookie protection: when `FILES_DOMAIN` is unset, safe media (`video/*`, `audio/*`, raster `image/*`,
-    PDF, plain text/JSON/CSV/Markdown) serves inline with non-script CSP; scriptable types (`text/html`,
-    `image/svg+xml`, XML, JS) get `Content-Security-Policy: sandbox` (opaque origin, no scripts, no cookie/API access).
-  - When `FILES_DOMAIN` is set (e.g. `f.sharath.page`), `/f/...` on `CONTROL_HOST` redirects (`302`) to
-    `FILES_DOMAIN`, and `FILES_DOMAIN` serves `/f/...` exclusively off the console cookie origin.
-- **Console & admin UI (`apps/console`, `apps/admin`):**
-  - Plain TanStack Query data layer (no custom SSE sync engine or TanStack DB).
-  - Link-based invites and admin password resets (no SMTP stack).
-  - Full-width obsidian-black playful theme with butter-gold yellow (`--primary`) accent, sticky top header nav
-    with gliding active pill, and native View Transitions (hero→compact dropzone dock, in-grid uploading cards,
-    shared-element Card ↔ Cinema Preview Stage morph with `←`/`→` stepping, gliding filter pills, inline expiry
-    and inline two-step delete).
+- **One Go package (`server/internal/hoard` + `server/cmd/hoard/main.go`, ~1,500 LOC including tests):**
+  - Pure-Go `modernc.org/sqlite` + `golang.org/x/crypto` (2 direct Go deps; static `CGO_ENABLED=0` binary ~13 MB;
+    `distroless/static` Docker image).
+  - 4 SQLite tables (`schema.sql`): `users`, `sessions`, `api_keys`, `files`. No orgs, members, invitations,
+    admin panel, password resets, or separate quota tables. First account bootstraps; `SIGNUP_MODE=closed` default.
+  - Blobs stored at `DATA_DIR/files/blobs/<id>`; staged uploads at `DATA_DIR/files/uploads/<upload_id>/`; optional
+    per-user storage cap via `MAX_STORAGE_BYTES`; background sweeper removes expired files and stale uploads.
+  - Direct (`PUT /files/upload/{filename}`) and chunked (`POST /files/uploads` → `PUT .../chunks/{i}` →
+    `POST .../complete`, `DELETE ...`) uploads, plus `PATCH /files/{id}` (expiry) and `DELETE /files/{id}`.
+  - Public `/f/{id}/{filename}` serving with full HTTP `Range` seeking, `Cross-Origin-Resource-Policy: cross-origin`,
+    `?download=1`, and same-origin `Content-Security-Policy: sandbox` for HTML/SVG (or `302` redirect to `FILES_DOMAIN`).
+  - Built-in CLI (`hoard login`, `logout`, `whoami`, `upload`, `files [list|delete]`, `--json`, `HOARD_URL`/`HOARD_TOKEN`).
+- **One tiny React 19 SPA (`apps/console/src/`, 8 source files + unit tests):**
+  - Only 4 runtime dependencies (`react`, `react-dom`, `lucide-react`, `sonner` — no TanStack Router, TanStack Query,
+    Radix UI, CVA, or `tw-animate-css`).
+  - Obsidian-black playful theme with Hoard butter-gold yellow (`--primary: oklch(0.88 0.175 95)`), sticky top header
+    with gliding active pill, and watchdog-hardened native View Transitions (`withViewTransition` with `data-vt-dir`,
+    adaptive hero↔compact dropzone dock, in-grid uploading cards, shared-element Card ↔ Cinema Preview Stage morph
+    with `←`/`→`/`Esc` stepping, gliding filter pills, styled native `<select>` expiry pickers, inline two-step delete).

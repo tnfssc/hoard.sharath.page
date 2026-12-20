@@ -10,8 +10,8 @@ data
 legacy
 .agents
 .claude
-server/internal/sysapps/dist/*/*
-!server/internal/sysapps/dist/*/.gitkeep
+server/internal/hoard/dist/*
+!server/internal/hoard/dist/.gitkeep
 
 # Built per arch inside the image (and by scripts/fetch-edge-runtime.sh locally).
 server/internal/edge/blob/*.zst

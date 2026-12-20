@@ -5,12 +5,12 @@ description: Upload videos, photos, reports, logs, or other files to a Hoard ser
 
 # Hoard file upload
 
-Upload files to Hoard via the `hoard` CLI or `curl` using an org API key (`hrd_...` created on the **API keys** page).
+Upload files to Hoard via the `hoard` CLI or `curl` using an API key (`hrd_...` created on the **API keys** page).
 
 ## Upload with the CLI (recommended — auto-chunks >50 MiB)
 
 ```bash
-hoard upload recording.mp4               # uses org/server default expiry
+hoard upload recording.mp4               # uses user/server default expiry
 hoard upload recording.mp4 --ttl 7d      # custom expiry (1h, 24h, 3d, 7d, 30d)
 hoard upload photo.png --ttl never       # never expires
 ```
@@ -23,7 +23,7 @@ curl -fsS -T recording.mp4 \
   "${HOARD_URL}/_hoard/api/v1/files/upload/recording.mp4?format=text&ttl=3d"
 ```
 
-- `ttl` is optional; omit it to use the org/server default, or pass a duration (`24h`, `3d`, `7d`, `30d`) or `never`.
+- `ttl` is optional; omit it to use your account/server default, or pass a duration (`24h`, `3d`, `7d`, `30d`) or `never`.
 - `format=text` returns only the public URL (`/f/<id>/<filename>`).
 
 ## Large files (> 95 MiB behind Cloudflare)
