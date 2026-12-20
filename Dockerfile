@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # One image = the hoard binary. The React SPA builds into server/dist, embeds
 # into the static Go binary, and the runtime image carries only that binary.
-FROM --platform=$BUILDPLATFORM node:24.15.0-trixie-slim AS web
+FROM --platform=$BUILDPLATFORM node:26.15.0-trixie-slim AS web
 WORKDIR /src
 RUN npm install -g pnpm@11.21.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
