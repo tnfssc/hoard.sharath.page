@@ -1,0 +1,329 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func newTestServer(t *testing.T, extra map[string]string) (*Server, *httptest.Server, *time.Time) {
+	t.Helper()
+	dir := t.TempDir()
+	env := map[string]string{"DATA_DIR": dir, "BASE_URL": "http://127.0.0.1:3000"}
+	for k, v := range extra {
+		env[k] = v
+	}
+	cfg, err := LoadConfig(func(k string) string { return env[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := OpenDB(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	srvObj, err := NewServer(cfg, db, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	srvObj.now = func() time.Time { return now }
+	srvObj.limiter = newLimiter(1000, time.Minute)
+	ts := httptest.NewServer(srvObj.Handler())
+	t.Cleanup(ts.Close)
+	return srvObj, ts, &now
+}
+
+func doReq(t *testing.T, c *http.Client, method, u string, body io.Reader, ctype string, headers map[string]string) *http.Response {
+	t.Helper()
+	req, _ := http.NewRequest(method, u, body)
+	if ctype != "" {
+		req.Header.Set("Content-Type", ctype)
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
+	}
+	res, err := c.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestConfigAndTTL(t *testing.T) {
+	for _, tc := range []struct {
+		in    string
+		want  time.Duration
+		never bool
+	}{
+		{"never", 0, true}, {"0", 0, true}, {"3d", 72 * time.Hour, false}, {"24h", 24 * time.Hour, false},
+	} {
+		d, n, err := ParseTTL(tc.in)
+		if err != nil || d != tc.want || n != tc.never {
+			t.Fatalf("ParseTTL(%q) = %v, %v, %v", tc.in, d, n, err)
+		}
+	}
+	if _, _, err := ParseTTL("bad"); err == nil {
+		t.Fatal("expected error for invalid TTL")
+	}
+	if _, err := LoadConfig(func(k string) string {
+		return map[string]string{"FILES_DEFAULT_TTL": "never", "FILES_ALLOW_NEVER_EXPIRE": "false"}[k]
+	}); err == nil {
+		t.Fatal("expected conflict error when default=never and allowNever=false")
+	}
+}
+
+func TestAuthFilesQuotaAndServing(t *testing.T) {
+	srvObj, ts, now := newTestServer(t, map[string]string{
+		"BASE_URL":          "http://127.0.0.1:3000",
+		"MAX_STORAGE_BYTES": "1000",
+		"FILES_DEFAULT_TTL": "3d",
+	})
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	csrf := map[string]string{CSRFHeader: "1"}
+
+	// CSRF required on cookie mutations.
+	res := doReq(t, c, "POST", ts.URL+APIPrefix+"/auth/sign-up", strings.NewReader(`{"name":"A","email":"a@x.io","password":"password123"}`), "application/json", nil)
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("missing CSRF = %d, want 403", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// First account bootstraps even with default SIGNUP_MODE=closed.
+	res = doReq(t, c, "POST", ts.URL+APIPrefix+"/auth/sign-up", strings.NewReader(`{"name":"Alice","email":"a@x.io","password":"password123"}`), "application/json", csrf)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("sign-up = %d", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Second account blocked when SIGNUP_MODE=closed.
+	res = doReq(t, &http.Client{}, "POST", ts.URL+APIPrefix+"/auth/sign-up", strings.NewReader(`{"name":"Bob","email":"b@x.io","password":"password123"}`), "application/json", csrf)
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("second signup = %d, want 403", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Direct upload (400 bytes).
+	video := bytes.Repeat([]byte("V"), 400)
+	res = doReq(t, c, "PUT", ts.URL+APIPrefix+"/files/upload/clip.mp4", bytes.NewReader(video), "video/mp4", csrf)
+	if res.StatusCode != http.StatusCreated {
+		t.Fatalf("upload = %d", res.StatusCode)
+	}
+	var up struct {
+		File File `json:"file"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&up)
+	res.Body.Close()
+	if up.File.Size != 400 || up.File.ContentType != "video/mp4" || up.File.ExpiresAt == nil {
+		t.Fatalf("unexpected file: %+v", up.File)
+	}
+
+	// Range seeking on public /f/{id}/{filename}.
+	pubURL := ts.URL + "/f/" + up.File.ID + "/clip.mp4"
+	res = doReq(t, &http.Client{}, "GET", pubURL, nil, "", map[string]string{"Range": "bytes=0-9"})
+	if res.StatusCode != http.StatusPartialContent || res.Header.Get("Cross-Origin-Resource-Policy") != "cross-origin" {
+		t.Fatalf("range = %d corp=%q", res.StatusCode, res.Header.Get("Cross-Origin-Resource-Policy"))
+	}
+	b, _ := io.ReadAll(res.Body)
+	res.Body.Close()
+	if len(b) != 10 {
+		t.Fatalf("range len = %d, want 10", len(b))
+	}
+
+	// HTML gets CSP: sandbox on same-origin serving.
+	res = doReq(t, c, "PUT", ts.URL+APIPrefix+"/files/upload/xss.html?ttl=never", strings.NewReader("<h1>hi</h1>"), "text/html", csrf)
+	var upHTML struct {
+		File File `json:"file"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&upHTML)
+	res.Body.Close()
+	if upHTML.File.ExpiresAt != nil {
+		t.Fatal("expected never expiry")
+	}
+	res = doReq(t, &http.Client{}, "GET", ts.URL+"/f/"+upHTML.File.ID+"/xss.html", nil, "", nil)
+	if res.Header.Get("Content-Security-Policy") != "sandbox" {
+		t.Fatalf("HTML CSP = %q, want sandbox", res.Header.Get("Content-Security-Policy"))
+	}
+	res.Body.Close()
+
+	// Storage limit blocks 700 more bytes (400+11+700 > 1000).
+	res = doReq(t, c, "PUT", ts.URL+APIPrefix+"/files/upload/big.bin", bytes.NewReader(bytes.Repeat([]byte("X"), 700)), "application/octet-stream", csrf)
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("over quota = %d, want 403", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Advance 4 days -> clip.mp4 expires and sweeps; xss.html stays.
+	*now = now.Add(96 * time.Hour)
+	if removed := srvObj.Sweep(context.Background()); removed != 1 {
+		t.Fatalf("swept = %d, want 1", removed)
+	}
+	res = doReq(t, &http.Client{}, "GET", pubURL, nil, "", nil)
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatalf("expired file = %d, want 404", res.StatusCode)
+	}
+	res.Body.Close()
+}
+
+func TestChunkedUploadAndDedicatedFilesDomain(t *testing.T) {
+	srvObj, _, _ := newTestServer(t, map[string]string{
+		"BASE_URL":     "https://hoard.example.com",
+		"FILES_DOMAIN": "f.example.com",
+	})
+	h := srvObj.Handler()
+	req := func(method, target string, body io.Reader, ctype string, cookie *http.Cookie) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, target, body)
+		if ctype != "" {
+			r.Header.Set("Content-Type", ctype)
+		}
+		r.Header.Set(CSRFHeader, "1")
+		if cookie != nil {
+			r.AddCookie(cookie)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+
+	w := req("POST", "https://hoard.example.com"+APIPrefix+"/auth/sign-up",
+		strings.NewReader(`{"name":"A","email":"a@x.io","password":"password123"}`), "application/json", nil)
+	if w.Code != http.StatusCreated {
+		t.Fatalf("sign-up: %d %s", w.Code, w.Body.String())
+	}
+	ck := w.Result().Cookies()[0]
+
+	w = req("POST", "https://hoard.example.com"+APIPrefix+"/files/uploads",
+		strings.NewReader(`{"filename":"movie.mp4","size":15,"ttl":"7d"}`), "application/json", ck)
+	var initRes struct {
+		UploadID string `json:"uploadId"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &initRes)
+	for _, tc := range [][2]string{{"0", "hello "}, {"1", "chunked "}, {"2", "!"}} {
+		w = req("PUT", "https://hoard.example.com"+APIPrefix+"/files/uploads/"+initRes.UploadID+"/chunks/"+tc[0],
+			strings.NewReader(tc[1]), "application/octet-stream", ck)
+		if w.Code != http.StatusOK {
+			t.Fatalf("chunk %s: %d", tc[0], w.Code)
+		}
+	}
+	w = req("POST", "https://hoard.example.com"+APIPrefix+"/files/uploads/"+initRes.UploadID+"/complete",
+		strings.NewReader(`{"chunks":3}`), "application/json", ck)
+	var done struct {
+		File File `json:"file"`
+	}
+	_ = json.Unmarshal(w.Body.Bytes(), &done)
+	if done.File.Size != 15 || !strings.HasPrefix(done.File.URL, "https://f.example.com/f/") {
+		t.Fatalf("completed: %+v", done.File)
+	}
+	// Control host redirects to FILES_DOMAIN; FILES_DOMAIN serves bytes.
+	w = req("GET", "https://hoard.example.com/f/"+done.File.ID+"/movie.mp4", nil, "", nil)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != done.File.URL {
+		t.Fatalf("redirect: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	w = req("GET", "https://f.example.com/f/"+done.File.ID+"/movie.mp4", nil, "", nil)
+	if w.Code != http.StatusOK || w.Body.String() != "hello chunked !" {
+		t.Fatalf("files domain: %d %q", w.Code, w.Body.String())
+	}
+}
+
+func TestCLIFlow(t *testing.T) {
+	_, ts, _ := newTestServer(t, nil)
+	jar, _ := cookiejar.New(nil)
+	c := &http.Client{Jar: jar}
+	csrf := map[string]string{CSRFHeader: "1"}
+	doReq(t, c, "POST", ts.URL+APIPrefix+"/auth/sign-up", strings.NewReader(`{"name":"A","email":"a@x.io","password":"password123"}`), "application/json", csrf).Body.Close()
+	res := doReq(t, c, "POST", ts.URL+APIPrefix+"/api-keys", strings.NewReader(`{"name":"cli"}`), "application/json", csrf)
+	var keyRes struct {
+		Key string `json:"key"`
+	}
+	_ = json.NewDecoder(res.Body).Decode(&keyRes)
+	res.Body.Close()
+
+	cfgFile := filepath.Join(t.TempDir(), "cfg.json")
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := RunCLI(args, CLIEnv{
+			Stdout: &out, Stderr: &errb,
+			Getenv: func(k string) string {
+				if k == "HOARD_CONFIG" {
+					return cfgFile
+				}
+				return ""
+			},
+			HTTP: ts.Client(), Version: "test",
+		})
+		return code, out.String(), errb.String()
+	}
+
+	if code, _, errb := run("login", "--url", ts.URL, "--token", keyRes.Key); code != 0 {
+		t.Fatalf("login: %d %s", code, errb)
+	}
+	if code, out, _ := run("whoami"); code != 0 || !strings.Contains(out, "a@x.io") {
+		t.Fatalf("whoami: %d %q", code, out)
+	}
+	sample := filepath.Join(t.TempDir(), "note.txt")
+	_ = os.WriteFile(sample, []byte("hello cli"), 0o600)
+	code, out, errb := run("upload", sample, "--ttl", "7d")
+	if code != 0 || !strings.Contains(out, "/f/") {
+		t.Fatalf("upload: %d out=%q err=%q", code, out, errb)
+	}
+	if code, out, _ := run("files"); code != 0 || !strings.Contains(out, "note.txt") {
+		t.Fatalf("files: %d %q", code, out)
+	}
+	id := strings.Split(strings.TrimSpace(strings.Split(out, "/f/")[1]), "/")[0]
+	if code, _, errb := run("files", "delete", id); code != 0 {
+		t.Fatalf("delete: %d %s", code, errb)
+	}
+}
+
+func TestLegacyFileLinks(t *testing.T) {
+	srv, ts, _ := newTestServer(t, nil)
+	writeLegacy := func(dir, name, ct, body string, exp time.Time) {
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		meta, _ := json.Marshal(map[string]any{"filename": name, "content_type": ct, "expires_at": exp})
+		_ = os.WriteFile(filepath.Join(dir, "meta.json"), meta, 0o600)
+		_ = os.WriteFile(filepath.Join(dir, "blob"), []byte(body), 0o600)
+	}
+
+	now := srv.now()
+	writeLegacy(filepath.Join(srv.cfg.DataDir, "t", "s", "mlosz"), "bone.apk", "application/vnd.android.package-archive", "apk-bytes", now.Add(time.Hour))
+	writeLegacy(filepath.Join(srv.cfg.DataDir, "abc12"), "old.txt", "text/plain", "root-bytes", now.Add(time.Hour))
+	writeLegacy(filepath.Join(srv.cfg.DataDir, "t", "s", "old99"), "gone.txt", "text/plain", "expired", now.Add(-time.Minute))
+
+	res, err := http.Get(ts.URL + "/t/s/f/mlosz/bone.apk")
+	if err != nil || res.StatusCode != http.StatusOK {
+		t.Fatalf("legacy tenant link failed: %v %v", err, res.StatusCode)
+	}
+	b, _ := io.ReadAll(res.Body)
+	_ = res.Body.Close()
+	if string(b) != "apk-bytes" {
+		t.Fatalf("unexpected body %q", string(b))
+	}
+
+	res2, err := http.Get(ts.URL + "/f/abc12/old.txt")
+	if err != nil || res2.StatusCode != http.StatusOK {
+		t.Fatalf("legacy root link failed: %v %v", err, res2.StatusCode)
+	}
+	b2, _ := io.ReadAll(res2.Body)
+	_ = res2.Body.Close()
+	if string(b2) != "root-bytes" {
+		t.Fatalf("unexpected root body %q", string(b2))
+	}
+
+	res3, _ := http.Get(ts.URL + "/t/s/f/old99/gone.txt")
+	_ = res3.Body.Close()
+	if res3.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for expired legacy link, got %d", res3.StatusCode)
+	}
+}

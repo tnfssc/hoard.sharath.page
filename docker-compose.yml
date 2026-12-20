@@ -1,34 +1,40 @@
-# hoard.sharath.page — temporary file host.
+# Hoard: one container, one volume.
 #
-# Expose it however you like (cloudflared, Caddy, nginx). One caveat:
-# Cloudflare's proxy (orange cloud / tunnel) caps request bodies at 100 MB on
-# free plans, so point uploads at a grey-cloud DNS record or the direct
-# host:port if you need multi-GB files. Downloads through Cloudflare are fine.
-
+#   docker compose up -d                     # local trial: http://localhost:3000
+#   docker compose --profile tunnel up -d    # + Cloudflare Tunnel
 services:
   hoard:
     build: .
-    image: hoard.sharath.page:latest
+    image: ${HOARD_IMAGE:-ghcr.io/tnfssc/hoard.sharath.page:latest}
     restart: unless-stopped
     ports:
-      - "127.0.0.1:8787:8080"
+      - "${HOARD_BIND:-127.0.0.1}:${HOARD_PORT:-3000}:3000"
+    env_file:
+      - path: .env
+        required: false
     environment:
-      ADDR: ":8080"
-      DATA_DIR: /data
-      BASE_URL: ${BASE_URL:?set BASE_URL in .env}
-      ADMIN_TOKEN: ${ADMIN_TOKEN:?set ADMIN_TOKEN in .env}
-      # Optional: enables the legacy single-tenant routes (/upload, /f/...).
-      JWT_SECRET: ${JWT_SECRET:-}
-      DEFAULT_TTL: ${DEFAULT_TTL:-72h}
-      MAX_TTL: ${MAX_TTL:-7d}
-      MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-5368709120}
+      BASE_URL: ${BASE_URL:-http://localhost:3000}
+      FILES_DEFAULT_TTL: ${FILES_DEFAULT_TTL:-3d}
+      FILES_MAX_TTL: ${FILES_MAX_TTL:-}
+      FILES_ALLOW_NEVER_EXPIRE: ${FILES_ALLOW_NEVER_EXPIRE:-true}
+      FILES_DOMAIN: ${FILES_DOMAIN:-}
+      MAX_STORAGE_BYTES: ${MAX_STORAGE_BYTES:-0}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
+      SIGNUP_MODE: ${SIGNUP_MODE:-closed}
     volumes:
       - data:/data
-    healthcheck:
-      test: ["CMD", "/hoard", "healthcheck"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
+
+  cloudflared:
+    profiles: [tunnel]
+    image: cloudflare/cloudflared:${CLOUDFLARED_VERSION:-latest}
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    network_mode: service:hoard
+    depends_on:
+      hoard:
+        condition: service_healthy
 
 volumes:
   data:

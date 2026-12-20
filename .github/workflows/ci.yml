@@ -10,31 +10,42 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    name: Test
+  check:
+    name: Format, typecheck, lint, test, build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7.0.0
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
-          go-version-file: go.mod
+          go-version-file: server/go.mod
           cache: false
 
-      - name: Vet
-        run: go vet ./...
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24.15.0
 
-      - name: Test
-        run: go test ./...
+      - name: Install pnpm
+        run: npm install -g pnpm@11.21.0
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Check
+        run: pnpm run ci
 
   docker:
-    name: Docker Build
+    name: Docker image
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build image
-        run: docker build -t host.sharath.page:test .
+        run: docker build -t hoard:test .
+
+      - name: Image size
+        run: docker image inspect hoard:test --format '{{.Size}}' | numfmt --to=iec

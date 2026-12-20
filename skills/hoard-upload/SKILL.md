@@ -1,76 +1,39 @@
 ---
 name: hoard-upload
-description: Upload files to hoard.sharath.page, a private authenticated file host with expiring links (TTL up to 7 days) and native previews for video/reports. Use when the user wants to share a recording, report, log, or other artifact via a temporary authenticated link, and a HOARD_TOKEN is available.
+description: Upload videos, photos, reports, logs, or other files to a Hoard server with optional TTL expiry (or never expire) and instant shareable links. Use when the user wants to share a recording, image, report, or artifact via a link and a Hoard API key (`hrd_...`) is available.
 ---
 
-# hoard.sharath.page
+# Hoard file upload
 
-Private, invite-only file host. Uploads require a bearer token; shared links are public-by-link but expire automatically. Do not upload secrets.
+Upload files to Hoard via the `hoard` CLI or `curl` using an API key (`hrd_...` created on the **API keys** page).
 
-## Upload (files <= 90 MiB)
-
-```bash
-curl -T <file> \
-  -H "Authorization: Bearer $HOARD_TOKEN" \
-  "https://hoard.sharath.page/t/$HOARD_TENANT/upload/<filename>?ttl=<duration>"
-```
-
-- The service is multitenant: `$HOARD_TENANT` selects the tenant namespace (e.g. `https://hoard.sharath.page/t/myteam/upload/...`). If `$HOARD_TENANT` is unset and the server runs legacy mode, use the unprefixed `/upload/<filename>` path instead.
-- `-T` streams the file directly to storage (not a multipart POST).
-- `<filename>` in the URL path sets the stored/displayed name — doesn't need to match the local path.
-- `ttl` sets link expiry, up to 7 days (e.g. `ttl=3d`, `ttl=12h`).
-- `$HOARD_TOKEN` must be set in the environment; there's no anonymous upload. Tokens only work for the tenant they were minted for.
-
-## Large files (> 90 MiB, up to 5 GiB)
-
-`hoard.sharath.page` sits behind Cloudflare Tunnel, which caps single HTTP requests at 100 MB. For files over 90 MiB (including 1 GB+ APKs, videos, or archives), use the chunked upload endpoints in 50 MiB chunks (or `cli/hoard-upload`, which chunks automatically):
+## Upload with the CLI (recommended — auto-chunks >50 MiB)
 
 ```bash
-BASE="https://hoard.sharath.page/t/$HOARD_TENANT"
-FILE="<path>"
-NAME="<filename>"
-SIZE=$(wc -c < "$FILE" | tr -d '[:space:]')
-CHUNK_MIB=50
-CHUNK_BYTES=$((CHUNK_MIB * 1048576))
-
-UPLOAD_ID=$(curl -fsS -X POST \
-  -H "Authorization: Bearer $HOARD_TOKEN" \
-  "$BASE/uploads?filename=$NAME&size=$SIZE&ttl=7d" \
-  | sed -n 's/.*"upload_id"[[:space:]]*:[[:space:]]*"\([0-9a-f]*\)".*/\1/p')
-
-OFFSET=0; INDEX=0
-while [ "$OFFSET" -lt "$SIZE" ]; do
-  REM=$((SIZE - OFFSET))
-  LEN=$CHUNK_BYTES; [ "$REM" -lt "$LEN" ] && LEN=$REM
-  dd if="$FILE" bs=1048576 skip=$((INDEX * CHUNK_MIB)) count=$CHUNK_MIB status=none \
-    | curl -fsS -T - -H "Content-Length: $LEN" \
-      -H "Authorization: Bearer $HOARD_TOKEN" \
-      "$BASE/uploads/$UPLOAD_ID/chunks/$INDEX" >/dev/null
-  OFFSET=$((OFFSET + LEN)); INDEX=$((INDEX + 1))
-done
-
-curl -fsS -X POST \
-  -H "Authorization: Bearer $HOARD_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d "{\"chunks\":$INDEX}" \
-  "$BASE/uploads/$UPLOAD_ID/complete?format=text"
+hoard upload recording.mp4               # uses user/server default expiry
+hoard upload recording.mp4 --ttl 7d      # custom expiry (1h, 24h, 3d, 7d, 30d)
+hoard upload photo.png --ttl never       # never expires
 ```
 
-- `PUT .../uploads/<id>/chunks/<index>` is idempotent: retrying a failed chunk safely overwrites it.
-- `DELETE .../uploads/<id>` aborts an in-progress upload and cleans up its chunks (abandoned uploads also expire after 1 hour).
+## Upload with `curl` (files ≤ 95 MiB)
 
-## Auth failures
-
-No/invalid token returns `401` with a JSON body:
-
-```json
-{"error":"missing bearer token"}
+```bash
+curl -fsS -T recording.mp4 \
+  -H "Authorization: Bearer $HOARD_TOKEN" \
+  "${HOARD_URL}/_hoard/api/v1/files/upload/recording.mp4?format=text&ttl=3d"
 ```
 
-If this happens, ask the user for a valid `HOARD_TOKEN` rather than retrying — there's no fallback anonymous path.
+- `ttl` is optional; omit it to use your account/server default, or pass a duration (`24h`, `3d`, `7d`, `30d`) or `never`.
+- `format=text` returns only the public URL (`/f/<id>/<filename>`).
+
+## Large files (> 95 MiB behind Cloudflare)
+
+Use `hoard upload` (chunks automatically in 50 MiB parts) or the chunked API:
+1. `POST /_hoard/api/v1/files/uploads` with JSON `{"filename":"video.mp4","size":123456789,"ttl":"7d"}` → `{"uploadId","chunkSize"}`
+2. `PUT /_hoard/api/v1/files/uploads/<uploadId>/chunks/<0-based-index>` (idempotent)
+3. `POST /_hoard/api/v1/files/uploads/<uploadId>/complete?format=text` with JSON `{"chunks":N}`
 
 ## Notes
 
-- Access is invite-only; the service itself may be offline/online depending on Sharath's infra.
-- Native previews exist for video (seekable) and reports (inline HTML) — no special upload flag needed, previews are automatic based on content type.
-- Links are public to anyone with the URL — treat uploads as shareable, not private, and never upload credentials/secrets.
+- Links (`/f/<id>/<filename>`) are public to anyone with the unguessable URL — never upload secrets or credentials.
+- Videos and audio stream with full HTTP Range seeking; images render inline.
