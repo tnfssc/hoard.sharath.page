@@ -11,7 +11,7 @@ import {
   Upload,
   X,
 } from "lucide-react";
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { toast } from "sonner";
 
@@ -47,6 +47,32 @@ interface ActiveUpload {
 }
 
 const DEFAULT_TTL = "__default__";
+
+function isFileDrag(dt: DataTransfer | null): boolean {
+  if (!dt) return false;
+  if (dt.types && Array.from(dt.types).includes("Files")) return true;
+  return Boolean(dt.files && dt.files.length > 0);
+}
+
+function extractDroppedFiles(dt: DataTransfer | null): { files: File[]; hadDirectory: boolean } {
+  if (!dt) return { files: [], hadDirectory: false };
+  const files: File[] = [];
+  let hadDirectory = false;
+  if (dt.items && dt.items.length > 0) {
+    for (const item of Array.from(dt.items)) {
+      if (item.kind !== "file") continue;
+      const entry = typeof item.webkitGetAsEntry === "function" ? item.webkitGetAsEntry() : null;
+      if (entry?.isDirectory) {
+        hadDirectory = true;
+        continue;
+      }
+      const f = item.getAsFile();
+      if (f) files.push(f);
+    }
+    if (files.length > 0 || hadDirectory) return { files, hadDirectory };
+  }
+  return { files: Array.from(dt.files ?? []), hadDirectory: false };
+}
 
 const MAX_POSTER_CACHE = 200;
 const MAX_CONCURRENT_THUMBS = 2;
@@ -360,21 +386,62 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
     return () => window.removeEventListener("paste", onPaste);
   }, [startUploads]);
 
-  const onDragEnter = (e: DragEvent) => {
-    e.preventDefault();
-    if (++dragDepth.current === 1) withViewTransition(() => setDragging(true));
-  };
-  const onDragLeave = (e: DragEvent) => {
-    e.preventDefault();
-    dragDepth.current = Math.max(0, dragDepth.current - 1);
-    if (dragDepth.current === 0) withViewTransition(() => setDragging(false));
-  };
-  const onDrop = (e: DragEvent) => {
-    e.preventDefault();
-    dragDepth.current = 0;
-    setDragging(false);
-    startUploads(Array.from(e.dataTransfer.files ?? []));
-  };
+  useEffect(() => {
+    const resetDrag = () => {
+      dragDepth.current = 0;
+      setDragging(false);
+    };
+    const onDragEnter = (e: globalThis.DragEvent) => {
+      if (!isFileDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      dragDepth.current += 1;
+      setDragging(true);
+    };
+    const onDragOver = (e: globalThis.DragEvent) => {
+      if (!isFileDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+      setDragging(true);
+    };
+    const onDragLeave = (e: globalThis.DragEvent) => {
+      if (!isFileDrag(e.dataTransfer)) return;
+      dragDepth.current = Math.max(0, dragDepth.current - 1);
+      const leftViewport =
+        e.relatedTarget === null &&
+        (e.clientX <= 0 || e.clientY <= 0 || e.clientX >= window.innerWidth || e.clientY >= window.innerHeight);
+      if (dragDepth.current === 0 || leftViewport) {
+        resetDrag();
+      }
+    };
+    const onDrop = (e: globalThis.DragEvent) => {
+      if (!isFileDrag(e.dataTransfer)) return;
+      e.preventDefault();
+      resetDrag();
+      const { files: dropped, hadDirectory } = extractDroppedFiles(e.dataTransfer);
+      if (dropped.length > 0) {
+        setPreviewId(null);
+        setMorphId(null);
+        startUploads(dropped);
+      } else if (hadDirectory) {
+        toast.error("Drop individual files — folders aren't supported yet.");
+      }
+    };
+
+    window.addEventListener("dragenter", onDragEnter, true);
+    window.addEventListener("dragover", onDragOver, true);
+    window.addEventListener("dragleave", onDragLeave, true);
+    window.addEventListener("drop", onDrop, true);
+    window.addEventListener("dragend", resetDrag, true);
+    window.addEventListener("blur", resetDrag);
+    return () => {
+      window.removeEventListener("dragenter", onDragEnter, true);
+      window.removeEventListener("dragover", onDragOver, true);
+      window.removeEventListener("dragleave", onDragLeave, true);
+      window.removeEventListener("drop", onDrop, true);
+      window.removeEventListener("dragend", resetDrag, true);
+      window.removeEventListener("blur", resetDrag);
+    };
+  }, [startUploads]);
 
   const allFiles = useMemo(() => files.filter((f) => f.expiresAt === null || f.expiresAt > now), [files, now]);
   const counts = useMemo(() => {
@@ -481,18 +548,11 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
 
   const pct = limitBytes > 0 ? percentUsed(storageBytes, limitBytes) : 0;
   const hasItems = allFiles.length > 0 || uploads.length > 0;
-  const compact = hasItems && !dragging;
+  const compact = hasItems;
 
   return (
     <>
-      <div
-        inert={Boolean(activePreview) || undefined}
-        className="flex flex-col gap-6"
-        onDragEnter={onDragEnter}
-        onDragOver={(e) => e.preventDefault()}
-        onDragLeave={onDragLeave}
-        onDrop={onDrop}
-      >
+      <div inert={Boolean(activePreview) || undefined} className="flex flex-col gap-6">
         <header className="flex flex-wrap items-end justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2.5">
@@ -542,17 +602,14 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
           }}
         />
 
-        {/* Adaptive Dropzone: full hero when empty or dragging, sleek compact bar once files exist */}
+        {/* Adaptive Dropzone: full hero when empty, sleek compact bar once files exist */}
         <div
           data-dragging={dragging ? "true" : "false"}
-          style={{ viewTransitionName: "upload-dock" }}
           className={cn(
-            "dropzone-surface relative overflow-hidden rounded-2xl border border-dashed transition-[border-color,padding,transform,box-shadow] duration-[var(--dur-base)] ease-[var(--ease)]",
-            dragging
-              ? "scale-[1.008] border-primary py-12"
-              : compact
-                ? "border-border/90 px-5 py-4 hover:border-primary/45"
-                : "border-border/90 px-6 py-12 hover:border-primary/45",
+            "dropzone-surface relative overflow-hidden rounded-2xl border border-dashed transition-[border-color,box-shadow] duration-[var(--dur-fast)] ease-[var(--ease)]",
+            compact
+              ? "border-border/90 px-5 py-4 hover:border-primary/45"
+              : "border-border/90 px-6 py-12 hover:border-primary/45",
           )}
         >
           {compact ? (
@@ -748,6 +805,34 @@ export function FilesView({ config, user }: { config: ServerConfig; user: User }
           </div>
         )}
       </div>
+
+      {dragging
+        ? createPortal(
+            <div
+              aria-hidden="true"
+              className="pointer-events-none fixed inset-0 z-50 flex items-center justify-center bg-background/80 p-6 backdrop-blur-sm"
+            >
+              <div
+                data-dragging="true"
+                className="dropzone-surface flex w-full max-w-lg flex-col items-center gap-4 rounded-3xl border-2 border-dashed border-primary bg-card/95 px-8 py-14 text-center shadow-2xl"
+              >
+                <div className="animate-float-bob flex size-16 items-center justify-center rounded-2xl border border-primary/35 bg-primary/15 text-primary">
+                  <Upload className="size-7" aria-hidden="true" />
+                </div>
+                <div className="space-y-1.5">
+                  <p className="text-xl font-semibold tracking-tight">Drop anywhere to upload</p>
+                  <p className="text-sm text-muted-foreground">
+                    Expiry:{" "}
+                    <span className="font-medium text-foreground">
+                      {ttlChoice === DEFAULT_TTL ? `Default (${defaultTtlLabel})` : formatTtlLabel(ttlChoice)}
+                    </span>
+                  </p>
+                </div>
+              </div>
+            </div>,
+            document.body,
+          )
+        : null}
 
       {activePreview
         ? createPortal(
