@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 # One image = the hoard binary. The React SPA builds into server/dist, embeds
 # into the static Go binary, and the runtime image carries only that binary.
-FROM --platform=$BUILDPLATFORM node:26.15.0-trixie-slim AS web
+FROM --platform=$BUILDPLATFORM node:26.15.1-trixie-slim AS web
 WORKDIR /src
 RUN npm install -g pnpm@11.21.0
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
@@ -11,7 +11,7 @@ COPY . .
 RUN pnpm install --offline --frozen-lockfile --trust-lockfile \
     && pnpm --filter @hoard/console build
 
-FROM --platform=$BUILDPLATFORM golang:1.27.4-trixie AS server
+FROM --platform=$BUILDPLATFORM golang:1.27.5-trixie AS server
 ARG TARGETARCH
 ARG HOARD_VERSION=dev
 WORKDIR /src/server
