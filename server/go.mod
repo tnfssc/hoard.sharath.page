@@ -1,6 +1,6 @@
 module hoard.sharath.page/server
 
-go 1.27.3
+go 1.27.4
 
 require modernc.org/sqlite v1.64.0
 

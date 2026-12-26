@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@11.21.0",
   "engines": {
-    "node": ">=24"
+    "node": ">=26"
   },
   "scripts": {
     "dev": "concurrently --kill-others-on-fail --names console,server --prefix-colors blue,green \"pnpm --filter @hoard/console dev\" \"cd server && HOARD_DEV_CONSOLE_URL=http://localhost:5173 DATA_DIR=../.data go run .\"",
@@ -17,9 +17,9 @@
     "ci": "pnpm format:check && pnpm typecheck && pnpm lint && pnpm test && pnpm build"
   },
   "devDependencies": {
-    "concurrently": "^10.0.7",
+    "concurrently": "^10.1.0",
     "oxlint": "^1.96.0",
-    "prettier": "^3.10.1",
+    "prettier": "^3.10.3",
     "typescript": "^5.9.3"
   }
 }
